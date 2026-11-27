@@ -1,7 +1,9 @@
 /** Main-process ownership and fixed isolation policy for Sidebar webview guests. */
 import { randomUUID } from 'node:crypto'
 import { app, session, type BrowserWindow, type Session, type WebContents } from 'electron'
-import type { DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserPicked, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import type {
+  DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserReservation, DesktopBrowserScreenshot,
+} from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
 interface GuestLease {
@@ -12,19 +14,71 @@ interface GuestLease {
   releaseInput?: () => void
 }
 
+interface PickedRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+interface PickedPayload {
+  readonly text: string
+  readonly selector: string
+  readonly url: string
+  readonly title: string
+  readonly comment: string
+  readonly dom: string
+  readonly styles: string
+  readonly capture: boolean
+  readonly rect?: PickedRect
+}
+
 /** @param value - untrusted guest pick payload. @returns bounded fields, or undefined when any field is unsafe. */
-function readPicked(value: unknown): Omit<DesktopBrowserPicked, 'lease'> | undefined {
+function readPicked(value: unknown): PickedPayload | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const text = 'text' in value && typeof value.text === 'string' ? value.text.slice(0, 20000) : undefined
   const selector = 'selector' in value && typeof value.selector === 'string' ? value.selector.slice(0, 2000) : undefined
   const title = 'title' in value && typeof value.title === 'string' ? value.title.slice(0, 512) : undefined
   const comment = 'comment' in value && typeof value.comment === 'string' ? value.comment.slice(0, 4000).trim() : undefined
   const url = 'url' in value && typeof value.url === 'string' ? value.url : undefined
+  const dom = 'dom' in value && typeof value.dom === 'string' ? value.dom.slice(0, 4000) : ''
+  const styles = 'styles' in value && typeof value.styles === 'string' ? value.styles.slice(0, 1600) : ''
+  const capture = 'capture' in value && value.capture === true
   if (text === undefined || selector === undefined || title === undefined || comment === undefined || comment === ''
     || url === undefined || url.length > 4096 || !URL.canParse(url)) return undefined
   const parsed = new URL(url)
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username !== '' || parsed.password !== '') return undefined
-  return { text, selector, title, comment, url }
+  const rect = 'rect' in value ? readRect(value.rect) : undefined
+  return { text, selector, title, comment, url, dom, styles, capture, ...(rect === undefined ? {} : { rect }) }
+}
+
+/** @param value - untrusted capture rectangle. @returns finite positive dimensions. */
+function readRect(value: unknown): PickedRect | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  if (!('x' in value) || !('y' in value) || !('width' in value) || !('height' in value)) return undefined
+  const { x, y, width, height } = value
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number') return undefined
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) return undefined
+  return width <= 0 || height <= 0 ? undefined : { x, y, width, height }
+}
+
+/** @param guest - picking guest. @param rect - viewport rectangle. @returns a bounded PNG capture, or undefined. */
+async function capture(guest: WebContents, rect: PickedRect): Promise<DesktopBrowserScreenshot | undefined> {
+  try {
+    const image = await guest.capturePage({
+      x: Math.max(0, Math.round(rect.x)),
+      y: Math.max(0, Math.round(rect.y)),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    })
+    const png = image.toPNG()
+    if (png.length === 0 || png.length > 4_000_000) return undefined
+    const captured = image.getSize()
+    return { data: new Uint8Array(png), mime: 'image/png', width: captured.width, height: captured.height }
+  } catch (error) {
+    console.error('Desktop browser screenshot failed', error)
+    return undefined
+  }
 }
 
 /** Owns workspace storage partitions independently from individual tab guests. */
@@ -167,17 +221,27 @@ export class DesktopBrowserGuests {
   }
 
   /**
-   * Forward one validated block pick to its owning window.
+   * Forward one validated block pick to its owning window, capturing an
+   * optional screenshot before delivery.
    * @param sender - guest WebContents that picked the block.
    * @param payload - pick payload received from that guest.
    */
-  picked(sender: WebContents, payload: unknown): void {
+  async picked(sender: WebContents, payload: unknown): Promise<void> {
     const entry = this.guestLease(sender)
     if (entry === undefined) return
     const picked = readPicked(payload)
     if (picked === undefined) return
     const [id, lease] = entry
-    if (!lease.owner.isDestroyed()) lease.owner.send(DESKTOP_IPC.browserPickerPicked, { lease: id, ...picked })
+    if (lease.owner.isDestroyed()) return
+    const screenshot = picked.capture && picked.rect !== undefined && lease.guest !== undefined
+      && !lease.guest.isDestroyed()
+      ? await capture(lease.guest, picked.rect)
+      : undefined
+    lease.owner.send(DESKTOP_IPC.browserPickerPicked, {
+      lease: id, text: picked.text, selector: picked.selector, url: picked.url, title: picked.title,
+      comment: picked.comment, dom: picked.dom, styles: picked.styles,
+      ...(screenshot === undefined ? {} : { screenshot }),
+    })
   }
 
   /**

@@ -68,6 +68,19 @@ export interface IConversation {
    * @returns completion of the page pull.
    */
   loadOlder(): Promise<void>
+  /**
+   * Create browser-owned drafts for files a UI picked.
+   * @param sessionId - owning session.
+   * @param files - files to add.
+   * @param uploadImages - whether ordinary-session images upload immediately.
+   * @returns draft descriptors; ids not inserted into a composer must be released.
+   */
+  createDrafts(sessionId: SessionId, files: readonly File[], uploadImages: boolean): readonly ComposerAttachment[]
+  /**
+   * Release one draft attachment that never reached a composer.
+   * @param id - draft attachment identity.
+   */
+  releaseDraftAttachment(id: DraftAttachmentId): void
 }
 
 /** Create one browser-only image draft descriptor; only its id enters input state. */

@@ -854,7 +854,9 @@ async function main(): Promise<void> {
     browserGuests.setPicker(event.sender, lease, enabled)
   })
   ipcMain.on(DESKTOP_IPC.browserPickerPicked, (event, payload: unknown) => {
-    browserGuests.picked(event.sender, payload)
+    void browserGuests.picked(event.sender, payload).catch((error: unknown) => {
+      console.error('Desktop browser pick delivery failed', error)
+    })
   })
   ipcMain.on(DESKTOP_IPC.browserPickerStopped, (event) => {
     browserGuests.stopped(event.sender)

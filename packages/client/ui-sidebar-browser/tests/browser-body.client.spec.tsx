@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { DraftAttachmentId } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { createBrowserControllers, type BrowserControllerState, type BrowserInjected } from '../src/client/browser/BrowserController.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
@@ -43,12 +44,13 @@ function mountBrowser(navigation?: { readonly url?: string },
     createPage?: BrowserPageFactory
     refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut']
     inputActions?: BrowserBodyProps['inputActions']
+    imageDrafts?: Parameters<typeof createBrowserControllers>[3]
   } = {}) {
   const store = createBrowserStore().create(`browser-body-test-${String(++mountSequence)}`)
   if (options.initial !== undefined) store.actions.replace(TAB, options.initial)
   const lifetime = new AbortController()
   lifetimes.add(lifetime)
-  const injected = createBrowserControllers(store.actions, options.createPage ?? createIframePage, () => true)
+  const injected = createBrowserControllers(store.actions, options.createPage ?? createIframePage, () => true, options.imageDrafts)
   controllers.push(injected)
   const { keyedHooks, ...commands } = injected
   const tabActions = { bindCommands: vi.fn<ReturnType<BrowserBodyProps['useTabInfo']>['tab']['actions']['bindCommands']>(() => vi.fn()), openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() }
@@ -308,8 +310,13 @@ describe('BrowserBody', () => {
       setDraft: vi.fn(), persistDraft: vi.fn(),
       addAttachments: vi.fn(() => true), removeAttachment: vi.fn(), pruneAttachments: vi.fn(), submit: vi.fn(),
     }
+    const imageDrafts = {
+      create: vi.fn(() => ['draft-1' as DraftAttachmentId]),
+      release: vi.fn(),
+    }
     const mounted = mountBrowser(undefined, {
       inputActions,
+      imageDrafts,
       createPage: () => ({
         presentation: { mount: () => () => {} },
         frame: {
@@ -323,17 +330,36 @@ describe('BrowserBody', () => {
     await waitFor(() => { expect(mounted.view.getByRole('button', { name: zh['picker.disable'] })).toBeDefined() })
     act(() => {
       for (const listener of listeners) {
-        listener({ text: 'block text', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing is off' })
+        listener({
+          text: 'block text', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing is off',
+          dom: '<div class="card">block text</div>', styles: 'display: block; color: rgb(0, 0, 0)',
+          screenshot: { data: new Uint8Array([1, 2]), mime: 'image/png', width: 20, height: 10 },
+        })
       }
     })
-    expect(inserted).toEqual([
-      'block text\n\n— `https://page.test`\n— `div.card`',
-      'spacing is off',
-    ])
+    expect(inserted[0]).toContain('block text')
+    expect(inserted[0]).toContain('DOM:')
+    expect(inserted[0]).toContain('<div class="card">block text</div>')
+    expect(inserted[0]).toContain('Styles:')
+    expect(inserted[0]).toContain('display: block; color: rgb(0, 0, 0)')
+    expect(inserted[1]).toBe('spacing is off')
+    expect(imageDrafts.create).toHaveBeenCalledOnce()
+    expect(inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
+    expect(imageDrafts.release).not.toHaveBeenCalled()
     expect(inputActions.insertQuote).toHaveBeenCalledWith(
-      'block text\n\n— `https://page.test`\n— `div.card`',
+      expect.stringContaining('block text'),
       { label: 'div.card', title: 'Page', detail: 'https://page.test', body: 'block text' },
     )
+    vi.mocked(inputActions.insertQuote).mockReturnValueOnce(false)
+    act(() => {
+      for (const listener of listeners) {
+        listener({
+          text: 'refused', selector: 'div', url: 'https://page.test', title: 'Page', comment: 'must not arrive',
+          dom: '', styles: '',
+        })
+      }
+    })
+    expect(inserted).not.toContain('must not arrive')
   })
 
 })

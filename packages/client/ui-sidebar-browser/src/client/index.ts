@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { BrowserBody, type BrowserBodyProps } from './view/BrowserBody.tsx'
@@ -37,7 +38,7 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 }
 
 /** Required Browser services. */
-export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs']
+export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'sessions']
 
 /** Register the Browser type, localized guide entry, body, and title. */
 export function apply(ctx: Context): void {
@@ -88,7 +89,20 @@ export function apply(ctx: Context): void {
           return existing
         }
         const controller = createBrowserControllers(actions, factory(sessionId), tabId =>
-          openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId))
+          openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId), {
+          create: (file) => {
+            const binding = scope.sessions.binding(sessionId)
+            const conversation = scope.sessions.scope(sessionId)?.get('conversation')
+            if (binding === undefined || conversation === undefined) return []
+            const ordinary = binding.session.getSnapshot().subagent === null
+            return conversation.createDrafts(sessionId, [file], ordinary).map(draft => draft.id)
+          },
+          release: (ids) => {
+            const conversation = scope.sessions.scope(sessionId)?.get('conversation')
+            if (conversation === undefined) return
+            for (const id of ids) conversation.releaseDraftAttachment(id)
+          },
+        })
         controllers.set(sessionId, controller)
         return controller
       },

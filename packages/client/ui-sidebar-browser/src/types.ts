@@ -16,6 +16,14 @@ export interface DesktopBrowserOpenRequest {
   readonly url: string
 }
 
+/** One screenshot captured for a picked block. */
+export interface DesktopBrowserScreenshot {
+  readonly data: Uint8Array
+  readonly mime: 'image/png'
+  readonly width: number
+  readonly height: number
+}
+
 /** Main-approved element pick from one guest. */
 export interface DesktopBrowserPicked {
   readonly lease: DesktopBrowserLeaseId
@@ -29,6 +37,12 @@ export interface DesktopBrowserPicked {
   readonly title: string
   /** The reader's required evaluation of the block. */
   readonly comment: string
+  /** Bounded outer HTML of the block. */
+  readonly dom: string
+  /** Bounded computed-style summary of the block. */
+  readonly styles: string
+  /** Optional capture requested from the comment card. */
+  readonly screenshot?: DesktopBrowserScreenshot
 }
 
 /** Origin-scoped operations; no Electron objects or arbitrary IPC cross this interface. */

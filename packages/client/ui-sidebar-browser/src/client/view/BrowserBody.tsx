@@ -3,7 +3,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
   Button,
-  formatQuoteCitation,
   IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular,
   IconInspectOutlineRegular,
@@ -18,6 +17,7 @@ import type { BrowserInjected } from '../browser/BrowserController.ts'
 import { emptyBrowserFrame } from '../browser/BrowserFrame.ts'
 import { currentBrowserTarget } from '../browser/BrowserPersistence.ts'
 import type { BrowserStore } from '../browser/store.ts'
+import { applyPickedScreenshot, pickedQuote } from './picked.ts'
 import css from './Browser.module.css'
 
 const EMPTY_FRAME = emptyBrowserFrame()
@@ -39,11 +39,6 @@ export type BrowserBodyProps = PropsRuntime<'sidebar.right.pane.tab'>
   & PropsLocale<'sidebarBrowser'>
   & InjectFace<BrowserInjected>
 
-/** @param text - picked block text. @returns its first non-empty line, bounded for a composer chip. */
-function firstLine(text: string): string {
-  return (text.split('\n').find(line => line.trim() !== '') ?? '').trim().slice(0, 120)
-}
-
 function useBrowserDraft(url: string | undefined, revision: number): readonly [string, (value: string) => void] {
   const [edit, setEdit] = useState<{ readonly revision: number; readonly value: string }>()
   return [edit?.revision === revision ? edit.value : url ?? '',
@@ -54,7 +49,7 @@ function useBrowserDraft(url: string | undefined, revision: number): readonly [s
 export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const {
     mount, loadUrl, restore, goBack, goForward, reload, setSandbox, setPicker, onPicked,
-    useBrowserState, useStore, useTabInfo, inputActions, t,
+    createImageDrafts, releaseImageDrafts, useBrowserState, useStore, useTabInfo, inputActions, t,
   } = props
   const { tab } = useTabInfo()
   useEffect(() => tab.actions.bindCommands({ refresh: () => { reload(tab.id) } }), [tab.actions, tab.id, reload])
@@ -89,12 +84,9 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   useEffect(() => {
     if (frame.pickerEnabled === undefined) return
     return onPicked(tab.id, (selection) => {
-      const quote = `${selection.text}\n\n${formatQuoteCitation(selection.url)}\n${formatQuoteCitation(selection.selector)}`
-      const summary = {
-        label: selection.selector, title: selection.title || selection.url,
-        detail: selection.url, body: firstLine(selection.text),
-      }
-      if (!inputActions.insertQuote(quote, summary)) return
+      const { text, summary } = pickedQuote(selection)
+      if (!inputActions.insertQuote(text, summary)) return
+      applyPickedScreenshot(selection, inputActions, createImageDrafts, releaseImageDrafts)
       inputActions.insertText(selection.comment, inputActions.captureInsertion())
     })
   }, [frame.pickerEnabled, inputActions, onPicked, tab.id])

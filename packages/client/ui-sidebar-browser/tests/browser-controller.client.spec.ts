@@ -5,6 +5,7 @@ import { BrowserController, createBrowserControllers } from '../src/client/brows
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import { createIframePage } from '../src/client/pages.ts'
 import type { BrowserPageFactory, BrowserPageOptions } from '../src/client/browser/BrowserPage.ts'
+import type { DraftAttachmentId } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { browserAddressCheckpoint } from '../src/client/browser/BrowserPersistence.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { emptyBrowserFrame, type BrowserFrameState } from '../src/client/browser/BrowserFrame.ts'
@@ -263,5 +264,25 @@ describe('BrowserController', () => {
     expect(state.getSnapshot().frame).toBe(beforeFailure)
     face.reload(TAB)
     expect(state.getSnapshot().addressFailure).toBeUndefined()
+  })
+
+  it('creates image drafts through its optional owner and tolerates a pickerless page', () => {
+    const h = harness()
+    h.mount(lifetime().signal)
+    const unsubscribe = h.face.onPicked(TAB, vi.fn())
+    expect(unsubscribe).toBeTypeOf('function')
+    expect(h.face.onPicked('missing' as TabId, vi.fn())).toBeTypeOf('function')
+    h.face.onPicked('missing' as TabId, vi.fn())()
+    expect(() => { h.face.setPicker(TAB, true) }).not.toThrow()
+    unsubscribe()
+    const file = new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' })
+    const drafts = { create: vi.fn(() => ['draft' as DraftAttachmentId]), release: vi.fn() }
+    const face = createBrowserControllers(h.store.actions, createIframePage, () => true, drafts)
+    expect(face.createImageDrafts(file)).toEqual(['draft'])
+    face.releaseImageDrafts(['draft' as DraftAttachmentId])
+    expect(drafts.release).toHaveBeenCalledWith(['draft'])
+    const bare = createBrowserControllers(h.store.actions, createIframePage, () => true)
+    expect(bare.createImageDrafts(file)).toEqual([])
+    expect(() => { bare.releaseImageDrafts([]) }).not.toThrow()
   })
 })

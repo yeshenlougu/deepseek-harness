@@ -95,6 +95,32 @@ function textOf(block: Element): string {
   return text.trim().slice(0, MAX_TEXT)
 }
 
+/** @param block - selected block. @returns a bounded, human-readable style summary. */
+function styleSummary(block: Element): string {
+  const style = getComputedStyle(block)
+  const rect = block.getBoundingClientRect()
+  const parts = [`box ${Math.round(rect.width)}x${Math.round(rect.height)}`]
+  for (const property of [
+    'display', 'position', 'color', 'background-color', 'font-family', 'font-size', 'font-weight',
+    'line-height', 'margin', 'padding', 'border', 'border-radius', 'gap', 'flex-direction',
+    'align-items', 'justify-content', 'text-align', 'box-shadow', 'overflow',
+  ]) {
+    const value = style.getPropertyValue(property)
+    if (value !== '') parts.push(`${property}: ${value}`)
+  }
+  return parts.join('; ').slice(0, 1600)
+}
+
+/** @param block - selected block. @returns the visible portion of its viewport rectangle, or undefined off screen. */
+function visibleRect(block: Element): { x: number; y: number; width: number; height: number } | undefined {
+  const rect = block.getBoundingClientRect()
+  const x = Math.max(0, rect.left)
+  const y = Math.max(0, rect.top)
+  const width = Math.min(rect.width, innerWidth - x)
+  const height = Math.min(rect.height, innerHeight - y)
+  return width <= 0 || height <= 0 ? undefined : { x, y, width, height }
+}
+
 function ensureHost(): void {
   if (host !== undefined || document.documentElement === null) return
   const colors = palette()
@@ -170,6 +196,15 @@ function openCard(block: Element): void {
     area.style.boxShadow = `0 0 0 3px ${colors.fill}`
   })
   area.addEventListener('blur', () => { area.style.borderColor = colors.border; area.style.boxShadow = 'none' })
+  const options = document.createElement('label')
+  Object.assign(options.style, {
+    display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', color: colors.muted,
+    font: '12px/1.4 inherit', cursor: 'pointer', userSelect: 'none',
+  })
+  const screenshot = document.createElement('input')
+  screenshot.type = 'checkbox'
+  screenshot.checked = false
+  options.append(screenshot, document.createTextNode('附带截图'))
   const actions = document.createElement('div')
   Object.assign(actions.style, { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '10px' })
   const reject = document.createElement('button')
@@ -195,13 +230,17 @@ function openCard(block: Element): void {
   confirm.addEventListener('click', () => {
     const comment = area.value.trim().slice(0, MAX_COMMENT)
     if (comment === '') return
+    const rect = visibleRect(block)
     ipcRenderer.send(DESKTOP_IPC.browserPickerPicked, {
       url: location.href, title: document.title, selector: selectorOf(block), text: textOf(block), comment,
+      dom: block.outerHTML.slice(0, 4000), styles: styleSummary(block),
+      capture: screenshot.checked && rect !== undefined,
+      ...(rect === undefined ? {} : { rect }),
     })
     closeCard()
   })
   actions.append(reject, confirm)
-  panel.append(heading, area, actions)
+  panel.append(heading, area, options, actions)
   shadow.append(panel)
   card = panel
   const place = (): void => {

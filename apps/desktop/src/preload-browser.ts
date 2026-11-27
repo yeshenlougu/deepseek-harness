@@ -69,8 +69,24 @@ function readPicked(value: unknown): DesktopBrowserPicked | undefined {
   if (!('url' in value) || typeof value.url !== 'string') return undefined
   if (!('title' in value) || typeof value.title !== 'string') return undefined
   if (!('comment' in value) || typeof value.comment !== 'string') return undefined
+  if (!('dom' in value) || typeof value.dom !== 'string') return undefined
+  if (!('styles' in value) || typeof value.styles !== 'string') return undefined
+  const screenshot = 'screenshot' in value ? readScreenshot(value.screenshot) : undefined
+  if ('screenshot' in value && value.screenshot !== undefined && screenshot === undefined) return undefined
   return {
     lease: value.lease as DesktopBrowserLeaseId,
     text: value.text, selector: value.selector, url: value.url, title: value.title, comment: value.comment,
+    dom: value.dom, styles: value.styles,
+    ...(screenshot === undefined ? {} : { screenshot }),
   }
+}
+
+/** @param value - untrusted screenshot payload. @returns bounded PNG bytes and dimensions. */
+function readScreenshot(value: unknown): DesktopBrowserPicked['screenshot'] {
+  if (typeof value !== 'object' || value === null) return undefined
+  if (!('data' in value) || !(value.data instanceof Uint8Array) || value.data.length === 0 || value.data.length > 4_000_000) return undefined
+  if (!('mime' in value) || value.mime !== 'image/png') return undefined
+  if (!('width' in value) || typeof value.width !== 'number' || !Number.isFinite(value.width) || value.width <= 0) return undefined
+  if (!('height' in value) || typeof value.height !== 'number' || !Number.isFinite(value.height) || value.height <= 0) return undefined
+  return { data: value.data, mime: 'image/png', width: value.width, height: value.height }
 }

@@ -2,6 +2,7 @@
 import { createSnapshotStore, type BoundActions, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { DraftAttachmentId } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { BrowserFrameState, BrowserPickedSelection } from './BrowserFrame.ts'
 import type { BrowserPage, BrowserPageFactory } from './BrowserPage.ts'
 import { currentBrowserTarget, type BrowserTabState } from './BrowserPersistence.ts'
@@ -217,6 +218,18 @@ export interface BrowserInjected {
   setPicker(tabId: TabId, enabled: boolean): void
   /** @param tabId - owning tab. @param listener - consumer of one approved pick. @returns unsubscribe callback. */
   onPicked(tabId: TabId, listener: (selection: BrowserPickedSelection) => void): () => void
+  /** @param file - screenshot file captured for a pick. @returns draft ids added to the Session composer. */
+  createImageDrafts(file: File): readonly DraftAttachmentId[]
+  /** @param ids - drafts whose composer insertion failed. */
+  releaseImageDrafts(ids: readonly DraftAttachmentId[]): void
+}
+
+/** Draft attachment operations one Session's composer owns for picked screenshots. */
+export interface BrowserImageDrafts {
+  /** @param file - screenshot file. @returns created draft ids. */
+  create(file: File): readonly DraftAttachmentId[]
+  /** @param ids - drafts to discard. */
+  release(ids: readonly DraftAttachmentId[]): void
 }
 
 /**
@@ -227,7 +240,7 @@ export interface BrowserInjected {
  * @returns tab callbacks.
  */
 export function createBrowserControllers(actions: BoundActions<BrowserStore>, createPage: BrowserPageFactory,
-  isTabOpen: (tabId: TabId) => boolean): BrowserInjected {
+  isTabOpen: (tabId: TabId) => boolean, imageDrafts?: BrowserImageDrafts): BrowserInjected {
   let currentActions = actions
   const controllers = new Map<TabId, {
     readonly signal: AbortSignal
@@ -280,5 +293,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
     setPicker: (id, enabled) => { controller(id)?.setPicker(enabled) },
     onPicked: (id, listener) => controller(id)?.onPicked(listener) ?? (() => {}),
+    createImageDrafts: file => imageDrafts?.create(file) ?? [],
+    releaseImageDrafts: (ids) => { imageDrafts?.release(ids) },
   }
 }

@@ -1,0 +1,44 @@
+/** Compose one picked browser block into model text and an optional screenshot attachment. */
+import type { DraftAttachmentId, InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives'
+import { formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { BrowserPickedSelection } from '../browser/BrowserFrame.ts'
+
+/** @param text - picked block text. @returns its first non-empty line, bounded for a composer chip. */
+function firstLine(text: string): string {
+  return (text.split('\n').find(line => line.trim() !== '') ?? '').trim().slice(0, 120)
+}
+
+/**
+ * Compose the model-visible quote and compact composer summary of one pick.
+ * @param selection - approved block pick.
+ * @returns quote text and its composer presentation.
+ */
+export function pickedQuote(selection: BrowserPickedSelection): { readonly text: string; readonly summary: QuoteSummary } {
+  const sections = [selection.text, '', formatQuoteCitation(selection.url), formatQuoteCitation(selection.selector)]
+  if (selection.dom !== '') sections.push('', 'DOM:', '```html', selection.dom, '```')
+  if (selection.styles !== '') sections.push('', 'Styles:', '```css', selection.styles, '```')
+  return {
+    text: sections.join('\n'),
+    summary: {
+      label: selection.selector, title: selection.title || selection.url,
+      detail: selection.url, body: firstLine(selection.text),
+    },
+  }
+}
+
+/**
+ * Add a pick's requested screenshot to the draft, releasing drafts the composer refused.
+ * @param selection - approved block pick.
+ * @param inputActions - current Session composer actions.
+ * @param create - creates browser-owned image drafts.
+ * @param release - discards drafts that never reached the composer.
+ */
+export function applyPickedScreenshot(selection: BrowserPickedSelection, inputActions: InputActions,
+  create: (file: File) => readonly DraftAttachmentId[], release: (ids: readonly DraftAttachmentId[]) => void): void {
+  if (selection.screenshot === undefined) return
+  const bytes = new Uint8Array(selection.screenshot.data.length)
+  bytes.set(selection.screenshot.data)
+  const ids = create(new File([bytes], 'page-block.png', { type: selection.screenshot.mime }))
+  if (ids.length > 0 && !inputActions.addAttachments(ids)) release(ids)
+}

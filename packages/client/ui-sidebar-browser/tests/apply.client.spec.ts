@@ -32,7 +32,8 @@ interface Recorded {
   component: unknown
 }
 
-async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | 'web' = 'desktop') {
+async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | 'web' = 'desktop',
+  sessionState?: { readonly binding?: unknown; readonly conversation?: unknown }) {
   const ctx = new Context()
   contexts.push(ctx)
   const tabs = new SidebarRightTabRegistry(ctx)
@@ -62,6 +63,11 @@ async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | '
   ctx.provide('shortcuts', { register: (command: ShortcutCommand) => registry.register(command) } as never)
   ctx.provide('sidebarRightTabs', tabs as never)
   ctx.provide('workspaces', { list: createSnapshotStore({ phase: 'ready', items: [] }) } as never)
+  ctx.provide('sessions', {
+    binding: () => sessionState?.binding,
+    scope: () => (sessionState?.conversation === undefined ? undefined : { get: () => sessionState.conversation }),
+  } as never)
+  ctx.provide('uiConversation', { createDrafts: () => [], releaseDraftAttachment: () => {} } as never)
   ctx.provide('slots', slots as never)
   ctx.provide('locale', locale as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
@@ -121,6 +127,33 @@ describe('ui-sidebar-browser apply', () => {
     }
   })
 
+  it('creates and releases screenshot drafts through the Session conversation service', async () => {
+    const conversation = {
+      createDrafts: vi.fn(() => [{ id: 'draft-1' }]),
+      releaseDraftAttachment: vi.fn(),
+    }
+    const binding = { session: { getSnapshot: () => ({ subagent: null }) } }
+    const h = await boot('macos', 'desktop', { binding, conversation })
+    const injectFace = h.registered.find(entry => entry.name === 'sidebar.right.pane.tab')!.inject as
+      (sessionId: string, actions: unknown) => BrowserInjected
+    const browser = injectFace('session', { replace: vi.fn(), forget: vi.fn() })
+    const file = new File([new Uint8Array([1, 2])], 'shot.png', { type: 'image/png' })
+    expect(browser.createImageDrafts(file)).toEqual(['draft-1'])
+    expect(conversation.createDrafts).toHaveBeenCalledWith('session', [file], true)
+    browser.releaseImageDrafts(['draft-1' as never])
+    expect(conversation.releaseDraftAttachment).toHaveBeenCalledWith('draft-1')
+  })
+
+  it('returns no screenshot drafts when the Session has no conversation service', async () => {
+    const binding = { session: { getSnapshot: () => ({ subagent: null }) } }
+    const h = await boot('macos', 'desktop', { binding })
+    const injectFace = h.registered.find(entry => entry.name === 'sidebar.right.pane.tab')!.inject as
+      (sessionId: string, actions: unknown) => BrowserInjected
+    const browser = injectFace('session', { replace: vi.fn(), forget: vi.fn() })
+    expect(browser.createImageDrafts(new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' }))).toEqual([])
+    browser.releaseImageDrafts(['missing' as never])
+  })
+
   it('registers a multi-instance builtin and its body and title', async () => {
     const { tabs, registered, dictionaries } = await boot()
     const definition = tabs.get(BROWSER_KIND)
@@ -143,6 +176,8 @@ describe('ui-sidebar-browser apply', () => {
     const browser = injectFace('session', { replace: vi.fn(), forget: vi.fn() }) as BrowserInjected
     expect(browser.keyedHooks.browserState('missing')).toBeUndefined()
     expect(typeof browser.mount).toBe('function')
+    expect(browser.createImageDrafts(new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' }))).toEqual([])
+    browser.releaseImageDrafts(['missing' as never])
   })
 
   it.each(['macos', 'windows'] as const)('opens the resolved Browser target with the %s default and releases the shortcut', async (platform) => {
