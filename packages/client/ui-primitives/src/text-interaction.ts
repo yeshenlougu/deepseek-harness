@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { RefObject } from 'react'
 import { readTextSelection, selectedText } from './text-selection.ts'
 import type { TextSelection } from './text-selection.ts'
+import type { QuoteSummary } from './QuotePreview.tsx'
 
 /** Browser gesture offered to text interaction consumers. */
 export type TextInteractionTrigger = 'selection' | 'contextmenu'
@@ -22,6 +23,8 @@ export interface TextInteractionSurface {
   readonly dismiss: () => void
   readonly readText: () => string | null
   readonly clearSelection: () => void
+  /** @returns the compact composer presentation of the current quote; the text stays model-visible. */
+  readonly readSummary?: () => QuoteSummary | undefined
 }
 
 /**
@@ -31,6 +34,14 @@ export interface TextInteractionSurface {
  * came from. Returning the excerpt unchanged quotes it exactly as selected.
  */
 export type TextQuoteComposer = (excerpt: string, selection: TextSelection) => string
+
+/**
+ * Build the compact composer presentation of one admitted selection.
+ *
+ * The summary never reaches the model; it replaces the long inline excerpt with
+ * a short label and popover details while the composed text stays the quote.
+ */
+export type TextQuoteSummaryComposer = (excerpt: string, selection: TextSelection) => QuoteSummary | undefined
 
 /** Browser event that offers a selection owned by an area-independent document, such as an iframe. */
 export const EXTERNAL_TEXT_SELECTION_EVENT = 'dsh-external-text-selection'
@@ -49,11 +60,15 @@ export interface ExternalQuoteSelection {
   readonly text: string
   /** First visible selection rect in viewport coordinates. */
   readonly rect: ExternalQuoteRect
+  /** Optional compact composer presentation. */
+  readonly summary?: QuoteSummary
 }
 
 /** Current area-owned surface and its actions. */
 export interface TextInteractionBinding extends Omit<TextInteractionSurface, 'trigger'> {
   readonly active: { readonly id: string; readonly trigger: TextInteractionTrigger } | null
+  /** The binding always answers; areas without a summary return undefined. */
+  readonly readSummary: () => QuoteSummary | undefined
   /**
    * Admit a selection that did not come from this document's own selection.
    * @param selection - composed quote text and its anchor in viewport coordinates.
@@ -84,6 +99,7 @@ interface ExternalTarget {
   readonly kind: 'external'
   readonly text: string
   readonly anchor: ExternalQuoteRect
+  readonly summary?: QuoteSummary
 }
 
 interface Bounds { left: number; top: number; right: number; bottom: number }
@@ -104,7 +120,7 @@ function sameRange(a: Range | null, b: Range | null): boolean {
 /**
  * Recognize the detail of an external selection event.
  * @param value - untrusted event detail.
- * @returns whether it carries quote text and one finite viewport rect.
+ * @returns whether it carries quote text, one finite viewport rect, and a well-formed optional summary.
  */
 function isExternalQuoteSelection(value: unknown): value is ExternalQuoteSelection {
   if (typeof value !== 'object' || value === null) return false
@@ -112,8 +128,22 @@ function isExternalQuoteSelection(value: unknown): value is ExternalQuoteSelecti
   if (!('rect' in value) || typeof value.rect !== 'object' || value.rect === null) return false
   const rect = value.rect
   if (!('left' in rect) || !('top' in rect) || !('right' in rect) || !('bottom' in rect)) return false
+  if ('summary' in value && value.summary !== undefined && !isQuoteSummary(value.summary)) return false
   return [rect.left, rect.top, rect.right, rect.bottom]
     .every(number => typeof number === 'number' && Number.isFinite(number))
+}
+
+/**
+ * Recognize a compact quote summary supplied by an area.
+ * @param value - untrusted summary value.
+ * @returns whether it carries the required readable fields.
+ */
+function isQuoteSummary(value: unknown): value is QuoteSummary {
+  if (typeof value !== 'object' || value === null) return false
+  if (!('label' in value) || typeof value.label !== 'string') return false
+  if (!('title' in value) || typeof value.title !== 'string') return false
+  if (!('body' in value) || typeof value.body !== 'string') return false
+  return !('detail' in value) || value.detail === undefined || typeof value.detail === 'string'
 }
 
 function available(root: HTMLElement, target: Target): boolean {
@@ -167,6 +197,7 @@ function visibleBounds(root: HTMLElement, source: HTMLElement, view: Window): Bo
  * @param dispatchInteraction - framework-injected plugin gesture dispatch.
  * @param registeredIds - live registered owners used to dismiss removed plugins.
  * @param composeQuote - optional source-aware text for the admitted excerpt; omitted quotes it verbatim.
+ * @param composeSummary - optional compact composer presentation; it never reaches the model.
  * @returns current owner and area-local selection actions.
  */
 export function useTextInteraction(
@@ -174,6 +205,7 @@ export function useTextInteraction(
   dispatchInteraction: (gesture: TextInteractionGesture) => string | null,
   registeredIds: readonly string[],
   composeQuote?: TextQuoteComposer,
+  composeSummary?: TextQuoteSummaryComposer,
 ): TextInteractionBinding {
   const target = useRef<Target | null>(null)
   const [active, setActive] = useState<TextInteractionBinding['active']>(null)
@@ -194,10 +226,20 @@ export function useTextInteraction(
     if (excerpt === null) return null
     return composeQuote === undefined ? excerpt : composeQuote(excerpt, current.selection)
   }, [composeQuote, rootRef])
+  const readSummary = useCallback((): QuoteSummary | undefined => {
+    const current = target.current
+    if (current === null) return undefined
+    if (current.kind === 'external') return current.summary
+    if (current.kind === 'selection') return composeSummary?.(current.text, current.selection)
+    return undefined
+  }, [composeSummary])
   const clearSelection = useCallback(() => { rootRef.current?.ownerDocument.getSelection()?.removeAllRanges() }, [rootRef])
   const openExternal = useCallback((selection: ExternalQuoteSelection): boolean => {
     const root = rootRef.current
-    const next: ExternalTarget = { kind: 'external', text: selection.text, anchor: selection.rect }
+    const next: ExternalTarget = {
+      kind: 'external', text: selection.text, anchor: selection.rect,
+      ...(selection.summary === undefined ? {} : { summary: selection.summary }),
+    }
     if (root === null || !available(root, next)) return false
     const id = dispatchInteraction({
       trigger: 'selection', hasSelection: true,
@@ -425,5 +467,5 @@ export function useTextInteraction(
       if (frame !== undefined) view.cancelAnimationFrame(frame)
     }
   }, [active, place, rootRef, surfaceRef])
-  return { active, dismiss, readText, clearSelection, openExternal }
+  return { active, dismiss, readText, clearSelection, readSummary, openExternal }
 }

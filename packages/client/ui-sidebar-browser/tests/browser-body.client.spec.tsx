@@ -330,6 +330,10 @@ describe('BrowserBody', () => {
       'block text\n\n— `https://page.test`\n— `div.card`',
       'spacing is off',
     ])
+    expect(inputActions.insertQuote).toHaveBeenCalledWith(
+      'block text\n\n— `https://page.test`\n— `div.card`',
+      { label: 'div.card', title: 'Page', detail: 'https://page.test', body: 'block text' },
+    )
   })
 
 })

@@ -142,7 +142,7 @@ export { formatQuoteCitation, formatQuoteText } from './markdown/quote-text.ts'
 export { EXTERNAL_TEXT_SELECTION_EVENT, useTextInteraction } from './text-interaction.ts'
 export type {
   ExternalQuoteRect, ExternalQuoteSelection, TextInteractionBinding, TextInteractionGesture, TextInteractionSurface,
-  TextInteractionTrigger, TextQuoteComposer,
+  TextInteractionTrigger, TextQuoteComposer, TextQuoteSummaryComposer,
 } from './text-interaction.ts'
 export type { TextSelection } from './text-selection.ts'
 

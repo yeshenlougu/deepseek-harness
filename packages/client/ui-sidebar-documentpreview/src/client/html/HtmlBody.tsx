@@ -65,6 +65,17 @@ function isQuoteMessage(value: unknown): value is QuoteMessage {
   return value.rects.every(isQuoteRect)
 }
 
+/** @param path - file path. @returns its final segment. */
+function basename(path: string): string {
+  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return path.slice(index + 1) || path
+}
+
+/** @param text - selected text. @returns its first non-empty line, bounded for a composer chip. */
+function firstLine(text: string): string {
+  return (text.split('\n').find(line => line.trim() !== '') ?? '').trim().slice(0, 120)
+}
+
 /** One mounted file owns its root Blob; replacing content also replaces the browsing context. */
 function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResources, signal, frameName, t }: FrameInput & { t: HtmlBodyProps['t'] }): ReactNode {
   const [frame, setFrame] = useState<FrameState>()
@@ -85,8 +96,11 @@ function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResourc
       const text = event.data.text === ''
         ? ''
         : `${event.data.text}\n\n${formatQuoteCitation(quotePath)}`
+      const summary = event.data.text === ''
+        ? undefined
+        : { label: basename(quotePath), title: quotePath, body: firstLine(event.data.text) }
       element.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, {
-        bubbles: true, detail: { text, rect },
+        bubbles: true, detail: { text, rect, ...(summary === undefined ? {} : { summary }) },
       }))
     }
     window.addEventListener('message', onMessage)

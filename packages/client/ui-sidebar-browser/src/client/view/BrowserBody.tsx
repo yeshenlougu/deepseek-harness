@@ -39,6 +39,11 @@ export type BrowserBodyProps = PropsRuntime<'sidebar.right.pane.tab'>
   & PropsLocale<'sidebarBrowser'>
   & InjectFace<BrowserInjected>
 
+/** @param text - picked block text. @returns its first non-empty line, bounded for a composer chip. */
+function firstLine(text: string): string {
+  return (text.split('\n').find(line => line.trim() !== '') ?? '').trim().slice(0, 120)
+}
+
 function useBrowserDraft(url: string | undefined, revision: number): readonly [string, (value: string) => void] {
   const [edit, setEdit] = useState<{ readonly revision: number; readonly value: string }>()
   return [edit?.revision === revision ? edit.value : url ?? '',
@@ -85,7 +90,11 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     if (frame.pickerEnabled === undefined) return
     return onPicked(tab.id, (selection) => {
       const quote = `${selection.text}\n\n${formatQuoteCitation(selection.url)}\n${formatQuoteCitation(selection.selector)}`
-      if (!inputActions.insertQuote(quote)) return
+      const summary = {
+        label: selection.selector, title: selection.title || selection.url,
+        detail: selection.url, body: firstLine(selection.text),
+      }
+      if (!inputActions.insertQuote(quote, summary)) return
       inputActions.insertText(selection.comment, inputActions.captureInsertion())
     })
   }, [frame.pickerEnabled, inputActions, onPicked, tab.id])

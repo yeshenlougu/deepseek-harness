@@ -32,9 +32,17 @@ describe('quote action consumer', () => {
     expect(fixture.value.dismiss).not.toHaveBeenCalled()
     expect(fixture.value.clearSelection).not.toHaveBeenCalled()
     fireEvent.click(button)
-    expect(fixture.inputActions.insertQuote).toHaveBeenLastCalledWith('Hello world')
+    expect(fixture.inputActions.insertQuote).toHaveBeenLastCalledWith('Hello world', undefined)
     expect(fixture.value.clearSelection).toHaveBeenCalledOnce()
     expect(fixture.value.dismiss).toHaveBeenCalledOnce()
+  })
+
+  it('passes a compact composer summary while keeping the text model-visible', () => {
+    const fixture = props()
+    const summary = { label: 'a.ts:1', title: 'src/a.ts:1', body: 'Hello' }
+    const view = render(<QuoteSelectionAction {...fixture.value} readSummary={() => summary} />)
+    fireEvent.click(view.getByRole('button', { name: 'Quote text' }))
+    expect(fixture.inputActions.insertQuote).toHaveBeenLastCalledWith('Hello world', summary)
   })
 
   it('closes an invalidated source without inserting stale text', () => {

@@ -1,5 +1,5 @@
-/** Model-visible citation for a selection made inside a Sidebar tab body. */
-import type { TextSelection } from '@deepseek-ai/dsh-client-ui-primitives'
+/** Model-visible citation and compact composer summary for Sidebar selections. */
+import type { QuoteSummary, TextSelection } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /** Source attribute a preview root carries for quoting. */
@@ -35,6 +35,43 @@ function lineNumber(container: Node, lines: readonly HTMLElement[]): number | nu
   return attributed === null ? lines.indexOf(line) + 1 : Number(attributed)
 }
 
+/** One preview source and the selected line range, when the renderer exposes rows. */
+interface SidebarQuoteLocation {
+  readonly path: string
+  readonly first: number | null
+  readonly last: number | null
+}
+
+/** @param selection - admitted preview selection. @returns its source location, or undefined outside a marked preview. */
+function locationOf(selection: TextSelection): SidebarQuoteLocation | undefined {
+  const owner = selection.source.closest<HTMLElement>(`[${SOURCE_ATTRIBUTE}]`)
+  const path = owner?.dataset.quoteSource
+  if (path === undefined || path.trim() === '') return undefined
+  const lines = lineElements(selection.source)
+  return {
+    path,
+    first: lineNumber(selection.range.startContainer, lines),
+    last: lineNumber(selection.range.endContainer, lines),
+  }
+}
+
+/** @param location - preview source. @returns its line suffix, or an empty suffix without a complete range. */
+function lineSuffix(location: SidebarQuoteLocation): string {
+  const { first, last } = location
+  return first === null || last === null ? '' : `:${first}${last === first ? '' : `-${last}`}`
+}
+
+/** @param path - file path. @returns its final segment. */
+function basename(path: string): string {
+  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return path.slice(index + 1) || path
+}
+
+/** @param excerpt - selected text. @returns its first non-empty visible line, bounded for a composer chip. */
+function firstLine(excerpt: string): string {
+  return (excerpt.split('\n').find(line => line.trim() !== '') ?? '').trim().slice(0, 120)
+}
+
 /**
  * Append the source location to an admitted selection.
  *
@@ -47,14 +84,28 @@ function lineNumber(container: Node, lines: readonly HTMLElement[]): number | nu
  * @returns the excerpt followed by a blank line and its citation.
  */
 export function composeSidebarQuote(excerpt: string, selection: TextSelection): string {
-  const owner = selection.source.closest<HTMLElement>(`[${SOURCE_ATTRIBUTE}]`)
-  const path = owner?.dataset.quoteSource
-  if (path === undefined || path.trim() === '') return excerpt
-  const lines = lineElements(selection.source)
-  const first = lineNumber(selection.range.startContainer, lines)
-  const last = lineNumber(selection.range.endContainer, lines)
-  const location = first === null || last === null
-    ? path
-    : `${path}:${first}${last === first ? '' : `-${last}`}`
-  return `${excerpt}\n\n${formatQuoteCitation(location)}`
+  const location = locationOf(selection)
+  if (location === undefined) return excerpt
+  return `${excerpt}\n\n${formatQuoteCitation(`${location.path}${lineSuffix(location)}`)}`
+}
+
+/**
+ * Build the compact composer chip for one admitted selection.
+ *
+ * The label names the file and line range; the popover shows the complete
+ * source location and the excerpt's first line. The model-visible quote text
+ * stays {@link composeSidebarQuote}'s output.
+ * @param excerpt - visible selected text.
+ * @param selection - the admitted source and range.
+ * @returns the summary, or undefined outside a marked preview.
+ */
+export function composeSidebarQuoteSummary(excerpt: string, selection: TextSelection): QuoteSummary | undefined {
+  const location = locationOf(selection)
+  if (location === undefined) return undefined
+  const suffix = lineSuffix(location)
+  return {
+    label: `${basename(location.path)}${suffix}`,
+    title: `${location.path}${suffix}`,
+    body: firstLine(excerpt),
+  }
 }

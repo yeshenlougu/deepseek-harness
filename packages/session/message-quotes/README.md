@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-The Web bundle mounts this plugin. Its Client entry registers the selection action with `ctx.uiConversation.interactions` and the keyed quote button in both `conversation.chat.text-interaction` and the right Sidebar's `sidebar.right.pane.text-interaction`. Registrations are removed when the plugin unloads. The selection button uses the shared floating-surface stroke and shadow. A Sidebar preview supplies its own source-aware text, so quoting a file selection inserts the excerpt with its path and line range; a quoted web block adds its URL and selector.
+The Web bundle mounts this plugin. Its Client entry registers the selection action with `ctx.uiConversation.interactions` and the keyed quote button in both `conversation.chat.text-interaction` and the right Sidebar's `sidebar.right.pane.text-interaction`. Registrations are removed when the plugin unloads. The selection button uses the shared floating-surface stroke and shadow. A Sidebar preview supplies its own source-aware text, so quoting a file selection inserts the excerpt with its path and line range; a quoted web block adds its URL and selector. Sidebar quotes also pass a compact `QuoteSummary`, so the composer chip shows the file and line range while the model-visible text keeps the complete excerpt and citation.
 
 -----
 

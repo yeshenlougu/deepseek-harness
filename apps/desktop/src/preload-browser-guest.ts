@@ -5,7 +5,37 @@ import { DESKTOP_IPC } from './ipc.ts'
 const MAX_TEXT = 20000
 const MAX_COMMENT = 4000
 const MAX_SELECTOR = 2000
-const CARD_WIDTH = 300
+const CARD_WIDTH = 320
+
+/** Colors that follow the page's color scheme without reading application tokens. */
+interface Palette {
+  readonly surface: string
+  readonly text: string
+  readonly muted: string
+  readonly border: string
+  readonly field: string
+  readonly accent: string
+  readonly accentText: string
+  readonly shadow: string
+  readonly outline: string
+  readonly fill: string
+}
+
+/** @returns the surface and accent palette for the current page color scheme. */
+function palette(): Palette {
+  const dark = typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches
+  return dark
+    ? {
+      surface: '#1f1f22', text: '#f4f4f5', muted: '#a1a1aa', border: '#3f3f46', field: '#18181b',
+      accent: '#3b82f6', accentText: '#ffffff', shadow: '0 12px 32px rgba(0, 0, 0, 0.45)',
+      outline: '#60a5fa', fill: 'rgba(96, 165, 250, 0.18)',
+    }
+    : {
+      surface: '#ffffff', text: '#18181b', muted: '#52525b', border: '#d4d4d8', field: '#ffffff',
+      accent: '#2563eb', accentText: '#ffffff', shadow: '0 12px 32px rgba(24, 24, 27, 0.18)',
+      outline: '#3b82f6', fill: 'rgba(59, 130, 246, 0.14)',
+    }
+}
 
 let host: HTMLDivElement | undefined
 let shadow: ShadowRoot | undefined
@@ -67,19 +97,21 @@ function textOf(block: Element): string {
 
 function ensureHost(): void {
   if (host !== undefined || document.documentElement === null) return
+  const colors = palette()
   host = document.createElement('div')
   host.setAttribute('data-dsh-picker', '')
   Object.assign(host.style, { position: 'fixed', inset: '0', zIndex: '2147483647', pointerEvents: 'none' })
   shadow = host.attachShadow({ mode: 'closed' })
   outline = document.createElement('div')
   Object.assign(outline.style, {
-    position: 'fixed', display: 'none', boxSizing: 'border-box', border: '1.5px solid #3b82f6',
-    background: 'rgba(59, 130, 246, 0.16)', borderRadius: '3px', pointerEvents: 'none',
+    position: 'fixed', display: 'none', boxSizing: 'border-box', border: `1.5px solid ${colors.outline}`,
+    background: colors.fill, borderRadius: '3px', pointerEvents: 'none',
   })
   label = document.createElement('div')
   Object.assign(label.style, {
     position: 'fixed', display: 'none', maxWidth: '70vw', padding: '2px 6px', overflow: 'hidden',
-    borderRadius: '3px', background: '#1d4ed8', color: '#fff', font: '12px/1.4 ui-monospace, monospace',
+    borderRadius: '3px', background: colors.accent, color: colors.accentText,
+    font: '12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace',
     textOverflow: 'ellipsis', whiteSpace: 'nowrap', pointerEvents: 'none',
   })
   shadow.append(outline, label)
@@ -113,35 +145,52 @@ function closeCard(): void {
 /** @param block - block the reader picked. */
 function openCard(block: Element): void {
   if (shadow === undefined) return
+  const colors = palette()
   commenting = true
   highlight(block)
   const panel = document.createElement('div')
   Object.assign(panel.style, {
-    position: 'fixed', width: `${CARD_WIDTH}px`, padding: '10px', pointerEvents: 'auto', color: '#111',
-    background: '#fff', border: '1px solid #d4d4d8', borderRadius: '8px',
-    boxShadow: '0 10px 30px rgba(0, 0, 0, 0.2)', font: '13px/1.5 system-ui, sans-serif',
+    position: 'fixed', width: `${CARD_WIDTH}px`, maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100vh - 16px)',
+    overflow: 'auto', padding: '12px', pointerEvents: 'auto', color: colors.text,
+    background: colors.surface, border: `1px solid ${colors.border}`, borderRadius: '10px',
+    boxShadow: colors.shadow, font: '13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif',
   })
   const heading = document.createElement('div')
   heading.textContent = `评价 ${label?.textContent ?? ''}`
-  Object.assign(heading.style, { marginBottom: '6px', fontWeight: '600' })
+  Object.assign(heading.style, { marginBottom: '8px', fontWeight: '600' })
   const area = document.createElement('textarea')
   Object.assign(area.style, {
-    width: '100%', minHeight: '66px', boxSizing: 'border-box', padding: '6px',
-    border: '1px solid #c9c9cf', borderRadius: '5px', font: 'inherit', resize: 'vertical',
+    width: '100%', minHeight: '76px', boxSizing: 'border-box', padding: '8px', color: colors.text,
+    background: colors.field, border: `1px solid ${colors.border}`, borderRadius: '6px',
+    font: 'inherit', resize: 'vertical', outline: 'none',
   })
   area.placeholder = '评价（必填）'
+  area.addEventListener('focus', () => {
+    area.style.borderColor = colors.accent
+    area.style.boxShadow = `0 0 0 3px ${colors.fill}`
+  })
+  area.addEventListener('blur', () => { area.style.borderColor = colors.border; area.style.boxShadow = 'none' })
   const actions = document.createElement('div')
-  Object.assign(actions.style, { display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '8px' })
+  Object.assign(actions.style, { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '10px' })
   const reject = document.createElement('button')
   reject.type = 'button'
   reject.textContent = '取消'
-  Object.assign(reject.style, { padding: '3px 10px', border: '1px solid #c9c9cf', borderRadius: '5px', background: '#fff', cursor: 'pointer' })
+  Object.assign(reject.style, {
+    padding: '4px 12px', border: `1px solid ${colors.border}`, borderRadius: '6px',
+    background: 'transparent', color: colors.muted, cursor: 'pointer', font: 'inherit',
+  })
   const confirm = document.createElement('button')
   confirm.type = 'button'
   confirm.textContent = '引用'
   confirm.disabled = true
-  Object.assign(confirm.style, { padding: '3px 10px', border: '0', borderRadius: '5px', background: '#1d4ed8', color: '#fff', cursor: 'pointer' })
-  area.addEventListener('input', () => { confirm.disabled = area.value.trim() === '' })
+  Object.assign(confirm.style, {
+    padding: '4px 12px', border: '0', borderRadius: '6px', background: colors.accent,
+    color: colors.accentText, cursor: 'pointer', font: 'inherit', opacity: '0.5',
+  })
+  area.addEventListener('input', () => {
+    confirm.disabled = area.value.trim() === ''
+    confirm.style.opacity = confirm.disabled ? '0.5' : '1'
+  })
   reject.addEventListener('click', () => { closeCard() })
   confirm.addEventListener('click', () => {
     const comment = area.value.trim().slice(0, MAX_COMMENT)
@@ -158,7 +207,7 @@ function openCard(block: Element): void {
   const place = (): void => {
     if (card !== panel) return
     const rect = block.getBoundingClientRect()
-    const left = Math.min(Math.max(8, rect.right + 8), Math.max(8, innerWidth - CARD_WIDTH - 8))
+    const left = Math.min(Math.max(8, rect.right + 8), Math.max(8, innerWidth - panel.offsetWidth - 8))
     const top = Math.min(Math.max(8, rect.top), Math.max(8, innerHeight - panel.offsetHeight - 8))
     Object.assign(panel.style, { left: `${left}px`, top: `${top}px` })
   }

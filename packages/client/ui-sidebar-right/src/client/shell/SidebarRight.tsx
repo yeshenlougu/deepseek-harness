@@ -52,7 +52,7 @@ import { canCloseTab } from '../stores.ts'
 import type { TabOccurrence } from '../tab-domain.ts'
 import type { SidebarRightTabNavigation } from '../contract/slots.ts'
 import type { TabHookContext } from '../tab-info.ts'
-import { composeSidebarQuote } from './quote-source.ts'
+import { composeSidebarQuote, composeSidebarQuoteSummary } from './quote-source.ts'
 import { flashPane } from './flash.ts'
 import css from './SidebarRight.module.css'
 
@@ -256,7 +256,9 @@ function TabBody({ occurrenceId, tabId, content, renderSlot, dispatchInteraction
   const rootRef = useRef<HTMLDivElement | null>(null)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const interactionIds = useInteractionIds(ids => ids)
-  const interaction = useTextInteraction(rootRef, surfaceRef, dispatchInteraction, interactionIds, composeSidebarQuote)
+  const interaction = useTextInteraction(
+    rootRef, surfaceRef, dispatchInteraction, interactionIds, composeSidebarQuote, composeSidebarQuoteSummary,
+  )
   return (
     <div
       key={occurrenceId}
@@ -269,7 +271,7 @@ function TabBody({ occurrenceId, tabId, content, renderSlot, dispatchInteraction
       <div ref={surfaceRef} className={css.textInteraction} data-text-interaction-surface=""
         aria-hidden={interaction.active === null}>
         {interaction.active !== null && renderSlot('sidebar.right.pane.text-interaction', {
-          trigger: interaction.active.trigger, readText: interaction.readText,
+          trigger: interaction.active.trigger, readText: interaction.readText, readSummary: interaction.readSummary,
           dismiss: interaction.dismiss, clearSelection: interaction.clearSelection,
         }, { entryKey: interaction.active.id })}
       </div>

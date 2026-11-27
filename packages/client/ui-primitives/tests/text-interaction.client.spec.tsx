@@ -3,7 +3,7 @@ import { createRef, useCallback, useMemo, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
 import { useTextInteraction, EXTERNAL_TEXT_SELECTION_EVENT } from '../src/text-interaction.ts'
-import type { TextInteractionBinding, TextInteractionGesture, TextQuoteComposer } from '../src/text-interaction.ts'
+import type { TextInteractionBinding, TextInteractionGesture, TextQuoteComposer, TextQuoteSummaryComposer } from '../src/text-interaction.ts'
 
 /** The admission surface a host grants the hook; the hook itself owns no session identity. */
 type TextInteractionRequest = TextInteractionGesture & { readonly open: () => void }
@@ -38,13 +38,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function Area({ id = 'action', admit, onBinding, enabled = true, composer = false, compose }: {
+function Area({ id = 'action', admit, onBinding, enabled = true, composer = false, compose, summary }: {
   enabled?: boolean
   composer?: boolean
   id?: string
   admit?: (request: TextInteractionRequest) => void
   onBinding?: (binding: TextInteractionBinding) => void
   compose?: TextQuoteComposer
+  summary?: TextQuoteSummaryComposer
 }) {
   const root = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
@@ -57,7 +58,7 @@ function Area({ id = 'action', admit, onBinding, enabled = true, composer = fals
     else admit(request)
     return opened ? id : null
   }, [id, admit, enabled])
-  const interaction = useTextInteraction(root, surface, dispatch, ids, compose)
+  const interaction = useTextInteraction(root, surface, dispatch, ids, compose, summary)
   onBinding?.(interaction)
   return <div data-viewport="" data-conversation-scroll="" style={{ overflowX: 'auto', overflowY: 'auto' }}>
     <div ref={root} data-area={id} style={{ position: 'relative' }}>
@@ -266,6 +267,7 @@ describe('text interaction lifecycle', () => {
     const surface = createRef<HTMLDivElement>()
     const hook = renderHook(() => useTextInteraction(root, surface, () => null, []))
     expect(hook.result.current.readText()).toBeNull()
+    expect(hook.result.current.readSummary()).toBeUndefined()
     expect(hook.result.current.openExternal({ text: 'x', rect: { left: 0, top: 0, right: 1, bottom: 1 } })).toBe(false)
     act(() => { hook.result.current.dismiss(); hook.result.current.clearSelection() })
   })
@@ -279,6 +281,15 @@ describe('text interaction lifecycle', () => {
     expect(binding!.readText()).toBe('Hello action @ marked')
   })
 
+  it('offers a compact composer summary for an admitted selection', () => {
+    let binding: TextInteractionBinding | undefined
+    const view = render(<Area onBinding={(value) => { binding = value }} summary={excerpt => ({
+      label: `${excerpt.length} chars`, title: 'source', body: excerpt,
+    })} />)
+    select(view.container.querySelector('[data-text-interaction-source]')!)
+    expect(binding!.readSummary()).toEqual({ label: '12 chars', title: 'source', body: 'Hello action' })
+  })
+
   it('admits an external selection and clears it on an empty offer', () => {
     let binding: TextInteractionBinding | undefined
     const view = render(<Area onBinding={(value) => { binding = value }} admit={(request) => {
@@ -289,10 +300,14 @@ describe('text interaction lifecycle', () => {
     const area = view.container.querySelector<HTMLElement>('[data-area]')!
     const rect = { left: 100, top: 120, right: 140, bottom: 140 }
     act(() => {
-      area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, { bubbles: true, detail: { text: 'external quote', rect } }))
+      area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, {
+        bubbles: true,
+        detail: { text: 'external quote', rect, summary: { label: 'file.ts', title: 'src/file.ts', body: 'external quote' } },
+      }))
     })
     expect(view.getByRole('button', { name: 'action' })).toBeTruthy()
     expect(binding!.readText()).toBe('external quote')
+    expect(binding!.readSummary()).toEqual({ label: 'file.ts', title: 'src/file.ts', body: 'external quote' })
     act(() => {
       area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, { bubbles: true, detail: { text: '', rect } }))
     })
@@ -317,10 +332,12 @@ describe('text interaction lifecycle', () => {
   })
 
   it('places a context-menu action for a source without a selection', async () => {
-    const view = render(<Area admit={(request) => { if (request.trigger === 'contextmenu') request.open() }} />)
+    let binding: TextInteractionBinding | undefined
+    const view = render(<Area onBinding={(value) => { binding = value }} admit={(request) => { if (request.trigger === 'contextmenu') request.open() }} />)
     fireEvent.contextMenu(view.container.querySelector<HTMLElement>('[data-text-interaction-source]')!, { clientX: 110, clientY: 130 })
     await layout()
     expect(view.getByRole('button')).toBeTruthy()
+    expect(binding!.readSummary()).toBeUndefined()
   })
 
   it('falls back to the range rect when client rects are empty', async () => {
@@ -344,7 +361,14 @@ describe('text interaction lifecycle', () => {
     expect(binding!.openExternal({ text: 'quoted', rect: { left: 100, top: 120, right: 140, bottom: 140 } })).toBe(true)
     expect(binding!.readText()).toBe('quoted')
     act(() => { binding!.dismiss() })
-    for (const detail of [null, 'text', { text: 1 }, { text: 'x' }, { text: 'x', rect: 1 }, { text: 'x', rect: null }, { text: 'x', rect: { left: 0 } }]) {
+    for (const detail of [
+      null, 'text', { text: 1 }, { text: 'x' }, { text: 'x', rect: 1 }, { text: 'x', rect: null },
+      { text: 'x', rect: { left: 0 } }, { text: 'x', rect: { left: 0, top: 0, right: 1, bottom: 1 }, summary: 1 },
+      { text: 'x', rect: { left: 0, top: 0, right: 1, bottom: 1 }, summary: { label: 1 } },
+      { text: 'x', rect: { left: 0, top: 0, right: 1, bottom: 1 }, summary: { label: 'x', body: 'b' } },
+      { text: 'x', rect: { left: 0, top: 0, right: 1, bottom: 1 }, summary: { label: 'x', title: 't' } },
+      { text: 'x', rect: { left: 0, top: 0, right: 1, bottom: 1 }, summary: { label: 'x', title: 't', body: 'b', detail: 1 } },
+    ]) {
       act(() => { area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, { bubbles: true, detail })) })
     }
     expect(view.queryByRole('button')).toBeNull()

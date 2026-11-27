@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import type { TextSelection } from '@deepseek-ai/dsh-client-ui-primitives'
-import { composeSidebarQuote } from '../src/client/shell/quote-source.ts'
+import { composeSidebarQuote, composeSidebarQuoteSummary } from '../src/client/shell/quote-source.ts'
 
 afterEach(() => { document.body.innerHTML = '' })
 
@@ -31,6 +31,33 @@ describe('sidebar quote source', () => {
       .toBe('alpha')
   })
 
+  it('returns no summary outside a marked preview', () => {
+    const root = mount('<div><p>alpha</p></div>')
+    const source = root.querySelector('p')!
+    expect(composeSidebarQuoteSummary('alpha', selectionOf(source, range(source.firstChild!, 0, source.firstChild!, 5))))
+      .toBeUndefined()
+  })
+
+  it('uses the final Windows path segment and skips leading blank lines in the summary', () => {
+    const source = mount(
+      '<div data-quote-source="C:\\work\\src\\a.txt"><div data-textpreview-plain data-text-interaction-source="">'
+      + '<div data-textpreview-line="1">alpha</div></div></div>',
+    ).querySelector<HTMLElement>('[data-text-interaction-source]')!
+    const line = source.querySelector('div[data-textpreview-line]')!
+    expect(composeSidebarQuoteSummary('\n  beta', selectionOf(source, range(line.firstChild!, 0, line.firstChild!, 5))))
+      .toEqual({ label: 'a.txt:1', title: 'C:\\work\\src\\a.txt:1', body: 'beta' })
+  })
+
+  it('keeps a trailing-separator path and an empty excerpt summary coherent', () => {
+    const source = mount(
+      '<div data-quote-source="src/dir/"><div data-textpreview-plain data-text-interaction-source="">'
+      + '<div data-textpreview-line="1">alpha</div></div></div>',
+    ).querySelector<HTMLElement>('[data-text-interaction-source]')!
+    const line = source.querySelector('div[data-textpreview-line]')!
+    expect(composeSidebarQuoteSummary('', selectionOf(source, range(line.firstChild!, 0, line.firstChild!, 5))))
+      .toEqual({ label: 'src/dir/:1', title: 'src/dir/:1', body: '' })
+  })
+
   it('quotes Markdown with the file path alone', () => {
     const source = mount(
       '<div data-quote-source="workspace/notes.md"><div data-document-markdown data-text-interaction-source=""><p>alpha <b>beta</b></p></div></div>',
@@ -49,6 +76,8 @@ describe('sidebar quote source', () => {
     const lines = source.querySelectorAll('div[data-textpreview-line]')
     const text = composeSidebarQuote('alpha\nbeta', selectionOf(source, range(lines[0]!.firstChild!, 0, lines[1]!.firstChild!, 4)))
     expect(text).toBe('alpha\nbeta\n\n— `src/a.txt:1-2`')
+    expect(composeSidebarQuoteSummary('alpha\nbeta', selectionOf(source, range(lines[0]!.firstChild!, 0, lines[1]!.firstChild!, 4))))
+      .toEqual({ label: 'a.txt:1-2', title: 'src/a.txt:1-2', body: 'alpha' })
   })
 
   it('collapses one plain-text line to a single number', () => {
