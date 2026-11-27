@@ -33,11 +33,11 @@ describe('sidebar quote source', () => {
 
   it('quotes Markdown with the file path alone', () => {
     const source = mount(
-      '<div data-quote-source="docs/readme.md"><div data-document-markdown data-text-interaction-source=""><p>alpha <b>beta</b></p></div></div>',
+      '<div data-quote-source="workspace/notes.md"><div data-document-markdown data-text-interaction-source=""><p>alpha <b>beta</b></p></div></div>',
     ).querySelector<HTMLElement>('[data-text-interaction-source]')!
     const paragraph = source.querySelector('p')!
     const text = composeSidebarQuote('alpha beta', selectionOf(source, range(paragraph.firstChild!, 0, paragraph.lastChild!.firstChild!, 4)))
-    expect(text).toBe('alpha beta\n\n— `docs/readme.md`')
+    expect(text).toBe('alpha beta\n\n— `workspace/notes.md`')
   })
 
   it('adds the selected plain-text line range', () => {
