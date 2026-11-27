@@ -332,16 +332,14 @@ describe('BrowserBody', () => {
       for (const listener of listeners) {
         listener({
           text: 'block text', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing is off',
-          dom: '<div class="card">block text</div>', styles: 'display: block; color: rgb(0, 0, 0)',
+          dom: '<div class="card" style="display: block">block text</div>',
           screenshot: { data: new Uint8Array([1, 2]), mime: 'image/png', width: 20, height: 10 },
         })
       }
     })
     expect(inserted[0]).toContain('block text')
-    expect(inserted[0]).toContain('DOM:')
-    expect(inserted[0]).toContain('<div class="card">block text</div>')
-    expect(inserted[0]).toContain('Styles:')
-    expect(inserted[0]).toContain('display: block; color: rgb(0, 0, 0)')
+    expect(inserted[0]).toContain('HTML (computed CSS inlined):')
+    expect(inserted[0]).toContain('<div class="card" style="display: block">block text</div>')
     expect(inserted[1]).toBe('spacing is off')
     expect(imageDrafts.create).toHaveBeenCalledOnce()
     expect(inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
@@ -355,7 +353,7 @@ describe('BrowserBody', () => {
       for (const listener of listeners) {
         listener({
           text: 'refused', selector: 'div', url: 'https://page.test', title: 'Page', comment: 'must not arrive',
-          dom: '', styles: '',
+          dom: '',
         })
       }
     })

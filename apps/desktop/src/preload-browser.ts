@@ -70,13 +70,12 @@ function readPicked(value: unknown): DesktopBrowserPicked | undefined {
   if (!('title' in value) || typeof value.title !== 'string') return undefined
   if (!('comment' in value) || typeof value.comment !== 'string') return undefined
   if (!('dom' in value) || typeof value.dom !== 'string') return undefined
-  if (!('styles' in value) || typeof value.styles !== 'string') return undefined
   const screenshot = 'screenshot' in value ? readScreenshot(value.screenshot) : undefined
   if ('screenshot' in value && value.screenshot !== undefined && screenshot === undefined) return undefined
   return {
     lease: value.lease as DesktopBrowserLeaseId,
     text: value.text, selector: value.selector, url: value.url, title: value.title, comment: value.comment,
-    dom: value.dom, styles: value.styles,
+    dom: value.dom,
     ...(screenshot === undefined ? {} : { screenshot }),
   }
 }

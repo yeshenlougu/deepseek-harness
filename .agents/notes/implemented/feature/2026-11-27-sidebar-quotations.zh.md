@@ -16,7 +16,7 @@ Status: implemented
 
 文档预览标记可引用区域及其来源：Markdown 使用 `textInteractionSource`，代码与纯文本标记正文，预览根节点携带 `data-quote-source`。交互式 HTML 预览在沙箱文档的生成 bootstrap 中运行选区中继，发送文本与矩形；`HtmlBody` 校验来源 `contentWindow`、映射锚点、追加文件引用，并派发共享外部选区事件。静态 HTML 预览不运行脚本，因此不提供引用。
 
-Desktop 浏览器 tab 增加页面内区块选择器：沙箱 guest preload 描边悬停元素，用 `tag.class` 命名，点击时归一到最近的区块，在区块旁收集必填评论，并通过租约 IPC 上报。工具栏开关通过 `BrowserFrameState.pickerEnabled` 发布；客户端把区块文本、页面 URL、CSS 选择器、限长外部 HTML 与计算样式摘要组装成引用，再连同评论插入当前 Session 的输入框。可选的截图勾选框会让主进程用 `capturePage` 截取区块可见区域；PNG 作为浏览器拥有的图片草稿附件加入同一输入框。选择模式保持开启以便继续标注，按 Escape 或整页导航时结束。Web 浏览器 tab 没有选择器，因为跨域 iframe 无法读取。
+Desktop 浏览器 tab 增加页面内区块选择器：沙箱 guest preload 描边悬停元素，用 `tag.class` 命名，点击时归一到最近的可见区块，在区块旁收集必填评论，并通过租约 IPC 上报。工具栏开关通过 `BrowserFrameState.pickerEnabled` 发布；客户端把区块文本、页面 URL、CSS 选择器，以及保留 class 并把计算 CSS 内联到元素上的限长 HTML 源码快照组装成引用，再连同评论插入当前 Session 的输入框。可选的截图勾选框会让主进程用 `capturePage` 截取区块可见区域；PNG 作为浏览器拥有的图片草稿附件加入同一输入框。选择模式保持开启以便继续标注，按 Escape 或整页导航时结束。Web 浏览器 tab 没有选择器，因为跨域 iframe 无法读取。
 
 引用仍是普通 Markdown 文本。文件引用是摘录后空行分隔的 `— \`path:lines\``；网页引用追加 `— \`url\`` 与 `— \`selector\``。消息之外不存储任何东西，因此来源会进入日志并对模型可见，而无需新增会话事件或草稿字段。[富文本引用决策](2026-08-26-web-rich-text-quotes.zh.md) 仍拥有输入框原子性、草稿区间与持久化；本决策只扩大准入区域及其来源文本的组装方式。
 
@@ -38,7 +38,7 @@ Desktop 浏览器 tab 增加页面内区块选择器：沙箱 guest preload 描�
 - 区域通过标记来源与引用属性完成准入；未标记的聊天与预览区域保持原行为。
 - HTML 预览引用仅限交互模式与该预览自身文档；不会遍历子 frame 与 closed shadow root。
 - Desktop 区块选择只覆盖 guest 的顶层文档，依赖沙箱 preload、租约 IPC、主进程 payload 校验，以及会话服务的浏览器拥有草稿附件。
-- DOM 与样式文本会把模型可见引用增加到最多 4000 与 1600 字符；截图默认关闭，上限 4 MB，且只截取区块可见区域。
+- DOM 文本会把模型可见引用增加到最多 12000 字符；截图默认关闭，上限 4 MB，且只截取区块可见区域。
 - 引用是纯文本：来源标注插入后不能独立修改或本地化，输入框展示的文本与模型收到的一致。
 - 共享 hook 现在服务两个功能区域；其测试覆盖选区、上下文菜单、外部选区、定位与关闭。
 

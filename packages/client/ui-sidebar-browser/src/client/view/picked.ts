@@ -16,8 +16,7 @@ function firstLine(text: string): string {
  */
 export function pickedQuote(selection: BrowserPickedSelection): { readonly text: string; readonly summary: QuoteSummary } {
   const sections = [selection.text, '', formatQuoteCitation(selection.url), formatQuoteCitation(selection.selector)]
-  if (selection.dom !== '') sections.push('', 'DOM:', '```html', selection.dom, '```')
-  if (selection.styles !== '') sections.push('', 'Styles:', '```css', selection.styles, '```')
+  if (selection.dom !== '') sections.push('', 'HTML (computed CSS inlined):', '```html', selection.dom, '```')
   return {
     text: sections.join('\n'),
     summary: {

@@ -57,9 +57,13 @@ function escape(value: string): string {
 /** @param element - hovered element. @returns its nearest block container. */
 function blockOf(element: Element): Element {
   let node: Element | null = element
+  const inlineTags = new Set(['A', 'B', 'EM', 'I', 'LABEL', 'SMALL', 'SPAN', 'STRONG'])
   while (node !== null && node !== document.documentElement) {
-    const display = getComputedStyle(node).display
-    if (/^(block|flow-root|flex|grid|table|table-cell|list-item)$/u.test(display)) return node
+    const style = getComputedStyle(node)
+    const rect = node.getBoundingClientRect()
+    const block = /^(block|flow-root|flex|grid|table|table-cell|list-item)$/u.test(style.display)
+    if (block && !inlineTags.has(node.tagName) && node.getAttribute('aria-hidden') !== 'true'
+      && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0) return node
     node = node.parentElement
   }
   return element
@@ -95,20 +99,59 @@ function textOf(block: Element): string {
   return text.trim().slice(0, MAX_TEXT)
 }
 
-/** @param block - selected block. @returns a bounded, human-readable style summary. */
-function styleSummary(block: Element): string {
-  const style = getComputedStyle(block)
-  const rect = block.getBoundingClientRect()
-  const parts = [`box ${Math.round(rect.width)}x${Math.round(rect.height)}`]
-  for (const property of [
-    'display', 'position', 'color', 'background-color', 'font-family', 'font-size', 'font-weight',
-    'line-height', 'margin', 'padding', 'border', 'border-radius', 'gap', 'flex-direction',
-    'align-items', 'justify-content', 'text-align', 'box-shadow', 'overflow',
-  ]) {
-    const value = style.getPropertyValue(property)
-    if (value !== '') parts.push(`${property}: ${value}`)
+/** Computed declarations copied onto each snapshot element so the snippet carries its CSS. */
+const SNAPSHOT_STYLES = [
+  'display', 'position', 'top', 'left', 'width', 'height', 'box-sizing', 'margin', 'padding', 'border',
+  'border-radius', 'background-color', 'color', 'font-family', 'font-size', 'font-weight', 'font-style',
+  'line-height', 'letter-spacing', 'text-align', 'text-decoration', 'white-space', 'overflow', 'opacity',
+  'box-shadow', 'gap', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'grid-template-columns',
+] as const
+
+/**
+ * Copy computed declarations and absolute asset URLs onto one cloned element.
+ * @param original - live source element.
+ * @param copy - deep clone at the same position.
+ */
+function inlineSnapshotStyles(original: Element, copy: Element): void {
+  const style = getComputedStyle(original)
+  const declarations = SNAPSHOT_STYLES
+    .map((property) => {
+      const value = style.getPropertyValue(property)
+      return value === '' ? '' : `${property}: ${value}`
+    })
+    .filter(Boolean)
+    .join('; ')
+  if (declarations !== '') copy.setAttribute('style', declarations)
+  for (const attribute of [...copy.attributes]) {
+    if (attribute.name.startsWith('on')) copy.removeAttribute(attribute.name)
   }
-  return parts.join('; ').slice(0, 1600)
+  for (const attribute of ['href', 'src']) {
+    if (!copy.hasAttribute(attribute) || !(copy instanceof HTMLElement)) continue
+    const value = copy.getAttribute(attribute)
+    if (value === null || value === '') continue
+    try { copy.setAttribute(attribute, new URL(value, location.href).href) } catch { /* keep a malformed URL as authored */ }
+  }
+}
+
+/**
+ * Build a bounded HTML source snapshot with computed CSS inlined.
+ * @param block - selected block.
+ * @returns HTML whose elements retain class names and carry their computed declarations.
+ */
+function snapshotOf(block: Element): string {
+  const clone = block.cloneNode(true) as Element
+  const walk = (original: Element, copy: Element): void => {
+    if (/^(SCRIPT|STYLE|LINK|IFRAME|NOSCRIPT)$/u.test(copy.tagName)) { copy.remove(); return }
+    inlineSnapshotStyles(original, copy)
+    const originals = [...original.children]
+    const copies = [...copy.children]
+    for (const [index, child] of originals.entries()) {
+      const copyChild = copies[index]
+      if (copyChild !== undefined) walk(child, copyChild)
+    }
+  }
+  walk(block, clone)
+  return clone.outerHTML.slice(0, 12000)
 }
 
 /** @param block - selected block. @returns the visible portion of its viewport rectangle, or undefined off screen. */
@@ -241,7 +284,7 @@ function openCard(block: Element): void {
     clearHighlight()
     ipcRenderer.send(DESKTOP_IPC.browserPickerPicked, {
       url: location.href, title: document.title, selector: selectorOf(block), text: textOf(block), comment,
-      dom: block.outerHTML.slice(0, 4000), styles: styleSummary(block),
+      dom: snapshotOf(block),
       capture: screenshot.checked && rect !== undefined,
       ...(rect === undefined ? {} : { rect }),
     })

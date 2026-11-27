@@ -775,10 +775,10 @@ it('applies the guest picker and forwards only validated block picks to its owne
   guest.send.mockClear()
   guests.setPicker(f.contents, reservation.lease, true)
   expect(guest.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.browserPickerSet, true)
-  guests.picked(guest, { text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing', dom: '<div>', styles: 'display: block' })
+  guests.picked(guest, { text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing', dom: '<div>' })
   expect(f.contents.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.browserPickerPicked, {
     lease: reservation.lease, text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing',
-    dom: '<div>', styles: 'display: block',
+    dom: '<div>',
   })
   f.contents.send.mockClear()
   guests.picked(guest, { text: 'block', selector: 'div', url: 'https://page.test', title: 'Page', comment: '   ' })
@@ -799,16 +799,15 @@ it('captures a requested screenshot and forwards bounded block markup', async ()
   f.contents.send.mockClear()
   await guests.picked(guest, {
     text: 'block', selector: 'div#u1', url: 'https://page.test', title: 'Page', comment: 'spacing',
-    dom: '<div id="u1">block</div>', styles: 'display: block', capture: true,
+    dom: '<div id="u1">block</div>', capture: true,
     rect: { x: 1, y: 2, width: 10, height: 12 },
   })
   expect(guest.capturePage).toHaveBeenCalledWith({ x: 1, y: 2, width: 10, height: 12 })
   const payload = f.contents.send.mock.calls[0]![1] as {
     dom: string
-    styles: string
     screenshot: { data: Uint8Array; mime: string; width: number; height: number }
   }
-  expect(payload).toMatchObject({ dom: '<div id="u1">block</div>', styles: 'display: block' })
+  expect(payload).toMatchObject({ dom: '<div id="u1">block</div>' })
   expect(payload.screenshot).toMatchObject({ mime: 'image/png', width: 12, height: 8 })
   expect([...payload.screenshot.data]).toEqual([1, 2, 3])
 })

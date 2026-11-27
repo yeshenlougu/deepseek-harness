@@ -37,10 +37,8 @@ export interface DesktopBrowserPicked {
   readonly title: string
   /** The reader's required evaluation of the block. */
   readonly comment: string
-  /** Bounded outer HTML of the block. */
+  /** Bounded HTML source with computed CSS inlined. */
   readonly dom: string
-  /** Bounded computed-style summary of the block. */
-  readonly styles: string
   /** Optional capture requested from the comment card. */
   readonly screenshot?: DesktopBrowserScreenshot
 }

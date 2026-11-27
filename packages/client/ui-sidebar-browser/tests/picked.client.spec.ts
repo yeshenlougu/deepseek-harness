@@ -7,7 +7,7 @@ import { applyPickedScreenshot, pickedQuote } from '../src/client/view/picked.ts
 function selection(overrides: Partial<BrowserPickedSelection> = {}): BrowserPickedSelection {
   return {
     text: '设置登录', selector: 'div#u1', url: 'https://www.baidu.com/', title: '百度一下', comment: '标题偏上',
-    dom: '', styles: '', ...overrides,
+    dom: '', ...overrides,
   }
 }
 
@@ -20,16 +20,16 @@ function inputActions(addAttachments: InputActions['addAttachments'] = vi.fn(() 
 }
 
 describe('picked browser quote', () => {
-  it('composes markup and style sections with a compact summary', () => {
-    const result = pickedQuote(selection({ dom: '<div id="u1">设置登录</div>', styles: 'display: block' }))
-    expect(result.text).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`\n\nDOM:\n```html\n<div id="u1">设置登录</div>\n```\n\nStyles:\n```css\ndisplay: block\n```')
+  it('composes markup with inlined CSS and a compact summary', () => {
+    const result = pickedQuote(selection({ dom: '<div id="u1" style="display: block">设置登录</div>' }))
+    expect(result.text).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`\n\nHTML (computed CSS inlined):\n```html\n<div id="u1" style="display: block">设置登录</div>\n```')
     expect(result.summary).toEqual({
       label: 'div#u1', title: '百度一下', detail: 'https://www.baidu.com/', body: '设置登录',
     })
   })
 
   it('omits empty optional sections and falls back to the URL without a title', () => {
-    const result = pickedQuote(selection({ text: '设置登录', title: '', dom: '', styles: '' }))
+    const result = pickedQuote(selection({ text: '设置登录', title: '', dom: '' }))
     expect(result.text).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`')
     expect(result.summary).toMatchObject({ title: 'https://www.baidu.com/', body: '设置登录' })
   })

@@ -40,10 +40,8 @@ export interface BrowserPickedSelection {
   readonly title: string
   /** The reader's required evaluation of the block. */
   readonly comment: string
-  /** Bounded outer HTML of the block. */
+  /** Bounded HTML source with computed CSS inlined. */
   readonly dom: string
-  /** Bounded computed-style summary of the block. */
-  readonly styles: string
   /** Optional capture requested from the comment card. */
   readonly screenshot?: { readonly data: Uint8Array; readonly mime: 'image/png'; readonly width: number; readonly height: number }
 }

@@ -28,7 +28,6 @@ interface PickedPayload {
   readonly title: string
   readonly comment: string
   readonly dom: string
-  readonly styles: string
   readonly capture: boolean
   readonly rect?: PickedRect
 }
@@ -41,15 +40,14 @@ function readPicked(value: unknown): PickedPayload | undefined {
   const title = 'title' in value && typeof value.title === 'string' ? value.title.slice(0, 512) : undefined
   const comment = 'comment' in value && typeof value.comment === 'string' ? value.comment.slice(0, 4000).trim() : undefined
   const url = 'url' in value && typeof value.url === 'string' ? value.url : undefined
-  const dom = 'dom' in value && typeof value.dom === 'string' ? value.dom.slice(0, 4000) : ''
-  const styles = 'styles' in value && typeof value.styles === 'string' ? value.styles.slice(0, 1600) : ''
+  const dom = 'dom' in value && typeof value.dom === 'string' ? value.dom.slice(0, 12000) : ''
   const capture = 'capture' in value && value.capture === true
   if (text === undefined || selector === undefined || title === undefined || comment === undefined || comment === ''
     || url === undefined || url.length > 4096 || !URL.canParse(url)) return undefined
   const parsed = new URL(url)
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username !== '' || parsed.password !== '') return undefined
   const rect = 'rect' in value ? readRect(value.rect) : undefined
-  return { text, selector, title, comment, url, dom, styles, capture, ...(rect === undefined ? {} : { rect }) }
+  return { text, selector, title, comment, url, dom, capture, ...(rect === undefined ? {} : { rect }) }
 }
 
 /** @param value - untrusted capture rectangle. @returns finite positive dimensions. */
@@ -239,7 +237,7 @@ export class DesktopBrowserGuests {
       : undefined
     lease.owner.send(DESKTOP_IPC.browserPickerPicked, {
       lease: id, text: picked.text, selector: picked.selector, url: picked.url, title: picked.title,
-      comment: picked.comment, dom: picked.dom, styles: picked.styles,
+      comment: picked.comment, dom: picked.dom,
       ...(screenshot === undefined ? {} : { screenshot }),
     })
   }
