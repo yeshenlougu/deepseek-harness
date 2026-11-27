@@ -89,6 +89,8 @@ tab 类型分两阶段注册，随包发布的引导类型走的正是别的包�
 
 另有两个席位扩展已有之物：`sidebar.right.tab.guide`（chain）替换引导 tab 的正文而不替换 tab，`sidebar.right.tab.menu.item`（list）在套件自己的布局动作之后向 tab 菜单追加内容级动作。目前没有面向格级动作或折叠态控件的席位，因为还没有东西需要它。
 
+还有一个承载引用操作的席位：`sidebar.right.pane.text-interaction`（keyed、session）渲染在任一 tab 正文的选区上方。tab 正文包装层持有交互根与浮层；正文用 `data-text-interaction-source` 标记可选中文本，并用 `data-quote-source` 标记来源文件。`message-quotes` 在这里注册引用按钮，因此选中文本会把带文件路径与行号的 blockquote 插入当前 Session 的输入框。该席位通过与聊天记录相同的 Session 交互注册表分发，并在 tab 切换或格隐藏时关闭。
+
 <a id="ctxsidebarright"></a>
 ## `ctx.sidebarRight`
 

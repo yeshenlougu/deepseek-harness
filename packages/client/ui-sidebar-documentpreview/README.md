@@ -45,6 +45,8 @@ Document implementations register metadata with `ctx.documentPreviews.register({
 
 A tab uses the Session address built by `fileAddressFor`, carrying an absolute path, or a relative one while the opener does not know the Session's directory. Routing preserves `.` and `..` path segments in the address and its content identity; the Host resolves them. `hostFileOf(address)` takes the Session only from that address, with no external Session argument; neither current nor Tab Session is borrowed. The Host resolves file and related paths through the Session filesystem, whose backend controls read authority. Metadata for the same complete address is shared by every UI, including Global components. The [Workspace Files README](../../api/workspace-files/README.md) owns these rules; renderer selection does not change the navigation address.
 
+Selecting text in a Markdown, code, or plain-text preview offers the Sidebar quote action. The quote carries the file path and, where the renderer exposes row numbers, the selected line range. The interactive HTML preview relays its sandboxed selection to the same action with the file path alone; the static preview runs no scripts and offers no quote.
+
 After all text pages load, Markdown images use the authenticated `/api/file` route for absolute file paths and paths relative to the source document's directory. Relative images wait for the Host's absolute document path. URL escapes are decoded once; query and fragment suffixes are excluded from the filename. HTTP(S) images retain their authored URLs, and failed image loads show alt text. Local images require an HTTP(S) application base URL; image files are not added to automatic-refresh dependencies.
 
 <a id="how-it-reads"></a>

@@ -89,6 +89,8 @@ Which type opens a resource follows the editor-resolver convention: the types wh
 
 Two more seats extend what is already there: `sidebar.right.tab.guide` (chain) replaces the guide tab's body without replacing the tab, and `sidebar.right.tab.menu.item` (list) appends content-level actions to a tab's menu after the kit's own layout actions. No seat exists for pane-level actions or for collapsed-state controls yet, because nothing needs one.
 
+One seat carries quote actions: `sidebar.right.pane.text-interaction` (keyed, session) renders above a selection in any tab body. The body wrapper owns the interaction root and surface; a body becomes selectable by marking text with `data-text-interaction-source` and its file with `data-quote-source`. `message-quotes` registers the quote button there, so a selection inserts a blockquote with the file path and selected lines into the Session's composer. The seat dispatches through the same Session interaction registry as the Chat transcript and dismisses on a tab switch or hidden pane.
+
 <a id="ctxsidebarright"></a>
 ## `ctx.sidebarRight`
 

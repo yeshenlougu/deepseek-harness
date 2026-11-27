@@ -46,6 +46,8 @@ The `browser.new` command opens a separate Browser page in the focused dock pane
 
 The toolbar provides Back, Forward, Reload, Go, and Open in system browser. Web also offers a per-tab sandbox toggle; disabling it is temporary and displays an amber warning with neutral text. Desktop shows the observed page title. After a restart, Browser shows the saved title and URL; Restore or Reload opens that address only when requested.
 
+On Desktop, the toolbar's inspect control turns on a page-side block picker. Hovering an element outlines it and names it in place; clicking selects its nearest block and opens a comment box beside it. The comment is required. Submitting composes one quote of the block text with the page URL and CSS selector, then inserts it and the comment into the current Session's composer; the picker stays on for further blocks and ends on Escape or a full navigation. The picker runs in a sandboxed guest preload, so the page cannot reach its UI or IPC bridge.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -93,7 +95,7 @@ None, as Browser tabs are user-facing presentation state and register no tool, p
 
 #### KV Cache effect
 
-None; browsing does not enter a model request.
+None; browsing does not enter a model request. A quoted block and its comment enter the user message as ordinary text, so they are logged and model-visible through the conversation, not through this package.
 
 ## Known Limitations and Deferred Work
 
@@ -107,6 +109,7 @@ The isolation policy deliberately gives up some browser compatibility:
 - Browsers conceal many iframe failures for security: DNS, TLS, mixed-content, CSP, and `X-Frame-Options` failures may emit `load` or no actionable event instead of `error`. The load-failure notice is best-effort.
 - Saved title and URL survive reloads and plugin unload while the tab remains in Sidebar's layout. Closing the tab removes its checkpoint. Restart restoration does not recover page memory, unsaved forms or Chromium's history stack.
 - Local files are rejected and remain owned by Document Preview.
+- Block picking exists only on Desktop and only in the top document. Elements inside child frames, closed shadow roots, and pseudo-elements cannot be picked. Full navigation ends the picker; an in-page route change keeps it active.
 - Desktop shares process-local storage partitions by canonical workspace CWD; Sessions without a resolved Workspace are isolated separately. Cookies and Web storage do not survive application restart. Guest permissions, downloads and native popups are denied; approved HTTP(S) popup requests open Sidebar tabs. Host-address filtering is not a general private-network or DNS-rebinding firewall.
 
 <a id="dev-note"></a>

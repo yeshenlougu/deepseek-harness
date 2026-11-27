@@ -46,6 +46,8 @@ Client 插件可以调用 `ctx.sidebarRight.openTab('browser', { params: { url }
 
 工具栏提供后退、前进、刷新、前往和在系统浏览器中打开。Web 还提供逐 tab sandbox 开关；关闭它是临时选择，并会显示灰字、琥珀色底的警告。Desktop 显示观察到的页面标题。重启后，Browser 展示保存的标题和 URL；只有点击恢复或刷新才打开该地址。
 
+在 Desktop 上，工具栏的检查按钮开启页面内区块选择。悬停元素会就地描边并显示名称；点击会选择其最近的区块，并在旁边打开评论框。评论为必填。提交时会把区块文本、页面 URL 与 CSS 选择器组装成一条引用，连同评论一起插入当前 Session 的输入框；选择模式保持开启以便继续标注，按 Escape 或整页导航时结束。选择器运行在沙箱 guest preload 中，页面无法访问其 UI 或 IPC 桥。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -93,7 +95,7 @@ Desktop 主进程批准 guest 租约，并执行挂载、导航和权限策略�
 
 #### KV Cache 影响
 
-无；浏览内容不进入模型请求。
+无；浏览内容不进入模型请求。被引用的区块与评论作为普通文本进入用户消息，因此通过会话被记录并对模型可见，而不是通过本包。
 
 ## 已知限制与延期工作
 
@@ -107,6 +109,7 @@ Desktop 主进程批准 guest 租约，并执行挂载、导航和权限策略�
 - 出于安全原因，浏览器会隐藏很多 iframe 失败：DNS、TLS、mixed-content、CSP 与 `X-Frame-Options` 失败可能触发 `load`，也可能不提供可操作 event，而不是触发 `error`。加载失败 notice 只能作为 best-effort 提示。
 - 只要 tab 仍在 Sidebar 布局中，保存的标题和 URL 就会跨刷新与插件卸载保留。关闭 tab 会删除其检查点。重启恢复不恢复页面内存、未保存的表单或 Chromium history 栈。
 - 本地文件会被拒绝，并继续由 Document Preview 负责。
+- 区块选择仅存在于 Desktop，且仅限顶层文档。子 frame、closed shadow root 与伪元素中的元素无法选择。整页导航会结束选择；页内路由变化保持选择模式。
 - Desktop 按规范化的工作区 CWD 共享进程内存储分区；没有解析到 Workspace 的 Session 单独隔离。Cookie 与 Web storage 不跨应用重启保留。guest 权限、下载与原生 popup 均被拒绝；通过检查的 HTTP(S) popup 请求会打开 Sidebar tab。Host 地址过滤不是通用私网或 DNS-rebinding 防火墙。
 
 <a id="dev-note"></a>

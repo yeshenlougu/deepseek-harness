@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-27-sidebar-quotations.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-27-sidebar-quotations.md
+/agent-note-sidebar-quotations-share-the-chat-selection-pipeline:
+  en: 762a1a6eaa1a87d4
+  zh: 248da385da6939e0
+/agent-note-sidebar-quotations-share-the-chat-selection-pipeline/problem:
+  en: 4cf9794e06edac70
+  zh: 85f106752f9845c3
+/agent-note-sidebar-quotations-share-the-chat-selection-pipeline/decision:
+  en: ad2504da20488cfc
+  zh: 9a7db6c763bd1588
+/agent-note-sidebar-quotations-share-the-chat-selection-pipeline/alternatives-considered:
+  en: 361429617f05c6d4
+  zh: 37ca22dd8d0bda32
+/agent-note-sidebar-quotations-share-the-chat-selection-pipeline/consequences:
+  en: 56986c6946501dc3
+  zh: bd371c47e18f1223
+/agent-note-sidebar-quotations-share-the-chat-selection-pipeline/testing:
+  en: 51ce8e83f8911ddd
+  zh: 74dfeac250ec1cba
