@@ -45,7 +45,7 @@ describe('sidebar quote source', () => {
     ).querySelector<HTMLElement>('[data-text-interaction-source]')!
     const line = source.querySelector('div[data-textpreview-line]')!
     expect(composeSidebarQuoteSummary('\n  beta', selectionOf(source, range(line.firstChild!, 0, line.firstChild!, 5))))
-      .toEqual({ label: 'a.txt:1', title: 'C:\\work\\src\\a.txt:1', body: 'beta' })
+      .toEqual({ label: 'beta', title: 'C:\\work\\src\\a.txt:1', body: '' })
   })
 
   it('keeps a trailing-separator path and an empty excerpt summary coherent', () => {
@@ -77,7 +77,7 @@ describe('sidebar quote source', () => {
     const text = composeSidebarQuote('alpha\nbeta', selectionOf(source, range(lines[0]!.firstChild!, 0, lines[1]!.firstChild!, 4)))
     expect(text).toBe('alpha\nbeta\n\n— `src/a.txt:1-2`')
     expect(composeSidebarQuoteSummary('alpha\nbeta', selectionOf(source, range(lines[0]!.firstChild!, 0, lines[1]!.firstChild!, 4))))
-      .toEqual({ label: 'a.txt:1-2', title: 'src/a.txt:1-2', body: 'alpha' })
+      .toEqual({ label: 'alpha', title: 'src/a.txt:1-2', body: '' })
   })
 
   it('collapses one plain-text line to a single number', () => {

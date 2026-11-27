@@ -25,8 +25,6 @@ export interface TextInteractionSurface {
   readonly clearSelection: () => void
   /** @returns the compact composer presentation of the current quote; the text stays model-visible. */
   readonly readSummary?: () => QuoteSummary | undefined
-  /** Insert the composed text verbatim instead of a quote node; used where source visibility matters. */
-  readonly plainText?: boolean
 }
 
 /**

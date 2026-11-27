@@ -272,7 +272,7 @@ function TabBody({ occurrenceId, tabId, content, renderSlot, dispatchInteraction
         aria-hidden={interaction.active === null}>
         {interaction.active !== null && renderSlot('sidebar.right.pane.text-interaction', {
           trigger: interaction.active.trigger, readText: interaction.readText, readSummary: interaction.readSummary,
-          dismiss: interaction.dismiss, clearSelection: interaction.clearSelection, plainText: true,
+          dismiss: interaction.dismiss, clearSelection: interaction.clearSelection,
         }, { entryKey: interaction.active.id })}
       </div>
     </div>

@@ -40,14 +40,6 @@ describe('quote action consumer', () => {
     expect(fixture.value.dismiss).toHaveBeenCalledOnce()
   })
 
-  it('inserts source text verbatim when the area asks for plain text', () => {
-    const fixture = props()
-    const view = render(<QuoteSelectionAction {...fixture.value} plainText />)
-    fireEvent.click(view.getByRole('button', { name: 'Quote text' }))
-    expect(fixture.inputActions.insertText).toHaveBeenCalledWith('Hello world', { start: 0, end: 0, draftRev: 0 })
-    expect(fixture.inputActions.insertQuote).not.toHaveBeenCalled()
-  })
-
   it('passes a compact composer summary while keeping the text model-visible', () => {
     const fixture = props()
     const summary = { label: 'a.ts:1', title: 'src/a.ts:1', body: 'Hello' }

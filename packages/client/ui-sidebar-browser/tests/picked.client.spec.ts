@@ -25,20 +25,29 @@ describe('picked browser quote', () => {
       dom: '<div class="card">设置登录</div>', fallbackDom: '<div class="card" style="display: block">设置登录</div>',
       css: '.card { display: block; color: red; }',
     }))
-    expect(result).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`\n\nHTML:\n```html\n<div class="card">设置登录</div>\n```\n\nCSS:\n```css\n.card { display: block; color: red; }\n```')
+    expect(result.text).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`\n\nHTML:\n```html\n<div class="card">设置登录</div>\n```\n\nCSS:\n```css\n.card { display: block; color: red; }\n```')
+    expect(result.summary).toEqual({
+      label: '设置登录', title: '百度一下', detail: 'div#u1', body: '',
+    })
   })
 
   it('falls back to inlined computed CSS without a CDP result', () => {
     const result = pickedQuote(selection({ dom: '<div class="card">设置登录</div>', fallbackDom: '<div class="card" style="display: block">设置登录</div>' }))
-    expect(result).toContain('HTML (computed CSS inlined):\n```html\n<div class="card" style="display: block">设置登录</div>')
-    expect(result).not.toContain('CSS:')
-    expect(pickedQuote(selection({ css: '', dom: '', fallbackDom: '<div>fallback</div>' })))
+    expect(result.text).toContain('HTML (computed CSS inlined):\n```html\n<div class="card" style="display: block">设置登录</div>')
+    expect(result.text).not.toContain('CSS:')
+    expect(pickedQuote(selection({ css: '', dom: '', fallbackDom: '<div>fallback</div>' })).text)
       .toContain('HTML (computed CSS inlined):\n```html\n<div>fallback</div>')
   })
 
-  it('omits empty optional sections', () => {
-    const result = pickedQuote(selection({ text: '设置登录', dom: '', fallbackDom: '' }))
-    expect(result).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`')
+  it('omits empty optional sections and labels the chip with the excerpt', () => {
+    const result = pickedQuote(selection({ text: '\n  ', dom: '', fallbackDom: '' }))
+    expect(result.text).toBe('\n  \n\n— `https://www.baidu.com/`\n— `div#u1`')
+    expect(result.summary.label).toBe('div#u1')
+    expect(result.summary.body).toBe('')
+  })
+
+  it('falls back to the URL when the page has no title', () => {
+    expect(pickedQuote(selection({ title: '' })).summary.title).toBe('https://www.baidu.com/')
   })
 
   it('leaves the composer untouched when no screenshot was requested', () => {

@@ -84,8 +84,8 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   useEffect(() => {
     if (frame.pickerEnabled === undefined) return
     return onPicked(tab.id, (selection) => {
-      const text = pickedQuote(selection)
-      if (!inputActions.insertText(text, inputActions.captureInsertion())) return
+      const { text, summary } = pickedQuote(selection)
+      if (!inputActions.insertQuote(text, summary)) return
       applyPickedScreenshot(selection, inputActions, createImageDrafts, releaseImageDrafts)
       inputActions.insertText(selection.comment, inputActions.captureInsertion())
     })

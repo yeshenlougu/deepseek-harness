@@ -103,9 +103,10 @@ export function composeSidebarQuoteSummary(excerpt: string, selection: TextSelec
   const location = locationOf(selection)
   if (location === undefined) return undefined
   const suffix = lineSuffix(location)
+  const excerptLine = firstLine(excerpt)
   return {
-    label: `${basename(location.path)}${suffix}`,
+    label: excerptLine === '' ? `${basename(location.path)}${suffix}` : excerptLine,
     title: `${location.path}${suffix}`,
-    body: firstLine(excerpt),
+    body: '',
   }
 }

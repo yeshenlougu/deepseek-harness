@@ -345,12 +345,11 @@ describe('BrowserBody', () => {
     expect(imageDrafts.create).toHaveBeenCalledOnce()
     expect(inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
     expect(imageDrafts.release).not.toHaveBeenCalled()
-    expect(inputActions.insertText).toHaveBeenCalledWith(
+    expect(inputActions.insertQuote).toHaveBeenCalledWith(
       expect.stringContaining('HTML (computed CSS inlined):'),
-      { start: 0, end: 0, draftRev: 0 },
+      { label: 'block text', title: 'Page', detail: 'div.card', body: '' },
     )
-    expect(inputActions.insertQuote).not.toHaveBeenCalled()
-    vi.mocked(inputActions.insertText).mockReturnValueOnce(false)
+    vi.mocked(inputActions.insertQuote).mockReturnValueOnce(false)
     act(() => {
       for (const listener of listeners) {
         listener({

@@ -11,7 +11,7 @@ type QuoteSurface = 'conversation.chat.text-interaction' | 'sidebar.right.pane.t
  * @param props - area-local text interaction and standard Session/composer seats.
  * @returns the quote button after a valid selection in a writable conversation.
  */
-export function QuoteSelectionAction({ dismiss, readText, readSummary, clearSelection, plainText, inputActions, useSession, t }:
+export function QuoteSelectionAction({ dismiss, readText, readSummary, clearSelection, inputActions, useSession, t }:
 PropsRuntime<QuoteSurface> & PropsLocale<'messageQuotes'>) {
   const enabled = useSession(s => !s.removed && (s.subagent === null
     || s.subagent.address.mode === 'continuable'))
@@ -24,10 +24,7 @@ PropsRuntime<QuoteSurface> & PropsLocale<'messageQuotes'>) {
     onClick={() => {
       const text = readText()
       if (text === null) { dismiss(); return }
-      const inserted = plainText === true
-        ? inputActions.insertText(text, inputActions.captureInsertion())
-        : inputActions.insertQuote(text, readSummary?.())
-      if (!inserted) return
+      if (!inputActions.insertQuote(text, readSummary?.())) return
       clearSelection()
       dismiss()
     }}>{t('quote.add')}</button>

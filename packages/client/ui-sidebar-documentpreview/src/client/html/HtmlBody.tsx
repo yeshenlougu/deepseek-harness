@@ -98,7 +98,10 @@ function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResourc
         : `${event.data.text}\n\n${formatQuoteCitation(quotePath)}`
       const summary = event.data.text === ''
         ? undefined
-        : { label: basename(quotePath), title: quotePath, body: firstLine(event.data.text) }
+        : {
+          label: firstLine(event.data.text) === '' ? basename(quotePath) : firstLine(event.data.text),
+          title: quotePath, body: '',
+        }
       element.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, {
         bubbles: true, detail: { text, rect, ...(summary === undefined ? {} : { summary }) },
       }))
