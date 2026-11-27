@@ -1,32 +1,20 @@
-/** Compose one picked browser block into model text and an optional screenshot attachment. */
+/** Compose one picked browser block into the source text inserted into the composer. */
 import type { DraftAttachmentId, InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { BrowserPickedSelection } from '../browser/BrowserFrame.ts'
 
-/** @param text - picked block text. @returns its first non-empty line, bounded for a composer chip. */
-function firstLine(text: string): string {
-  return (text.split('\n').find(line => line.trim() !== '') ?? '').trim().slice(0, 120)
-}
-
 /**
- * Compose the model-visible quote and compact composer summary of one pick.
+ * Compose the model-visible quote text of one pick.
  * @param selection - approved block pick.
- * @returns quote text and its composer presentation.
+ * @returns the excerpt, source annotations, HTML source, and matched CSS.
  */
-export function pickedQuote(selection: BrowserPickedSelection): { readonly text: string; readonly summary: QuoteSummary } {
+export function pickedQuote(selection: BrowserPickedSelection): string {
   const sections = [selection.text, '', formatQuoteCitation(selection.url), formatQuoteCitation(selection.selector)]
   const css = selection.css === '' ? undefined : selection.css
   const html = css === undefined ? selection.fallbackDom : selection.dom
   if (html !== '') sections.push('', css === undefined ? 'HTML (computed CSS inlined):' : 'HTML:', '```html', html, '```')
   if (css !== undefined) sections.push('', 'CSS:', '```css', css, '```')
-  return {
-    text: sections.join('\n'),
-    summary: {
-      label: selection.selector, title: selection.title || selection.url,
-      detail: selection.url, body: firstLine(selection.text),
-    },
-  }
+  return sections.join('\n')
 }
 
 /**

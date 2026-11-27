@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-Web bundle 挂载此插件。Client 入口向 `ctx.uiConversation.interactions` 注册选区操作，并在 `conversation.chat.text-interaction` 与右侧栏的 `sidebar.right.pane.text-interaction` 两个 keyed 席位注册引用按钮。插件卸载时会移除这些注册。选区按钮使用共享浮层描边与阴影。侧栏预览自行提供带来源的文本，因此引用文件选区会插入带路径与行范围的摘录；引用网页区块会附带页面 URL 与选择器。侧栏引用还会传入紧凑的 `QuoteSummary`，输入框芯片展示文件名与行范围，而模型可见文本仍保留完整摘录与来源。
+Web bundle 挂载此插件。Client 入口向 `ctx.uiConversation.interactions` 注册选区操作，并在 `conversation.chat.text-interaction` 与右侧栏的 `sidebar.right.pane.text-interaction` 两个 keyed 席位注册引用按钮。插件卸载时会移除这些注册。选区按钮使用共享浮层描边与阴影。侧栏预览自行提供带来源的文本，因此引用文件选区会插入带路径与行范围的摘录；引用网页区块会附带页面 URL、选择器、HTML 源码与 CSS。侧栏区域请求 `plainText`，因此这些来源文本会作为可见文本插入；聊天引用传入紧凑的 `QuoteSummary`，让输入框芯片保持简短，而模型可见文本仍保留完整摘录。
 
 -----
 

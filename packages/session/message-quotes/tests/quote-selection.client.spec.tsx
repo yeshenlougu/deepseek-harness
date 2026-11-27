@@ -11,7 +11,10 @@ afterEach(cleanup)
 
 type Props = ComponentProps<typeof QuoteSelectionAction>
 function props(enabled = true, subagent: SessionSnapshot['subagent'] = null) {
-  const inputActions = { insertQuote: vi.fn(() => true) }
+  const inputActions = {
+    insertQuote: vi.fn(() => true), insertText: vi.fn(() => true),
+    captureInsertion: vi.fn(() => ({ start: 0, end: 0, draftRev: 0 })),
+  }
   const value = {
     trigger: 'selection',
     dismiss: vi.fn(), readText: vi.fn((): string | null => 'Hello world'), clearSelection: vi.fn(),
@@ -35,6 +38,14 @@ describe('quote action consumer', () => {
     expect(fixture.inputActions.insertQuote).toHaveBeenLastCalledWith('Hello world', undefined)
     expect(fixture.value.clearSelection).toHaveBeenCalledOnce()
     expect(fixture.value.dismiss).toHaveBeenCalledOnce()
+  })
+
+  it('inserts source text verbatim when the area asks for plain text', () => {
+    const fixture = props()
+    const view = render(<QuoteSelectionAction {...fixture.value} plainText />)
+    fireEvent.click(view.getByRole('button', { name: 'Quote text' }))
+    expect(fixture.inputActions.insertText).toHaveBeenCalledWith('Hello world', { start: 0, end: 0, draftRev: 0 })
+    expect(fixture.inputActions.insertQuote).not.toHaveBeenCalled()
   })
 
   it('passes a compact composer summary while keeping the text model-visible', () => {
