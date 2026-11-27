@@ -1,8 +1,10 @@
 /** Static or interactive HTML in an opaque iframe, without parent application access. */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import { EXTERNAL_TEXT_SELECTION_EVENT, formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives'
+import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type { DocumentPreviewProps } from '../document/contract.ts'
 import { LoadingIndicator } from '../LoadingIndicator.tsx'
 import { createHtmlDocument } from './bootstrap.ts'
@@ -31,9 +33,65 @@ type FrameInput = Pick<HtmlBodyProps, 'resourceAddress' | 'readRelated' | 'addRe
 
 type FrameState = Pick<FrameInput, 'data' | 'readRelated'> & { readonly url: string | undefined }
 
+/** One selection rect relayed from the sandboxed document. */
+interface QuoteRect {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
+/** One selection message relayed from the sandboxed document. */
+interface QuoteMessage {
+  readonly dshQuote: true
+  readonly text: string
+  readonly rects: readonly QuoteRect[]
+}
+
+/** @param value - untrusted relay value. @returns whether it is one finite selection rect. */
+function isQuoteRect(value: unknown): value is QuoteRect {
+  if (typeof value !== 'object' || value === null) return false
+  if (!('left' in value) || !('top' in value) || !('right' in value) || !('bottom' in value)) return false
+  return [value.left, value.top, value.right, value.bottom]
+    .every(number => typeof number === 'number' && Number.isFinite(number))
+}
+
+/** @param value - untrusted postMessage payload. @returns whether it is a quote selection relay. */
+function isQuoteMessage(value: unknown): value is QuoteMessage {
+  if (typeof value !== 'object' || value === null) return false
+  if (!('dshQuote' in value) || value.dshQuote !== true) return false
+  if (!('text' in value) || typeof value.text !== 'string') return false
+  if (!('rects' in value) || !Array.isArray(value.rects)) return false
+  return value.rects.every(isQuoteRect)
+}
+
 /** One mounted file owns its root Blob; replacing content also replaces the browsing context. */
 function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResources, signal, frameName, t }: FrameInput & { t: HtmlBodyProps['t'] }): ReactNode {
   const [frame, setFrame] = useState<FrameState>()
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const quotePath = parseFileAddress(resourceAddress)?.path ?? resourceAddress
+  useEffect(() => {
+    const onMessage = (event: MessageEvent): void => {
+      const element = frameRef.current
+      if (element === null || event.source !== element.contentWindow || !isQuoteMessage(event.data)) return
+      const bounds = element.getBoundingClientRect()
+      const first = event.data.rects[0]
+      const rect = first === undefined
+        ? { left: bounds.left, top: bounds.top, right: bounds.left, bottom: bounds.top }
+        : {
+          left: bounds.left + first.left, top: bounds.top + first.top,
+          right: bounds.left + first.right, bottom: bounds.top + first.bottom,
+        }
+      const text = event.data.text === ''
+        ? ''
+        : `${event.data.text}\n\n${formatQuoteCitation(quotePath)}`
+      element.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, {
+        bubbles: true, detail: { text, rect },
+      }))
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [quotePath])
   useEffect(() => {
     const controller = new AbortController()
     const resources = new Set<string>()
@@ -65,7 +123,7 @@ function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResourc
     return <LoadingIndicator label={t('loading')} />
   }
   if (frame.url === undefined) return <p className={css.status} role="alert">{t('failed')}</p>
-  return <iframe key={frame.url} name={frameName} className={css.frame} src={frame.url} sandbox="allow-scripts" title={t('frame')} data-html-preview />
+  return <iframe ref={frameRef} key={frame.url} name={frameName} className={css.frame} src={frame.url} sandbox="allow-scripts" title={t('frame')} data-html-preview />
 }
 
 /**

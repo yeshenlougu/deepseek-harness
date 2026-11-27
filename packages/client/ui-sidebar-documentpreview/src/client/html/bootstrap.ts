@@ -44,5 +44,22 @@ if(bundle.assets.length){
   html='<!doctype html>'+parsed.documentElement.outerHTML;
 }
 document.open();document.write(html);document.close();
+if(typeof parent!=='undefined'){
+  const sendQuote=()=>{
+    try{
+      const selection=getSelection();
+      const text=selection?selection.toString().trim():'';
+      if(!text){parent.postMessage({dshQuote:true,text:'',rects:[]},'*');return}
+      const rects=Array.from(selection.getRangeAt(0).getClientRects()).slice(0,20)
+        .map(rect=>({left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom}));
+      parent.postMessage({dshQuote:true,text:text.slice(0,20000),rects},'*');
+    }catch{parent.postMessage({dshQuote:true,text:'',rects:[]},'*')}
+  };
+  let quoteTimer;
+  const scheduleQuote=()=>{clearTimeout(quoteTimer);quoteTimer=setTimeout(sendQuote,30)};
+  addEventListener('selectionchange',scheduleQuote);
+  addEventListener('scroll',scheduleQuote,true);
+  addEventListener('resize',scheduleQuote);
+}
 })()</script>`
 }

@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { EXTERNAL_TEXT_SELECTION_EVENT } from '@deepseek-ai/dsh-client-ui-primitives'
 import { bindSnapshotSelector, stubConfigForm } from '@deepseek-ai/dsh-client-test-runtime'
 import { DeveloperToolsPreference } from '@deepseek-ai/dsh-client-ui-settings/src/client/developer-tools.ts'
 import type { DeveloperToolsSettings } from '@deepseek-ai/dsh-client-ui-settings/src/developer-tools-settings.ts'
@@ -134,8 +135,47 @@ describe('HtmlBody', () => {
     view.unmount()
   })
 
-  it('renders static HTML without reading related files, running scripts or retaining an advanced frame', async () => {
-    const initial = props('<h1>Preview</h1><script src="./script.js"></script><p>Static content</p>')
+  it('relays a sandboxed selection with its source and clears it on an empty offer', async () => {
+    const view = render(<HtmlBody {...props('<p>hello</p>')} resourceAddress="https://example.invalid/page.html" />)
+    const frame = await screen.findByTitle(en.frame) as HTMLIFrameElement
+    const source = frame.contentWindow
+    expect(source).not.toBeNull()
+    const received: CustomEvent<{ readonly text: string }>[] = []
+    const listener = (event: Event): void => { received.push(event as CustomEvent<{ readonly text: string }>) }
+    frame.addEventListener(EXTERNAL_TEXT_SELECTION_EVENT, listener)
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { dshQuote: true, text: 'hello', rects: [{ left: 1, top: 2, right: 3, bottom: 4 }] },
+        source,
+      }))
+    })
+    expect(received).toHaveLength(1)
+    expect(received[0]?.detail.text).toBe('hello\n\n— `https://example.invalid/page.html`')
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { dshQuote: true, text: '', rects: [] }, source }))
+    })
+    expect(received[1]?.detail.text).toBe('')
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { dshQuote: true, text: 'foreign', rects: [] }, source: window,
+      }))
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { dshQuote: true, text: 1, rects: [] }, source,
+      }))
+      for (const data of [
+        null, {}, { dshQuote: false }, { dshQuote: true, text: 'x', rects: 'n' },
+        { dshQuote: true, text: 'x', rects: [{ left: 1 }] },
+        { dshQuote: true, text: 'x', rects: [null] },
+      ]) {
+        window.dispatchEvent(new MessageEvent('message', { data, source }))
+      }
+    })
+    expect(received).toHaveLength(2)
+    frame.removeEventListener(EXTERNAL_TEXT_SELECTION_EVENT, listener)
+    view.unmount()
+  })
+
+  it('renders static HTML without reading related files, running scripts or retaining an advanced frame', async () => {    const initial = props('<h1>Preview</h1><script src="./script.js"></script><p>Static content</p>')
     const basic = { ...initial, useInteractivePreview: ((select: (enabled: boolean) => unknown) => select(false)) as HtmlBodyProps['useInteractivePreview'] }
     const view = render(<HtmlBody {...basic} />)
     const frame = screen.getByTitle(en.frame)

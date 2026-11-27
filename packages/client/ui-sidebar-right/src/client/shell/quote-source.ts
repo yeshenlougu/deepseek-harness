@@ -1,5 +1,6 @@
 /** Model-visible citation for a selection made inside a Sidebar tab body. */
 import type { TextSelection } from '@deepseek-ai/dsh-client-ui-primitives'
+import { formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /** Source attribute a preview root carries for quoting. */
 const SOURCE_ATTRIBUTE = 'data-quote-source'
@@ -34,11 +35,6 @@ function lineNumber(container: Node, lines: readonly HTMLElement[]): number | nu
   return attributed === null ? lines.indexOf(line) + 1 : Number(attributed)
 }
 
-/** @param value - path or URL. @returns it as inline code when it cannot close the span. */
-function inlineCode(value: string): string {
-  return value.includes('`') ? value : `\`${value}\``
-}
-
 /**
  * Append the source location to an admitted selection.
  *
@@ -60,5 +56,5 @@ export function composeSidebarQuote(excerpt: string, selection: TextSelection): 
   const location = first === null || last === null
     ? path
     : `${path}:${first}${last === first ? '' : `-${last}`}`
-  return `${excerpt}\n\n— ${inlineCode(location)}`
+  return `${excerpt}\n\n${formatQuoteCitation(location)}`
 }

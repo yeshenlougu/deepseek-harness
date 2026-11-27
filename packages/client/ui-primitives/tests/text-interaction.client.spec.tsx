@@ -2,7 +2,7 @@
 import { createRef, useCallback, useMemo, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
-import { useTextInteraction } from '../src/text-interaction.ts'
+import { useTextInteraction, EXTERNAL_TEXT_SELECTION_EVENT } from '../src/text-interaction.ts'
 import type { TextInteractionBinding, TextInteractionGesture, TextQuoteComposer } from '../src/text-interaction.ts'
 
 /** The admission surface a host grants the hook; the hook itself owns no session identity. */
@@ -266,6 +266,7 @@ describe('text interaction lifecycle', () => {
     const surface = createRef<HTMLDivElement>()
     const hook = renderHook(() => useTextInteraction(root, surface, () => null, []))
     expect(hook.result.current.readText()).toBeNull()
+    expect(hook.result.current.openExternal({ text: 'x', rect: { left: 0, top: 0, right: 1, bottom: 1 } })).toBe(false)
     act(() => { hook.result.current.dismiss(); hook.result.current.clearSelection() })
   })
 
@@ -276,6 +277,80 @@ describe('text interaction lifecycle', () => {
     const source = view.container.querySelector<HTMLElement>('[data-text-interaction-source]')!
     select(source)
     expect(binding!.readText()).toBe('Hello action @ marked')
+  })
+
+  it('admits an external selection and clears it on an empty offer', () => {
+    let binding: TextInteractionBinding | undefined
+    const view = render(<Area onBinding={(value) => { binding = value }} admit={(request) => {
+      request.readText()
+      request.preventDefault()
+      request.open()
+    }} />)
+    const area = view.container.querySelector<HTMLElement>('[data-area]')!
+    const rect = { left: 100, top: 120, right: 140, bottom: 140 }
+    act(() => {
+      area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, { bubbles: true, detail: { text: 'external quote', rect } }))
+    })
+    expect(view.getByRole('button', { name: 'action' })).toBeTruthy()
+    expect(binding!.readText()).toBe('external quote')
+    act(() => {
+      area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, { bubbles: true, detail: { text: '', rect } }))
+    })
+    expect(view.queryByRole('button')).toBeNull()
+    expect(binding!.readText()).toBeNull()
+  })
+
+  it('keeps an external surface while the parent has no selection and replaces it when one appears', () => {
+    let binding: TextInteractionBinding | undefined
+    const view = render(<Area onBinding={(value) => { binding = value }} />)
+    const area = view.container.querySelector<HTMLElement>('[data-area]')!
+    act(() => {
+      area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, {
+        bubbles: true, detail: { text: 'external', rect: { left: 100, top: 120, right: 140, bottom: 140 } },
+      }))
+    })
+    fireEvent(document, new Event('selectionchange'))
+    expect(view.getByRole('button')).toBeTruthy()
+    select(view.container.querySelector('[data-text-interaction-source]')!)
+    expect(binding!.readText()).toBe('Hello action')
+    expect(view.getByRole('button')).toBeTruthy()
+  })
+
+  it('places a context-menu action for a source without a selection', async () => {
+    const view = render(<Area admit={(request) => { if (request.trigger === 'contextmenu') request.open() }} />)
+    fireEvent.contextMenu(view.container.querySelector<HTMLElement>('[data-text-interaction-source]')!, { clientX: 110, clientY: 130 })
+    await layout()
+    expect(view.getByRole('button')).toBeTruthy()
+  })
+
+  it('falls back to the range rect when client rects are empty', async () => {
+    Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+    const view = render(<Area />)
+    select(view.container.querySelector('[data-text-interaction-source]')!)
+    await layout()
+    expect(view.getByRole('button')).toBeTruthy()
+  })
+
+  it('rejects empty external offers and malformed external events', () => {
+    let binding: TextInteractionBinding | undefined
+    const view = render(<Area onBinding={(value) => { binding = value }} />)
+    const area = view.container.querySelector<HTMLElement>('[data-area]')!
+    act(() => {
+      area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, {
+        bubbles: true, detail: { text: '', rect: { left: 0, top: 0, right: 0, bottom: 0 } },
+      }))
+    })
+    expect(binding!.openExternal({ text: '', rect: { left: 0, top: 0, right: 0, bottom: 0 } })).toBe(false)
+    expect(binding!.openExternal({ text: 'quoted', rect: { left: 100, top: 120, right: 140, bottom: 140 } })).toBe(true)
+    expect(binding!.readText()).toBe('quoted')
+    act(() => { binding!.dismiss() })
+    for (const detail of [null, 'text', { text: 1 }, { text: 'x' }, { text: 'x', rect: 1 }, { text: 'x', rect: null }, { text: 'x', rect: { left: 0 } }]) {
+      act(() => { area.dispatchEvent(new CustomEvent(EXTERNAL_TEXT_SELECTION_EVENT, { bubbles: true, detail })) })
+    }
+    expect(view.queryByRole('button')).toBeNull()
+    const disabled = render(<Area enabled={false} onBinding={(value) => { binding = value }} />)
+    expect(binding!.openExternal({ text: 'quoted', rect: { left: 0, top: 0, right: 1, bottom: 1 } })).toBe(false)
+    disabled.unmount()
   })
 
   it('dismisses a surface when its plugin unregisters', () => {

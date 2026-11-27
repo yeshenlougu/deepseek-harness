@@ -27,6 +27,8 @@ describe('HTML bootstrap', () => {
     const html = createHtmlDocument({ data: utf8(source), assets: [] })
     expect(html.match(/<\/script>/gu)).toHaveLength(1)
     expect(html).not.toContain('你好')
+    expect(html).toContain('dshQuote')
+    expect(html).toContain("addEventListener('selectionchange'")
     const result = run(html)
     expect(result.write).toHaveBeenCalledExactlyOnceWith(source)
     expect(result.open).toHaveBeenCalledOnce()
