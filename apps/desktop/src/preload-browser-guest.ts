@@ -168,6 +168,12 @@ function closeCard(): void {
   commenting = false
 }
 
+/** Remove the hover outline and name so a screenshot captures the page, not the picker. */
+function clearHighlight(): void {
+  if (outline !== undefined) outline.style.display = 'none'
+  if (label !== undefined) label.style.display = 'none'
+}
+
 /** @param block - block the reader picked. */
 function openCard(block: Element): void {
   if (shadow === undefined) return
@@ -231,13 +237,14 @@ function openCard(block: Element): void {
     const comment = area.value.trim().slice(0, MAX_COMMENT)
     if (comment === '') return
     const rect = visibleRect(block)
+    closeCard()
+    clearHighlight()
     ipcRenderer.send(DESKTOP_IPC.browserPickerPicked, {
       url: location.href, title: document.title, selector: selectorOf(block), text: textOf(block), comment,
       dom: block.outerHTML.slice(0, 4000), styles: styleSummary(block),
       capture: screenshot.checked && rect !== undefined,
       ...(rect === undefined ? {} : { rect }),
     })
-    closeCard()
   })
   actions.append(reject, confirm)
   panel.append(heading, area, options, actions)
