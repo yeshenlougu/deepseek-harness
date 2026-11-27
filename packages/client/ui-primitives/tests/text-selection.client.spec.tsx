@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
-import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
-import { readTextSelection, selectedText } from '../src/client/chat/text-selection.ts'
+import { MarkdownText } from '../src/markdown/MarkdownText.tsx'
+import { readTextSelection, selectedText } from '../src/text-selection.ts'
 
 function readSelection(root: HTMLElement, selection: Selection | null) {
   const result = readTextSelection(root, selection)

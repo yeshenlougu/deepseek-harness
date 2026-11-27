@@ -65,7 +65,7 @@ export function PreviewFrame({
   path, pathTrigger, banner, tools, handoff, children, useTabInfo, renderFactorySlot, ...data
 }: PreviewFrameProps): ReactNode {
   return (
-    <div className={css.preview} {...data}>
+    <div className={css.preview} data-quote-source={path} {...data}>
       {banner}
       <div className={css.header}>
         <PathLabel path={path} className={css.path} data-textpreview-path {...pathTrigger} />

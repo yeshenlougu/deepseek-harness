@@ -139,5 +139,10 @@ export type { ImageLightboxLabels } from './ImageLightbox.tsx'
 export { QuotePreview } from './QuotePreview.tsx'
 export type { QuotePreviewProps, QuotePreviewRemoval, QuoteSummary } from './QuotePreview.tsx'
 export { formatQuoteText } from './markdown/quote-text.ts'
+export { useTextInteraction } from './text-interaction.ts'
+export type {
+  TextInteractionBinding, TextInteractionGesture, TextInteractionSurface, TextInteractionTrigger, TextQuoteComposer,
+} from './text-interaction.ts'
+export type { TextSelection } from './text-selection.ts'
 
 export type { MarkdownMenuTarget } from './markdown/MarkdownDelegate.tsx'

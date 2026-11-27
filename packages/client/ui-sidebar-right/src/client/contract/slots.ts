@@ -28,6 +28,7 @@ import type { RightbarOwnerProps } from '@deepseek-ai/dsh-client-ui-layout/clien
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { PaneId, TabId, TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { SlotHookFactory } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TextInteractionSurface } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { TabHookContext } from '../tab-info.ts'
 import type { SidebarRightKey } from '../locales.ts'
 import type { SidebarRightNavigationParams, SidebarRightResourceParams, SidebarRightTabParamsFor } from './params.ts'
@@ -75,6 +76,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       scope: 'session'
       hookContext: TabHookContext
       inject: SidebarRightTabInjected
+    }
+    /**
+     * One tab body's text-selection action surface. The keyed entry names the
+     * interaction that admitted the selection; its component renders above the
+     * selection inside the body. A body only contributes selections whose
+     * content carries a `data-text-interaction-source` marker.
+     */
+    'sidebar.right.pane.text-interaction': {
+      kind: 'keyed'
+      scope: 'session'
+      owner: TextInteractionSurface
     }
     /**
      * The guide tab's body. Selectors run in chain order and the first

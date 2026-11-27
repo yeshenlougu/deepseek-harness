@@ -2,11 +2,11 @@
 import { createRef, useCallback, useMemo, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
-import { useTextInteraction } from '../src/client/chat/text-interaction.ts'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { TextInteractionBinding } from '../src/client/chat/text-interaction.ts'
-import type { TextInteractionGesture, TextInteractionRequest } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { brandString } from '@deepseek-ai/dsh-brand'
+import { useTextInteraction } from '../src/text-interaction.ts'
+import type { TextInteractionBinding, TextInteractionGesture, TextQuoteComposer } from '../src/text-interaction.ts'
+
+/** The admission surface a host grants the hook; the hook itself owns no session identity. */
+type TextInteractionRequest = TextInteractionGesture & { readonly open: () => void }
 
 const rect = (left: number, top: number, width: number, height: number): DOMRect => new DOMRect(left, top, width, height)
 let selectionRect = rect(100, 120, 40, 20)
@@ -38,12 +38,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function Area({ id = 'action', admit, onBinding, enabled = true, composer = false }: {
+function Area({ id = 'action', admit, onBinding, enabled = true, composer = false, compose }: {
   enabled?: boolean
   composer?: boolean
   id?: string
   admit?: (request: TextInteractionRequest) => void
   onBinding?: (binding: TextInteractionBinding) => void
+  compose?: TextQuoteComposer
 }) {
   const root = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
@@ -51,12 +52,12 @@ function Area({ id = 'action', admit, onBinding, enabled = true, composer = fals
   const dispatch = useCallback((gesture: TextInteractionGesture): string | null => {
     if (!enabled) return null
     let opened = false
-    const request: TextInteractionRequest = { ...gesture, sessionId: brandString<SessionId>(id), open: () => { opened = true } }
+    const request: TextInteractionRequest = { ...gesture, open: () => { opened = true } }
     if (admit === undefined) { if (request.trigger === 'selection') request.open() }
     else admit(request)
     return opened ? id : null
   }, [id, admit, enabled])
-  const interaction = useTextInteraction(root, surface, dispatch, ids)
+  const interaction = useTextInteraction(root, surface, dispatch, ids, compose)
   onBinding?.(interaction)
   return <div data-viewport="" data-conversation-scroll="" style={{ overflowX: 'auto', overflowY: 'auto' }}>
     <div ref={root} data-area={id} style={{ position: 'relative' }}>
@@ -266,6 +267,15 @@ describe('text interaction lifecycle', () => {
     const hook = renderHook(() => useTextInteraction(root, surface, () => null, []))
     expect(hook.result.current.readText()).toBeNull()
     act(() => { hook.result.current.dismiss(); hook.result.current.clearSelection() })
+  })
+
+  it('lets an area annotate the admitted excerpt with its source', () => {
+    let binding: TextInteractionBinding | undefined
+    const view = render(<Area onBinding={(value) => { binding = value }} compose={(excerpt, selected) => `${excerpt} @ ${selected.source.hasAttribute('data-text-interaction-source') ? 'marked' : 'plain'}`} />)
+    expect(binding!.readText()).toBeNull()
+    const source = view.container.querySelector<HTMLElement>('[data-text-interaction-source]')!
+    select(source)
+    expect(binding!.readText()).toBe('Hello action @ marked')
   })
 
   it('dismisses a surface when its plugin unregisters', () => {

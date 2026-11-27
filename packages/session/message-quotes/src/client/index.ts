@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { QuoteSelectionAction } from './QuoteSelection.tsx'
 import { QuotedUserText } from './QuotedUserText.tsx'
 import { quoteRule } from './quote-rule.ts'
@@ -46,6 +47,9 @@ export function apply(ctx: Context): void {
   }), 'message-quotes: selection interaction')
   ctx.slots.inject('conversation.chat.text-interaction', () => ctx.slots.register({
     name: 'conversation.chat.text-interaction', key: 'quote', locale: NS,
+  }, QuoteSelectionAction))
+  ctx.slots.inject('sidebar.right.pane.text-interaction', () => ctx.slots.register({
+    name: 'sidebar.right.pane.text-interaction', key: 'quote', locale: NS,
   }, QuoteSelectionAction))
   ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({
     name: 'conversation.user.text.node', key: 'quote', priority: 100,

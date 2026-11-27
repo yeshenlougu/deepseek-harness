@@ -5,6 +5,7 @@ import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-cli
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, waitFor } from '@testing-library/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
 import { SlotTestRuntime, type SlotView } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -87,6 +88,13 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, o
   runtime.ctx.provide('locale', locale)
   const catalog = createSnapshotStore<readonly ShortcutCatalogEntry[]>([])
   runtime.ctx.provide('shortcuts', { register: () => () => {}, catalog } as never)
+  const noInteractions: readonly string[] = ['quote']
+  runtime.ctx.provide('uiConversation', { interactions: {
+    register: () => () => {},
+    dispatch: (_session: unknown, gesture: { readonly trigger: string }) => gesture.trigger === 'selection' ? 'quote' : null,
+    getSnapshot: () => noInteractions,
+    subscribe: () => () => {},
+  } } as never)
   runtime.slots.installLocale(locale)
   await runtime.mount({ inject: [...injectMenus], apply: applyMenus }, syncedConfig({ resolutionTimeoutMs: 1000 }))
   await runtime.declare({
@@ -1213,5 +1221,60 @@ describe('the reveal glow', () => {
     // A new request still plays.
     h.open('b.txt')
     expect(marked().length).toBeGreaterThan(0)
+  })
+})
+
+describe('tab text interaction', () => {
+  beforeEach(() => {
+    const rect = new DOMRect(0, 0, 10, 10)
+    Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [rect] })
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => rect })
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+  })
+
+  it('quotes a text selection with its source and hands the surface its actions', async () => {
+    const h = await mountSeat()
+    const quoted: string[] = []
+    function QuoteAction({ readText, clearSelection, dismiss }: PropsRuntime<'sidebar.right.pane.text-interaction'>) {
+      return <button data-quote-action onClick={() => {
+        const text = readText()
+        if (text !== null) quoted.push(text)
+        clearSelection()
+        dismiss()
+      }}>quote</button>
+    }
+    function Body(): ReactNode {
+      return (
+        <div data-quote-source="src/a.txt" data-textpreview-plain data-text-interaction-source="">
+          <div data-textpreview-line="1">alpha</div>
+          <div data-textpreview-line="2">beta</div>
+        </div>
+      )
+    }
+    await act(async () => {
+      h.runtime.ctx.sidebarRightTabs.register({ id: 'test/quotable', kind: 'quotable', title: () => 'Quotable' })
+      h.runtime.slots.register({ name: 'sidebar.right.pane.tab', key: 'test/quotable' }, Body)
+      h.runtime.slots.register({ name: 'sidebar.right.pane.text-interaction', key: 'quote' }, QuoteAction)
+    })
+    act(() => { h.open() })
+    act(() => { h.controller.openTab('quotable') })
+    const source = element(h.view.container, '[data-text-interaction-source]')
+    const line = element(source, '[data-textpreview-line]')
+    act(() => {
+      const range = document.createRange()
+      range.selectNodeContents(line)
+      const selection = window.getSelection()!
+      selection.removeAllRanges()
+      selection.addRange(range)
+      fireEvent(document, new Event('selectionchange'))
+    })
+    act(() => { fireEvent.click(element(h.view.container, '[data-quote-action]')) })
+    expect(quoted).toEqual(['alpha\n\n— `src/a.txt:1`'])
+    expect(window.getSelection()?.isCollapsed).toBe(true)
+    expect(h.view.container.querySelector('[data-quote-action]')).toBeNull()
   })
 })

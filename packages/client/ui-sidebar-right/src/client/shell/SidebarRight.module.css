@@ -208,12 +208,22 @@
 }
 
 .tabBody {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+}
+
+/* The body's selected-text action; placement writes top/left in body coordinates. */
+.tabBody > .textInteraction {
+  position: absolute;
+  z-index: 6;
+  visibility: hidden;
+  margin: 0;
+  width: max-content;
 }
 
 /*

@@ -33,7 +33,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import type { ContextMenuTarget } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
-import { IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconPanelLeftOutlineRegular, Tooltip, useTextInteraction } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { TextInteractionGesture } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots'
@@ -51,6 +52,7 @@ import { canCloseTab } from '../stores.ts'
 import type { TabOccurrence } from '../tab-domain.ts'
 import type { SidebarRightTabNavigation } from '../contract/slots.ts'
 import type { TabHookContext } from '../tab-info.ts'
+import { composeSidebarQuote } from './quote-source.ts'
 import { flashPane } from './flash.ts'
 import css from './SidebarRight.module.css'
 
@@ -58,7 +60,9 @@ import css from './SidebarRight.module.css'
 type Store = PropsStore<ReturnType<typeof createSidebarRightStore>>
 
 /** The child seats this component renders. */
-type Children = PropsRenderSlots<'sidebar.right.pane.tab' | 'sidebar.right.pane.tab.title'>
+type Children = PropsRenderSlots<
+  'sidebar.right.pane.tab' | 'sidebar.right.pane.tab.title' | 'sidebar.right.pane.text-interaction'
+>
 
 /** What the panel reports to the frame: drawn or not, and whether it wants a track. */
 export interface SidebarRightPresentation {
@@ -107,12 +111,16 @@ export interface SidebarRightInjected {
   readonly splitPane: (paneId: PaneId) => void
   /** Toggle the dock panel using its current display mode. */
   readonly toggleFullscreen: () => void
+  /** Dispatch a text gesture to this Session's registered interaction owners. */
+  readonly dispatchInteraction: (gesture: TextInteractionGesture) => string | null
   readonly hooks: {
     readonly contextMenuTarget: HostObservable<ContextMenuTarget | null>
     readonly shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
     readonly tabTypes: HostObservable<readonly SidebarRightTabDefinition[]>
     /** This Session's latest request to make the pane holding a revealed tab glow. */
     readonly flash: HostObservable<SidebarRightFlash | undefined>
+    /** IDs of the text interactions currently offered to this Session. */
+    readonly interactionIds: HostObservable<readonly string[]>
   }
   readonly keyedHooks: {
     readonly tabNavigation: (key: string) => HostObservable<SidebarRightTabNavigation>
@@ -142,6 +150,8 @@ interface PanelProps {
   readonly tabMenuOpen: boolean
   readonly splitPane: SidebarRightInjected['splitPane']
   readonly toggleFullscreen: SidebarRightInjected['toggleFullscreen']
+  readonly dispatchInteraction: SidebarRightInjected['dispatchInteraction']
+  readonly useInteractionIds: RightbarSeatProps['useInteractionIds']
   readonly shortcuts: readonly ShortcutCatalogEntry[]
   readonly useTabTypes: RightbarSeatProps['useTabTypes']
   readonly useTabNavigation: RightbarSeatProps['useTabNavigation']
@@ -195,7 +205,7 @@ function retainsBody(tab: TabRecord, definition: SidebarRightTabDefinition | und
 }
 
 /** One tab's slot dispatch: which seat, and what to render when no type registered. */
-interface TabSlotProps extends Pick<PanelProps, 'renderSlot' | 'occurrence' | 'useTabTypes' | 'useTabNavigation' | 'useStore' | 'fullscreen' | 'active' | 'retainTab' | 'shortcuts'> {
+interface TabSlotProps extends Pick<PanelProps, 'renderSlot' | 'occurrence' | 'useTabTypes' | 'useTabNavigation' | 'useStore' | 'fullscreen' | 'active' | 'retainTab' | 'shortcuts' | 'dispatchInteraction' | 'useInteractionIds'> {
   readonly tab: TabRecord
   readonly seat: 'sidebar.right.pane.tab' | 'sidebar.right.pane.tab.title'
   readonly fallback: ReactNode
@@ -206,6 +216,7 @@ interface TabSlotProps extends Pick<PanelProps, 'renderSlot' | 'occurrence' | 'u
  */
 function TabSlot({
   renderSlot, occurrence, useTabTypes, useTabNavigation, useStore, fullscreen, shortcuts, active, retainTab, tab, seat, fallback,
+  dispatchInteraction, useInteractionIds,
 }: TabSlotProps): ReactNode {
   const { id, signal, tabActions } = occurrence(tab)
   const definition = useTabTypes(types => types.find(definition => definition.kind === tab.kind))
@@ -225,7 +236,45 @@ function TabSlot({
   const content = renderSlot(seat, {}, { entryKey: definition?.id ?? tab.kind, fallback, hookContext })
   return seat === 'sidebar.right.pane.tab.title'
     ? <span key={id} className={css.tabTitle} data-sidebar-right-tab={tab.id} data-sidebar-right-occurrence={id}>{content}</span>
-    : <div key={id} className={css.tabBody} data-sidebar-right-tab={tab.id} data-sidebar-right-occurrence={id}>{content}</div>
+    : (
+      <TabBody
+        key={id} occurrenceId={id} tabId={tab.id} content={content}
+        renderSlot={renderSlot} dispatchInteraction={dispatchInteraction} useInteractionIds={useInteractionIds}
+      />
+    )
+}
+
+/** One mounted body and the quote surface that serves its text selections. */
+function TabBody({ occurrenceId, tabId, content, renderSlot, dispatchInteraction, useInteractionIds }: {
+  readonly occurrenceId: string
+  readonly tabId: TabId
+  readonly content: ReactNode
+  readonly renderSlot: Children['renderSlot']
+  readonly dispatchInteraction: SidebarRightInjected['dispatchInteraction']
+  readonly useInteractionIds: RightbarSeatProps['useInteractionIds']
+}): ReactNode {
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const surfaceRef = useRef<HTMLDivElement | null>(null)
+  const interactionIds = useInteractionIds(ids => ids)
+  const interaction = useTextInteraction(rootRef, surfaceRef, dispatchInteraction, interactionIds, composeSidebarQuote)
+  return (
+    <div
+      key={occurrenceId}
+      ref={rootRef}
+      className={css.tabBody}
+      data-sidebar-right-tab={tabId}
+      data-sidebar-right-occurrence={occurrenceId}
+    >
+      {content}
+      <div ref={surfaceRef} className={css.textInteraction} data-text-interaction-surface=""
+        aria-hidden={interaction.active === null}>
+        {interaction.active !== null && renderSlot('sidebar.right.pane.text-interaction', {
+          trigger: interaction.active.trigger, readText: interaction.readText,
+          dismiss: interaction.dismiss, clearSelection: interaction.clearSelection,
+        }, { entryKey: interaction.active.id })}
+      </div>
+    </div>
+  )
 }
 
 /**
@@ -391,7 +440,7 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
 export function RightbarSeat({
   sessionId, width, viewportWidth, canShow, useStore, actions, t, renderSlot, syncPresentation, measureRoom, reportAutoFullscreen,
   openTab, closeTab, useContextMenu, useContextMenuTarget, useTabTypes, useTabNavigation, occurrence, retainTab,
-  active, useShortcuts, splitPane, toggleFullscreen, useFlash,
+  active, useShortcuts, splitPane, toggleFullscreen, useFlash, dispatchInteraction, useInteractionIds,
 }: RightbarSeatProps): ReactNode {
   const { getTriggerProps } = useContextMenu()
   const getTabTriggerProps: PanelProps['getTabTriggerProps'] = (tab, paneId, handlers) =>
@@ -461,7 +510,7 @@ export function RightbarSeat({
   if (surface === undefined) return null
   const panel: PanelProps = {
     sessionId, actions, t, renderSlot, surface, openTab, closeTab, getTabTriggerProps, tabMenuOpen, useTabTypes, useTabNavigation,
-    useStore, useFlash, occurrence,
+    useStore, useFlash, occurrence, dispatchInteraction, useInteractionIds,
     fullscreen, autoFullscreen, reportRoom, active, retainTab, shortcuts, splitPane, toggleFullscreen,
   }
   return <SidebarPanel {...panel} width={width} panelRef={panelRef} />

@@ -48,6 +48,10 @@ async function boot() {
   rt.ctx.provide('configForms', { developerTools: { enabled: createSnapshotStore(true) } } as never)
   rt.ctx.provide('layout', { openRightbar: vi.fn(), closeRightbar: vi.fn(), panelInfo: rt.panelInfo } as never)
   rt.ctx.provide('shortcuts', { register: () => () => {}, catalog: { getSnapshot: () => SHORTCUT_CATALOG, subscribe: () => () => {} } } as never)
+  const noInteractions: readonly string[] = []
+  rt.ctx.provide('uiConversation', { interactions: {
+    register: () => () => {}, dispatch: () => null, getSnapshot: () => noInteractions, subscribe: () => () => {},
+  } } as never)
   const locale = new LocaleRuntime(rt.ctx)
   rt.ctx.provide('locale', locale)
   rt.slots.installLocale(locale)

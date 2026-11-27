@@ -4,9 +4,33 @@ import type { RefObject } from 'react'
 import { readTextSelection, selectedText } from './text-selection.ts'
 import type { TextSelection } from './text-selection.ts'
 
-import type {
-  TextInteractionGesture, TextInteractionSurface, TextInteractionTrigger,
-} from '@deepseek-ai/dsh-client-ui-conversation/client'
+/** Browser gesture offered to text interaction consumers. */
+export type TextInteractionTrigger = 'selection' | 'contextmenu'
+
+/** Synchronous browser gesture; reading text does not imply source-data offsets. */
+export interface TextInteractionGesture {
+  readonly trigger: TextInteractionTrigger
+  readonly hasSelection: boolean
+  readonly readText: () => string | null
+  /** Cancel the originating browser event during dispatch only. */
+  readonly preventDefault: () => void
+}
+
+/** Area-local actions provided to the currently selected plugin component. */
+export interface TextInteractionSurface {
+  readonly trigger: TextInteractionTrigger
+  readonly dismiss: () => void
+  readonly readText: () => string | null
+  readonly clearSelection: () => void
+}
+
+/**
+ * Build the model-visible quote text of one admitted selection.
+ *
+ * The area owns any source annotation because only it knows where its content
+ * came from. Returning the excerpt unchanged quotes it exactly as selected.
+ */
+export type TextQuoteComposer = (excerpt: string, selection: TextSelection) => string
 
 /** Current area-owned surface and its actions. */
 export interface TextInteractionBinding extends Omit<TextInteractionSurface, 'trigger'> {
@@ -84,12 +108,14 @@ function visibleBounds(root: HTMLElement, source: HTMLElement, view: Window): Bo
  * @param surfaceRef - absolute surface inside that element; only the selected Slot consumer is mounted.
  * @param dispatchInteraction - framework-injected plugin gesture dispatch.
  * @param registeredIds - live registered owners used to dismiss removed plugins.
+ * @param composeQuote - optional source-aware text for the admitted excerpt; omitted quotes it verbatim.
  * @returns current owner and area-local selection actions.
  */
 export function useTextInteraction(
   rootRef: RefObject<HTMLElement>, surfaceRef: RefObject<HTMLElement>,
   dispatchInteraction: (gesture: TextInteractionGesture) => string | null,
   registeredIds: readonly string[],
+  composeQuote?: TextQuoteComposer,
 ): TextInteractionBinding {
   const target = useRef<Target | null>(null)
   const [active, setActive] = useState<TextInteractionBinding['active']>(null)
@@ -103,8 +129,12 @@ export function useTextInteraction(
     const root = rootRef.current
     const current = target.current
     if (root === null || current === null || !available(root, current)) return null
-    return current.selection === null ? null : selectedText(current.selection)
-  }, [rootRef])
+    if (current.selection === null) return null
+    const excerpt = selectedText(current.selection)
+    /* v8 ignore if -- available() compared this projection with the captured excerpt. */
+    if (excerpt === null) return null
+    return composeQuote === undefined ? excerpt : composeQuote(excerpt, current.selection)
+  }, [composeQuote, rootRef])
   const clearSelection = useCallback(() => { rootRef.current?.ownerDocument.getSelection()?.removeAllRanges() }, [rootRef])
 
   const place = useCallback(() => {
