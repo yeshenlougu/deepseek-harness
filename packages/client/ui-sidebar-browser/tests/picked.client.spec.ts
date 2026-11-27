@@ -7,7 +7,7 @@ import { applyPickedScreenshot, pickedQuote } from '../src/client/view/picked.ts
 function selection(overrides: Partial<BrowserPickedSelection> = {}): BrowserPickedSelection {
   return {
     text: '设置登录', selector: 'div#u1', url: 'https://www.baidu.com/', title: '百度一下', comment: '标题偏上',
-    dom: '', ...overrides,
+    dom: '', fallbackDom: '', ...overrides,
   }
 }
 
@@ -20,16 +20,24 @@ function inputActions(addAttachments: InputActions['addAttachments'] = vi.fn(() 
 }
 
 describe('picked browser quote', () => {
-  it('composes markup with inlined CSS and a compact summary', () => {
-    const result = pickedQuote(selection({ dom: '<div id="u1" style="display: block">设置登录</div>' }))
-    expect(result.text).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`\n\nHTML (computed CSS inlined):\n```html\n<div id="u1" style="display: block">设置登录</div>\n```')
-    expect(result.summary).toEqual({
-      label: 'div#u1', title: '百度一下', detail: 'https://www.baidu.com/', body: '设置登录',
-    })
+  it('composes the raw HTML with matched class rules when CDP supplied them', () => {
+    const result = pickedQuote(selection({
+      dom: '<div class="card">设置登录</div>', fallbackDom: '<div class="card" style="display: block">设置登录</div>',
+      css: '.card { display: block; color: red; }',
+    }))
+    expect(result.text).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`\n\nHTML:\n```html\n<div class="card">设置登录</div>\n```\n\nCSS:\n```css\n.card { display: block; color: red; }\n```')
+  })
+
+  it('falls back to inlined computed CSS without a CDP result', () => {
+    const result = pickedQuote(selection({ dom: '<div class="card">设置登录</div>', fallbackDom: '<div class="card" style="display: block">设置登录</div>' }))
+    expect(result.text).toContain('HTML (computed CSS inlined):\n```html\n<div class="card" style="display: block">设置登录</div>')
+    expect(result.text).not.toContain('CSS:')
+    expect(pickedQuote(selection({ css: '', dom: '', fallbackDom: '<div>fallback</div>' })).text)
+      .toContain('HTML (computed CSS inlined):\n```html\n<div>fallback</div>')
   })
 
   it('omits empty optional sections and falls back to the URL without a title', () => {
-    const result = pickedQuote(selection({ text: '设置登录', title: '', dom: '' }))
+    const result = pickedQuote(selection({ text: '设置登录', title: '', dom: '', fallbackDom: '' }))
     expect(result.text).toBe('设置登录\n\n— `https://www.baidu.com/`\n— `div#u1`')
     expect(result.summary).toMatchObject({ title: 'https://www.baidu.com/', body: '设置登录' })
   })

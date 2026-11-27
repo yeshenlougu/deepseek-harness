@@ -280,11 +280,16 @@ function openCard(block: Element): void {
     const comment = area.value.trim().slice(0, MAX_COMMENT)
     if (comment === '') return
     const rect = visibleRect(block)
+    block.removeAttribute('data-dsh-pick')
+    const dom = block.outerHTML.slice(0, 12000)
+    const fallbackDom = snapshotOf(block)
+    const marker = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+    block.setAttribute('data-dsh-pick', marker)
     closeCard()
     clearHighlight()
     ipcRenderer.send(DESKTOP_IPC.browserPickerPicked, {
       url: location.href, title: document.title, selector: selectorOf(block), text: textOf(block), comment,
-      dom: snapshotOf(block),
+      dom, fallbackDom, marker,
       capture: screenshot.checked && rect !== undefined,
       ...(rect === undefined ? {} : { rect }),
     })

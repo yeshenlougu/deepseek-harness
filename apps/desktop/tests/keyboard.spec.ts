@@ -80,6 +80,11 @@ function browserGuest(reservation: DesktopBrowserReservation) {
     getURL: () => frame.url, isDestroyed: () => false, isFocused: vi.fn(() => true),
     setWindowOpenHandler: vi.fn(), setIgnoreMenuShortcuts: vi.fn(), send: vi.fn(), close: vi.fn(),
     focus: vi.fn(), sendInputEvent: vi.fn(),
+    executeJavaScript: vi.fn(async () => undefined),
+    debugger: {
+      isAttached: vi.fn(() => true), attach: vi.fn(), detach: vi.fn(),
+      sendCommand: vi.fn(async (_method: string): Promise<unknown> => ({})),
+    },
     capturePage: vi.fn(async () => ({ toPNG: () => Buffer.from([1, 2, 3]), getSize: () => ({ width: 12, height: 8 }) })) })
   onTestFinished(() => { guest.emit('destroyed') })
   return { frame, guest }
@@ -775,16 +780,64 @@ it('applies the guest picker and forwards only validated block picks to its owne
   guest.send.mockClear()
   guests.setPicker(f.contents, reservation.lease, true)
   expect(guest.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.browserPickerSet, true)
-  guests.picked(guest, { text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing', dom: '<div>' })
+  await guests.picked(guest, {
+    text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing',
+    dom: '<div>', fallbackDom: '<div>',
+  })
   expect(f.contents.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.browserPickerPicked, {
     lease: reservation.lease, text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing',
-    dom: '<div>',
+    dom: '<div>', fallbackDom: '<div>',
   })
   f.contents.send.mockClear()
   guests.picked(guest, { text: 'block', selector: 'div', url: 'https://page.test', title: 'Page', comment: '   ' })
   expect(f.contents.send).not.toHaveBeenCalled()
   guests.stopped(guest)
   expect(f.contents.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.browserPickerStopped, { lease: reservation.lease })
+})
+
+it('captures matched class rules through the DevTools CSS domain', async () => {
+  const f = await fixture('macos')
+  const guests = new DesktopBrowserGuests(() => undefined, '/preload-browser-guest.cjs') as GuestsFixture
+  guests.bind(f.window, vi.fn(() => () => {}))
+  const reservation = guests.acquire(f.contents, 'session:test')
+  const { frame, guest } = browserGuest(reservation)
+  f.contents.emit('will-attach-webview', { preventDefault: vi.fn() }, {}, { src: frame.url, partition: reservation.partition })
+  f.contents.emit('did-attach-webview', {}, guest)
+  guest.emit('dom-ready')
+  guest.debugger.isAttached.mockReturnValue(false)
+  guest.debugger.sendCommand.mockImplementation(async (method: string) => {
+    if (method === 'Runtime.evaluate') return { result: { objectId: 'object-1' } }
+    if (method === 'DOM.requestNode') return { nodeId: 42 }
+    if (method === 'CSS.getMatchedStylesForNode') {
+      return {
+        matchedCSSRules: [{
+          rule: {
+            origin: 'regular', selectorList: { text: '.card' },
+            style: { cssProperties: [{ name: 'display', value: 'flex' }, { name: 'color', value: 'red', important: true }] },
+          },
+        }, {
+          rule: {
+            origin: 'user-agent', selectorList: { text: 'div' },
+            style: { cssProperties: [{ name: 'display', value: 'block' }] },
+          },
+        }],
+      }
+    }
+    return {}
+  })
+  f.contents.send.mockClear()
+  await guests.picked(guest, {
+    text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing',
+    dom: '<div class="card">block</div>', fallbackDom: '<div class="card" style="display:flex">block</div>',
+    marker: 'pick-1',
+  })
+  expect(guest.debugger.attach).toHaveBeenCalledWith('1.3')
+  expect(guest.debugger.detach).toHaveBeenCalledOnce()
+  expect(guest.executeJavaScript).toHaveBeenCalledWith(
+    'document.querySelector(\'[data-dsh-pick="pick-1"]\')?.removeAttribute(\'data-dsh-pick\')',
+  )
+  const payload = f.contents.send.mock.calls[0]![1] as { css?: string }
+  expect(payload.css).toBe('.card { display: flex; color: red !important }')
 })
 
 it('captures a requested screenshot and forwards bounded block markup', async () => {
@@ -799,15 +852,16 @@ it('captures a requested screenshot and forwards bounded block markup', async ()
   f.contents.send.mockClear()
   await guests.picked(guest, {
     text: 'block', selector: 'div#u1', url: 'https://page.test', title: 'Page', comment: 'spacing',
-    dom: '<div id="u1">block</div>', capture: true,
+    dom: '<div id="u1">block</div>', fallbackDom: '<div id="u1" style="display:block">block</div>', capture: true,
     rect: { x: 1, y: 2, width: 10, height: 12 },
   })
   expect(guest.capturePage).toHaveBeenCalledWith({ x: 1, y: 2, width: 10, height: 12 })
   const payload = f.contents.send.mock.calls[0]![1] as {
     dom: string
+    fallbackDom: string
     screenshot: { data: Uint8Array; mime: string; width: number; height: number }
   }
-  expect(payload).toMatchObject({ dom: '<div id="u1">block</div>' })
+  expect(payload).toMatchObject({ dom: '<div id="u1">block</div>', fallbackDom: '<div id="u1" style="display:block">block</div>' })
   expect(payload.screenshot).toMatchObject({ mime: 'image/png', width: 12, height: 8 })
   expect([...payload.screenshot.data]).toEqual([1, 2, 3])
 })

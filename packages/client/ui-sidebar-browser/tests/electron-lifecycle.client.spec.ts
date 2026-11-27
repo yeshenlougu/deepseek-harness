@@ -190,9 +190,10 @@ it('publishes picker state, forwards picks, and resets the picker on navigation'
   h.frame.picker!.setEnabled(true)
   expect(h.frame.getSnapshot().pickerEnabled).toBe(true)
   expect(h.bridge.setPicker).toHaveBeenCalledWith(h.reservation.lease, true)
-  h.pick({ text: 'block', selector: 'div.card', url: target.url, title: target.title, comment: 'note', dom: '<div>' })
+  h.pick({ text: 'block', selector: 'div.card', url: target.url, title: target.title, comment: 'note', dom: '<div>', fallbackDom: '<div>' })
   expect(picked).toHaveBeenCalledExactlyOnceWith({
-    text: 'block', selector: 'div.card', url: target.url, title: target.title, comment: 'note', dom: '<div>',
+    text: 'block', selector: 'div.card', url: target.url, title: target.title, comment: 'note',
+    dom: '<div>', fallbackDom: '<div>',
   })
   h.stopPicker()
   expect(h.frame.getSnapshot().pickerEnabled).toBe(false)
@@ -201,7 +202,7 @@ it('publishes picker state, forwards picks, and resets the picker on navigation'
   expect(h.bridge.setPicker).toHaveBeenLastCalledWith(h.reservation.lease, false)
   unsubscribe()
   h.frame.picker!.setEnabled(true)
-  h.pick({ text: 'block', selector: 'div.card', url: target.url, title: target.title, comment: 'note', dom: '<div>' })
+  h.pick({ text: 'block', selector: 'div.card', url: target.url, title: target.title, comment: 'note', dom: '<div>', fallbackDom: '<div>' })
   expect(picked).toHaveBeenCalledOnce()
   h.frame.loadUrl(target)
   expect(h.frame.getSnapshot().pickerEnabled).toBe(false)

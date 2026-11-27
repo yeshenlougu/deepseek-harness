@@ -195,7 +195,8 @@ export class ElectronWebViewImpl implements BrowserFrame {
       if (signal.aborted) return
       const selection: BrowserPickedSelection = {
         text: picked.text, selector: picked.selector, url: picked.url, title: picked.title, comment: picked.comment,
-        dom: picked.dom,
+        dom: picked.dom, fallbackDom: picked.fallbackDom,
+        ...(picked.css === undefined ? {} : { css: picked.css }),
         ...(picked.screenshot === undefined ? {} : { screenshot: picked.screenshot }),
       }
       for (const listener of [...this.pickedListeners]) listener(selection)

@@ -16,7 +16,10 @@ function firstLine(text: string): string {
  */
 export function pickedQuote(selection: BrowserPickedSelection): { readonly text: string; readonly summary: QuoteSummary } {
   const sections = [selection.text, '', formatQuoteCitation(selection.url), formatQuoteCitation(selection.selector)]
-  if (selection.dom !== '') sections.push('', 'HTML (computed CSS inlined):', '```html', selection.dom, '```')
+  const css = selection.css === '' ? undefined : selection.css
+  const html = css === undefined ? selection.fallbackDom : selection.dom
+  if (html !== '') sections.push('', css === undefined ? 'HTML (computed CSS inlined):' : 'HTML:', '```html', html, '```')
+  if (css !== undefined) sections.push('', 'CSS:', '```css', css, '```')
   return {
     text: sections.join('\n'),
     summary: {

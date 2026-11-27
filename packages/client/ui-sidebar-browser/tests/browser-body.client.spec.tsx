@@ -333,6 +333,7 @@ describe('BrowserBody', () => {
         listener({
           text: 'block text', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing is off',
           dom: '<div class="card" style="display: block">block text</div>',
+          fallbackDom: '<div class="card" style="display: block">block text</div>',
           screenshot: { data: new Uint8Array([1, 2]), mime: 'image/png', width: 20, height: 10 },
         })
       }
@@ -353,7 +354,7 @@ describe('BrowserBody', () => {
       for (const listener of listeners) {
         listener({
           text: 'refused', selector: 'div', url: 'https://page.test', title: 'Page', comment: 'must not arrive',
-          dom: '',
+          dom: '', fallbackDom: '',
         })
       }
     })

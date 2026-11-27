@@ -40,8 +40,12 @@ export interface BrowserPickedSelection {
   readonly title: string
   /** The reader's required evaluation of the block. */
   readonly comment: string
-  /** Bounded HTML source with computed CSS inlined. */
+  /** Bounded HTML source with original classes and no injected styles. */
   readonly dom: string
+  /** Bounded HTML source with computed CSS inlined, used when the debugger is unavailable. */
+  readonly fallbackDom: string
+  /** Matched author CSS rules captured through CDP; absent when unavailable. */
+  readonly css?: string
   /** Optional capture requested from the comment card. */
   readonly screenshot?: { readonly data: Uint8Array; readonly mime: 'image/png'; readonly width: number; readonly height: number }
 }

@@ -28,8 +28,129 @@ interface PickedPayload {
   readonly title: string
   readonly comment: string
   readonly dom: string
+  readonly fallbackDom: string
+  readonly marker?: string
   readonly capture: boolean
   readonly rect?: PickedRect
+}
+
+/** One CSS property returned by the DevTools CSS domain. */
+interface CdpCssProperty {
+  readonly name?: string
+  readonly value?: string
+  readonly important?: boolean
+  readonly disabled?: boolean
+}
+
+/** One declaration block returned by the DevTools CSS domain. */
+interface CdpCssStyle {
+  readonly cssProperties?: readonly CdpCssProperty[]
+}
+
+/** One CSS rule returned by the DevTools CSS domain. */
+interface CdpCssRule {
+  readonly selectorList?: { readonly text?: string }
+  readonly style?: CdpCssStyle
+  readonly origin?: string
+  readonly media?: readonly { readonly text?: string }[]
+}
+
+/** One rule match returned by the DevTools CSS domain. */
+interface CdpRuleMatch {
+  readonly rule: CdpCssRule
+}
+
+/** The matched-style subset used to reconstruct class rules. */
+interface CdpMatchedStyles {
+  readonly matchedCSSRules?: readonly CdpRuleMatch[]
+  readonly inherited?: readonly {
+    readonly matchedCSSRules?: readonly CdpRuleMatch[]
+  }[]
+}
+
+/** @param property - one CSS property. @returns its declaration, or undefined for a disabled/nameless property. */
+function declaration(property: CdpCssProperty): string | undefined {
+  if (property.disabled === true || property.name === undefined || property.value === undefined) return undefined
+  return `${property.name}: ${property.value}${property.important === true ? ' !important' : ''}`
+}
+
+/** @param rule - one matched CSS rule. @returns a standalone rule with its media context, or undefined when empty. */
+function serializeRule(rule: CdpCssRule): string | undefined {
+  const selector = rule.selectorList?.text?.trim()
+  const declarations = (rule.style?.cssProperties ?? []).map(declaration).filter((value): value is string => value !== undefined)
+  if (selector === undefined || selector === '' || declarations.length === 0) return undefined
+  const block = `${selector} { ${declarations.join('; ')} }`
+  const media = (rule.media ?? [])
+    .map(item => item.text)
+    .filter((text): text is string => text !== undefined && text !== '')
+  return media.length === 0 ? block : `@media ${media.join(' and ')} { ${block} }`
+}
+
+/** @param matched - CSS domain response. @returns bounded author rules, or undefined when none were captured. */
+function serializeMatchedCss(matched: CdpMatchedStyles): string | undefined {
+  const rules = [
+    ...(matched.matchedCSSRules ?? []),
+    ...(matched.inherited ?? []).flatMap(entry => entry.matchedCSSRules ?? []),
+  ]
+  const seen = new Set<string>()
+  const output: string[] = []
+  let size = 0
+  for (const match of rules) {
+    if (match.rule.origin === 'user-agent') continue
+    const text = serializeRule(match.rule)
+    if (text === undefined || seen.has(text)) continue
+    if (size + text.length > 8000) break
+    seen.add(text)
+    output.push(text)
+    size += text.length + 1
+  }
+  return output.length === 0 ? undefined : output.join('\n')
+}
+
+/**
+ * Capture the same matched CSS rules the DevTools Styles panel shows.
+ * The picker leaves a temporary attribute so CDP can resolve the element.
+ * @param guest - picking guest.
+ * @param marker - temporary attribute value set by the picker.
+ * @returns bounded author CSS, or undefined when the debugger is occupied or fails.
+ */
+async function captureCss(guest: WebContents, marker: string): Promise<string | undefined> {
+  let css: string | undefined
+  if (!guest.debugger.isAttached()) {
+    try {
+      guest.debugger.attach('1.3')
+      try {
+        await guest.debugger.sendCommand('DOM.enable')
+        await guest.debugger.sendCommand('CSS.enable')
+        const expression = `document.querySelector('[data-dsh-pick="${marker}"]')`
+        const evaluated = await guest.debugger.sendCommand('Runtime.evaluate', {
+          expression, returnByValue: false,
+        }) as { readonly result?: { readonly objectId?: string } }
+        const objectId = evaluated.result?.objectId
+        if (objectId !== undefined) {
+          const requested = await guest.debugger.sendCommand('DOM.requestNode', { objectId }) as {
+            readonly nodeId?: number
+          }
+          if (requested.nodeId !== undefined) {
+            const matched = await guest.debugger.sendCommand('CSS.getMatchedStylesForNode', {
+              nodeId: requested.nodeId,
+            }) as CdpMatchedStyles
+            css = serializeMatchedCss(matched)
+          }
+        }
+      } catch (error) {
+        console.error('Desktop browser CSS capture failed', error)
+      } finally {
+        try { guest.debugger.detach() } catch { /* the debugger may already be detached */ }
+      }
+    } catch (error) {
+      console.error('Desktop browser debugger attach failed', error)
+    }
+  }
+  await guest.executeJavaScript(
+    `document.querySelector('[data-dsh-pick="${marker}"]')?.removeAttribute('data-dsh-pick')`,
+  ).catch(() => { /* the page may have navigated or been destroyed */ })
+  return css
 }
 
 /** @param value - untrusted guest pick payload. @returns bounded fields, or undefined when any field is unsafe. */
@@ -41,13 +162,23 @@ function readPicked(value: unknown): PickedPayload | undefined {
   const comment = 'comment' in value && typeof value.comment === 'string' ? value.comment.slice(0, 4000).trim() : undefined
   const url = 'url' in value && typeof value.url === 'string' ? value.url : undefined
   const dom = 'dom' in value && typeof value.dom === 'string' ? value.dom.slice(0, 12000) : ''
+  const fallbackDom = 'fallbackDom' in value && typeof value.fallbackDom === 'string'
+    ? value.fallbackDom.slice(0, 12000)
+    : dom
+  const marker = 'marker' in value && typeof value.marker === 'string' && /^[a-zA-Z0-9-]{1,64}$/u.test(value.marker)
+    ? value.marker
+    : undefined
   const capture = 'capture' in value && value.capture === true
   if (text === undefined || selector === undefined || title === undefined || comment === undefined || comment === ''
     || url === undefined || url.length > 4096 || !URL.canParse(url)) return undefined
   const parsed = new URL(url)
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username !== '' || parsed.password !== '') return undefined
   const rect = 'rect' in value ? readRect(value.rect) : undefined
-  return { text, selector, title, comment, url, dom, capture, ...(rect === undefined ? {} : { rect }) }
+  return {
+    text, selector, title, comment, url, dom, fallbackDom, capture,
+    ...(marker === undefined ? {} : { marker }),
+    ...(rect === undefined ? {} : { rect }),
+  }
 }
 
 /** @param value - untrusted capture rectangle. @returns finite positive dimensions. */
@@ -231,13 +362,19 @@ export class DesktopBrowserGuests {
     if (picked === undefined) return
     const [id, lease] = entry
     if (lease.owner.isDestroyed()) return
-    const screenshot = picked.capture && picked.rect !== undefined && lease.guest !== undefined
-      && !lease.guest.isDestroyed()
-      ? await capture(lease.guest, picked.rect)
-      : undefined
+    const guest = lease.guest !== undefined && !lease.guest.isDestroyed() ? lease.guest : undefined
+    const [css, screenshot] = await Promise.all([
+      picked.marker !== undefined && guest !== undefined
+        ? captureCss(guest, picked.marker)
+        : Promise.resolve(undefined),
+      picked.capture && picked.rect !== undefined && guest !== undefined
+        ? capture(guest, picked.rect)
+        : Promise.resolve(undefined),
+    ])
     lease.owner.send(DESKTOP_IPC.browserPickerPicked, {
       lease: id, text: picked.text, selector: picked.selector, url: picked.url, title: picked.title,
-      comment: picked.comment, dom: picked.dom,
+      comment: picked.comment, dom: picked.dom, fallbackDom: picked.fallbackDom,
+      ...(css === undefined ? {} : { css }),
       ...(screenshot === undefined ? {} : { screenshot }),
     })
   }
