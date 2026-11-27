@@ -2,7 +2,7 @@
 import { createSnapshotStore, type BoundActions, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
-import type { BrowserFrameState } from './BrowserFrame.ts'
+import type { BrowserFrameState, BrowserPickedSelection } from './BrowserFrame.ts'
 import type { BrowserPage, BrowserPageFactory } from './BrowserPage.ts'
 import { currentBrowserTarget, type BrowserTabState } from './BrowserPersistence.ts'
 import type { BrowserStore } from './store.ts'
@@ -133,6 +133,17 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     if (sandbox !== undefined) this.command(() => { sandbox.setEnabled(enabled) })
   }
 
+  /** @param enabled - whether the page should accept block picks. */
+  setPicker(enabled: boolean): void {
+    const picker = this.page.frame.picker
+    if (picker !== undefined && !this.disposed) picker.setEnabled(enabled)
+  }
+
+  /** @param listener - consumer of one approved pick. @returns unsubscribe callback. */
+  onPicked(listener: (selection: BrowserPickedSelection) => void): () => void {
+    return this.page.frame.picker?.onPicked(listener) ?? (() => {})
+  }
+
   /**
    * Redirect future checkpoint writes to a replacement Session binding.
    * @param actions - replacement persistence writer.
@@ -202,6 +213,10 @@ export interface BrowserInjected {
   reload(tabId: TabId): void
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
   setSandbox(tabId: TabId, enabled: boolean): void
+  /** @param tabId - owning tab. @param enabled - provider's optional element picker. */
+  setPicker(tabId: TabId, enabled: boolean): void
+  /** @param tabId - owning tab. @param listener - consumer of one approved pick. @returns unsubscribe callback. */
+  onPicked(tabId: TabId, listener: (selection: BrowserPickedSelection) => void): () => void
 }
 
 /**
@@ -263,5 +278,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     goForward: (id) => { controller(id)?.goForward() },
     reload: (id) => { controller(id)?.reload() },
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
+    setPicker: (id, enabled) => { controller(id)?.setPicker(enabled) },
+    onPicked: (id, listener) => controller(id)?.onPicked(listener) ?? (() => {}),
   }
 }

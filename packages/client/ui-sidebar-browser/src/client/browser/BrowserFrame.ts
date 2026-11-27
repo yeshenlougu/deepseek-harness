@@ -18,6 +18,8 @@ export interface BrowserFrameState {
   readonly error: BrowserLoadError | undefined
   /** Undefined when this provider does not expose a sandbox control. */
   readonly sandboxEnabled: boolean | undefined
+  /** Undefined when this provider has no element picker. */
+  readonly pickerEnabled: boolean | undefined
 }
 
 /** Optional iframe policy control, not an Electron process-sandbox switch. */
@@ -26,9 +28,34 @@ export interface BrowserSandboxControl {
   setEnabled(enabled: boolean): void
 }
 
+/** One block the reader picked in a guest page. */
+export interface BrowserPickedSelection {
+  /** Visible text of the selected block. */
+  readonly text: string
+  /** CSS selector path of the selected block. */
+  readonly selector: string
+  /** Page address at pick time. */
+  readonly url: string
+  /** Page title at pick time. */
+  readonly title: string
+  /** The reader's required evaluation of the block. */
+  readonly comment: string
+}
+
+/** Element-picker control for a provider whose guest can run the page-side picker. */
+export interface BrowserPickerControl {
+  /** @param enabled - whether the guest should accept block picks. */
+  setEnabled(enabled: boolean): void
+  /** @param listener - consumer of one approved pick. @returns unsubscribe callback. */
+  onPicked(listener: (selection: BrowserPickedSelection) => void): () => void
+  /** @param listener - consumer of a picker the page ended itself. @returns unsubscribe callback. */
+  onStopped(listener: () => void): () => void
+}
+
 /** Navigation owns page lifetime; mounting and hiding belong to BrowserPresentation. */
 export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   readonly sandbox?: BrowserSandboxControl
+  readonly picker?: BrowserPickerControl
   /** @param target - validated HTTP(S) address; loading failures are published in state. */
   loadUrl(target: BrowserTarget): void
   /** Move backward when the provider reports an available entry. */
@@ -47,5 +74,5 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
  */
 export function emptyBrowserFrame(): BrowserFrameState {
   return { target: undefined, address: 'empty', loading: false, canGoBack: false, canGoForward: false,
-    error: undefined, sandboxEnabled: undefined }
+    error: undefined, sandboxEnabled: undefined, pickerEnabled: undefined }
 }

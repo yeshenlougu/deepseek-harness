@@ -65,6 +65,9 @@ type GuestsFixture = {
   acquire(owner: ContentsFixture, workspace: unknown): DesktopBrowserReservation
   release(owner: ContentsFixture, id: unknown): Promise<void>
   bind(window: WindowFixture, attachInput: (guest: ContentsFixture, name: DesktopBrowserLeaseId) => () => void): void
+  setPicker(owner: ContentsFixture, id: unknown, enabled: unknown): void
+  picked(sender: { send: (...args: unknown[]) => void }, payload: unknown): void
+  stopped(sender: { send: (...args: unknown[]) => void }): void
 }
 
 function desktopDefaults(binding: ShortcutBinding): ShortcutDefinition['defaults'] {
@@ -202,7 +205,7 @@ it.each([false, true])('blocks approved browser guest input across update overla
     { id: 'page.close', defaults: { 'desktop:macos': { code: 'KeyA', secondCode: 'KeyB', modifiers: [] } } },
     { id: 'sidebar.left.toggle', defaults: desktopDefaults({ code: 'KeyK', modifiers: ['primary'] }) },
   ])
-  const guests = new DesktopBrowserGuests(() => undefined) as GuestsFixture
+  const guests = new DesktopBrowserGuests(() => undefined, '/preload-browser-guest.cjs') as GuestsFixture
   guests.bind(f.window, (guest, name) => f.keyboard.attachGuest(f.window, guest, name))
   const reservation = guests.acquire(f.contents, 'session:test')
   const { frame, guest } = browserGuest(reservation)
@@ -711,11 +714,10 @@ it.each(['macos', 'windows'] as const)('requires fresh %s chord presses when Ele
   }
 })
 
-it.each(['macos', 'windows', 'linux'] as const)('routes approved %s browser guest input to its owner and stops delivery before guest destruction', async (platform) => {
-  const f = await fixture(platform)
+it.each(['macos', 'windows', 'linux'] as const)('routes approved %s browser guest input to its owner and stops delivery before guest destruction', async (platform) => {  const f = await fixture(platform)
   const snapshot = await f.call<ShortcutConfigSnapshot>(DESKTOP_IPC.shortcutsGet,
     [{ id: 'browser.new', defaults: desktopDefaults({ code: 'KeyT', modifiers: ['primary'] }) }])
-  const guests = new DesktopBrowserGuests(() => undefined) as GuestsFixture
+  const guests = new DesktopBrowserGuests(() => undefined, '/preload-browser-guest.cjs') as GuestsFixture
   const attach = vi.fn((guest: ContentsFixture, name: DesktopBrowserLeaseId) => f.keyboard.attachGuest(f.window, guest, name))
   guests.bind(f.window, attach)
   const reservation = guests.acquire(f.contents, 'session:test')
@@ -757,6 +759,30 @@ it.each(['macos', 'windows', 'linux'] as const)('routes approved %s browser gues
   expect(f.contents.send).toHaveBeenCalledOnce()
   guest.emit('destroyed')
   await release
+})
+
+it('applies the guest picker and forwards only validated block picks to its owner', async () => {
+  const f = await fixture('macos')
+  const guests = new DesktopBrowserGuests(() => undefined, '/preload-browser-guest.cjs') as GuestsFixture
+  guests.bind(f.window, vi.fn(() => () => {}))
+  const reservation = guests.acquire(f.contents, 'session:test')
+  const { frame, guest } = browserGuest(reservation)
+  f.contents.emit('will-attach-webview', { preventDefault: vi.fn() }, {}, { src: frame.url, partition: reservation.partition })
+  f.contents.emit('did-attach-webview', {}, guest)
+  guest.emit('dom-ready')
+  f.contents.send.mockClear()
+  guest.send.mockClear()
+  guests.setPicker(f.contents, reservation.lease, true)
+  expect(guest.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.browserPickerSet, true)
+  guests.picked(guest, { text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing' })
+  expect(f.contents.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.browserPickerPicked, {
+    lease: reservation.lease, text: 'block', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing',
+  })
+  f.contents.send.mockClear()
+  guests.picked(guest, { text: 'block', selector: 'div', url: 'https://page.test', title: 'Page', comment: '   ' })
+  expect(f.contents.send).not.toHaveBeenCalled()
+  guests.stopped(guest)
+  expect(f.contents.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.browserPickerStopped, { lease: reservation.lease })
 })
 
 it('keeps browser guest chord state local and leaves accepted bindings active through guest navigation', async () => {

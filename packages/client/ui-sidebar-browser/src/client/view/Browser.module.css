@@ -51,6 +51,11 @@
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
 }
 
+.pickerOn {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover-accent, var(--dsw-alias-interactive-bg-hover));
+}
+
 .addressBox {
   position: relative;
   flex: 1 1 auto;
@@ -229,6 +234,14 @@
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xxxs-11);
   background: var(--dsw-alias-state-warn-tertiary);
+}
+
+.pickerHint {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-11);
+  background: var(--dsw-alias-interactive-bg-hover-accent, var(--dsw-alias-interactive-bg-hover));
 }
 
 .limit {

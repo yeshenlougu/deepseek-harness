@@ -38,7 +38,12 @@ const absentState = {
 }
 
 function mountBrowser(navigation?: { readonly url?: string },
-  options: { initial?: BrowserTabState; createPage?: BrowserPageFactory; refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut'] } = {}) {
+  options: {
+    initial?: BrowserTabState
+    createPage?: BrowserPageFactory
+    refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut']
+    inputActions?: BrowserBodyProps['inputActions']
+  } = {}) {
   const store = createBrowserStore().create(`browser-body-test-${String(++mountSequence)}`)
   if (options.initial !== undefined) store.actions.replace(TAB, options.initial)
   const lifetime = new AbortController()
@@ -48,8 +53,10 @@ function mountBrowser(navigation?: { readonly url?: string },
   const { keyedHooks, ...commands } = injected
   const tabActions = { bindCommands: vi.fn<ReturnType<BrowserBodyProps['useTabInfo']>['tab']['actions']['bindCommands']>(() => vi.fn()), openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() }
   const props: Pick<BrowserBodyProps, 'sessionId' | 'useTabInfo' | 'useStore' | 'actions' | 't' | 'useBrowserState'>
+    & Partial<Pick<BrowserBodyProps, 'inputActions'>>
     & Omit<BrowserInjected, 'keyedHooks'> = {
       sessionId: SESSION,
+      ...(options.inputActions === undefined ? {} : { inputActions: options.inputActions }),
       useTabInfo: () => ({
         sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane' as PaneId, isFloating: false },
         tab: {
@@ -73,7 +80,7 @@ function mountBrowser(navigation?: { readonly url?: string },
     }
   const renderBody = () => render(<BrowserBody {...props as BrowserBodyProps} />)
   return {
-    view: renderBody(), remount: renderBody, store, lifetime, injected, tabActions,
+    view: renderBody(), remount: renderBody, store, lifetime, injected, tabActions, props,
   }
 }
 
@@ -278,6 +285,51 @@ describe('BrowserBody', () => {
     await waitFor(() => { expect(remounted.container.querySelector('iframe')?.getAttribute('src')).toBe('https://latest.example/path') })
     expect(remounted.getByRole('textbox')).toHaveProperty('value', 'https://latest.example/path')
     expect(mounted.store.getSnapshot().byTab[TAB]?.entries.at(-1)?.url).toBe('https://latest.example/path')
+  })
+
+  it('toggles a desktop picker and inserts a picked block with its comment', async () => {
+    const frameState = createSnapshotStore<BrowserFrameState>({
+      ...emptyBrowserFrame(), target: { kind: 'https', url: 'https://page.test', title: 'Page' }, pickerEnabled: false,
+    })
+    const listeners = new Set<(selection: import('../src/client/browser/BrowserFrame.ts').BrowserPickedSelection) => void>()
+    const picker = {
+      setEnabled: vi.fn((enabled: boolean) => { frameState.set({ ...frameState.getSnapshot(), pickerEnabled: enabled }) }),
+      onPicked: (listener: (selection: import('../src/client/browser/BrowserFrame.ts').BrowserPickedSelection) => void) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+      onStopped: () => () => {},
+    }
+    const inserted: string[] = []
+    const inputActions: BrowserBodyProps['inputActions'] = {
+      insertQuote: vi.fn((text: string) => { inserted.push(text); return true }),
+      captureInsertion: vi.fn(() => ({ start: 0, end: 0, draftRev: 0 })),
+      insertText: vi.fn((text: string) => { inserted.push(text); return true }),
+      setDraft: vi.fn(), persistDraft: vi.fn(),
+      addAttachments: vi.fn(() => true), removeAttachment: vi.fn(), pruneAttachments: vi.fn(), submit: vi.fn(),
+    }
+    const mounted = mountBrowser(undefined, {
+      inputActions,
+      createPage: () => ({
+        presentation: { mount: () => () => {} },
+        frame: {
+          getSnapshot: frameState.getSnapshot, subscribe: frameState.subscribe, picker,
+          loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {},
+        },
+      }),
+    })
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['picker.enable'] }))
+    expect(picker.setEnabled).toHaveBeenCalledWith(true)
+    await waitFor(() => { expect(mounted.view.getByRole('button', { name: zh['picker.disable'] })).toBeDefined() })
+    act(() => {
+      for (const listener of listeners) {
+        listener({ text: 'block text', selector: 'div.card', url: 'https://page.test', title: 'Page', comment: 'spacing is off' })
+      }
+    })
+    expect(inserted).toEqual([
+      'block text\n\n— `https://page.test`\n— `div.card`',
+      'spacing is off',
+    ])
   })
 
 })

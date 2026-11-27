@@ -2,7 +2,7 @@
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '../../types.ts'
 import type { ElectronWebviewPresentation, WebviewElement } from './ElectronWebviewPresentation.ts'
-import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState, type BrowserLoadError } from '../browser/BrowserFrame.ts'
+import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState, type BrowserLoadError, type BrowserPickedSelection, type BrowserPickerControl } from '../browser/BrowserFrame.ts'
 import type { BrowserPageOptions } from '../browser/BrowserPage.ts'
 import { browserAddressCheckpoint, currentBrowserTarget } from '../browser/BrowserPersistence.ts'
 import { parseBrowserAddress, type BrowserTarget } from '../browser/url.ts'
@@ -30,6 +30,39 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private disposal: Promise<void> | undefined
   private attachment: AbortController | undefined
   private readonly releases = new Set<Promise<void>>()
+  private pickerEnabled = false
+  private readonly pickedListeners = new Set<(selection: BrowserPickedSelection) => void>()
+  private readonly stoppedListeners = new Set<() => void>()
+  readonly picker: BrowserPickerControl = {
+    setEnabled: (enabled) => { this.setPicker(enabled) },
+    onPicked: (listener) => {
+      this.pickedListeners.add(listener)
+      return () => { this.pickedListeners.delete(listener) }
+    },
+    onStopped: (listener) => {
+      this.stoppedListeners.add(listener)
+      return () => { this.stoppedListeners.delete(listener) }
+    },
+  }
+
+  /** @param enabled - whether the guest should accept block picks. */
+  private setPicker(enabled: boolean): void {
+    if (this.lifetime.signal.aborted || this.pickerEnabled === enabled) return
+    this.setPickerState(enabled)
+    const lease = this.lease
+    if (lease !== undefined) {
+      void this.bridge.setPicker(lease, enabled).catch((error: unknown) => {
+        console.error('Desktop browser picker failed', error)
+      })
+    }
+  }
+
+  /** @param enabled - picker state published to the toolbar. */
+  private setPickerState(enabled: boolean): void {
+    if (this.pickerEnabled === enabled) return
+    this.pickerEnabled = enabled
+    this.store.set({ ...this.store.getSnapshot(), pickerEnabled: enabled })
+  }
 
   /**
    * @param options - saved address, persistence and source-tab opening callback.
@@ -41,7 +74,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     private readonly workspace: (signal: AbortSignal) => Promise<string>,
     private readonly presentation: ElectronWebviewPresentation) {
     this.checkpoint = currentBrowserTarget(options.initial)
-    this.store = createSnapshotStore(emptyBrowserFrame())
+    this.store = createSnapshotStore({ ...emptyBrowserFrame(), pickerEnabled: false })
   }
 
   /** @returns immutable carrier-neutral navigation state. */
@@ -72,6 +105,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   /** @param target - validated address, loaded without replacing the guest. */
   loadUrl(target: BrowserTarget): void {
     if (this.lifetime.signal.aborted) return
+    this.setPickerState(false)
     const current = this.store.getSnapshot()
     if (this.ready && current.address === 'observed' && current.target?.url === target.url) {
       this.reload()
@@ -121,6 +155,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
 
   private navigate(command: 'goBack' | 'goForward' | 'reload'): void {
     if (this.lifetime.signal.aborted || !this.ready || this.element === undefined) return
+    this.setPickerState(false)
     this.revision++
     this.pending = undefined
     this.store.set({ ...this.store.getSnapshot(), loading: true, error: undefined })
@@ -156,12 +191,30 @@ export class ElectronWebViewImpl implements BrowserFrame {
       if (this.element === element && !signal.aborted) this.options.openRequested(url)
     })
     signal.addEventListener('abort', unsubscribeOpen, { once: true })
+    const unsubscribePicked = this.bridge.onPicked(reservation.lease, (picked) => {
+      if (signal.aborted) return
+      const selection: BrowserPickedSelection = {
+        text: picked.text, selector: picked.selector, url: picked.url, title: picked.title, comment: picked.comment,
+      }
+      for (const listener of [...this.pickedListeners]) listener(selection)
+    })
+    const unsubscribeStopped = this.bridge.onPickerStopped(reservation.lease, () => {
+      if (signal.aborted) return
+      this.setPickerState(false)
+      for (const listener of [...this.stoppedListeners]) listener()
+    })
+    signal.addEventListener('abort', () => { unsubscribePicked(); unsubscribeStopped() }, { once: true })
     element.addEventListener('dom-ready', () => {
       this.ready = true
       this.observe(this.store.getSnapshot().address !== 'requested')
       this.loadPending()
+      if (this.pickerEnabled) {
+        void this.bridge.setPicker(reservation.lease, true).catch((error: unknown) => {
+          console.error('Desktop browser picker failed', error)
+        })
+      }
     }, { signal })
-    element.addEventListener('did-navigate', () => { this.observe(true) }, { signal })
+    element.addEventListener('did-navigate', () => { this.setPickerState(false); this.observe(true) }, { signal })
     element.addEventListener('did-navigate-in-page', (event) => {
       if ((event as NavigationEvent).isMainFrame) this.observe(true)
     }, { signal })
@@ -250,6 +303,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   }
 
   private dropGuest(): Promise<void> {
+    this.setPickerState(false)
     this.guestLifetime?.abort()
     this.guestLifetime = undefined
     this.presentation.clear()

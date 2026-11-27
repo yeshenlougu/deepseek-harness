@@ -3,8 +3,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
   Button,
+  formatQuoteCitation,
   IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular,
+  IconInspectOutlineRegular,
   IconLinkOutlineRegular,
   IconRefreshOutlineRegular, Tooltip,
   IconRightUpOutlineRegular,
@@ -45,7 +47,10 @@ function useBrowserDraft(url: string | undefined, revision: number): readonly [s
 
 /** Render provider-neutral navigation state and optional controls. */
 export function BrowserBody(props: BrowserBodyProps): ReactNode {
-  const { mount, loadUrl, restore, goBack, goForward, reload, setSandbox, useBrowserState, useStore, useTabInfo, t } = props
+  const {
+    mount, loadUrl, restore, goBack, goForward, reload, setSandbox, setPicker, onPicked,
+    useBrowserState, useStore, useTabInfo, inputActions, t,
+  } = props
   const { tab } = useTabInfo()
   useEffect(() => tab.actions.bindCommands({ refresh: () => { reload(tab.id) } }), [tab.actions, tab.id, reload])
   const saved = useStore(state => state.byTab[tab.id])
@@ -75,6 +80,15 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const failure = state?.addressFailure
   const error = frame.error
   const submit = (event: FormEvent): void => { event.preventDefault(); loadUrl(tab.id, draft) }
+
+  useEffect(() => {
+    if (frame.pickerEnabled === undefined) return
+    return onPicked(tab.id, (selection) => {
+      const quote = `${selection.text}\n\n${formatQuoteCitation(selection.url)}\n${formatQuoteCitation(selection.selector)}`
+      if (!inputActions.insertQuote(quote)) return
+      inputActions.insertText(selection.comment, inputActions.captureInsertion())
+    })
+  }, [frame.pickerEnabled, inputActions, onPicked, tab.id])
 
   return (
     <div className={css.root}>
@@ -107,7 +121,20 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           aria-pressed={!sandboxed}
           onClick={() => { setSandbox(tab.id, !sandboxed) }}
         ><SandboxPolicyIcon sandboxed={sandboxed} /></button>}
+        {frame.pickerEnabled !== undefined && (
+          <Tooltip label={t(frame.pickerEnabled ? 'picker.disable' : 'picker.enable')} side="bottom" delayMs={500}>
+            <button
+              type="button"
+              className={[css.tool, frame.pickerEnabled ? css.pickerOn : ''].join(' ')}
+              aria-label={t(frame.pickerEnabled ? 'picker.disable' : 'picker.enable')}
+              aria-pressed={frame.pickerEnabled}
+              disabled={target === undefined}
+              onClick={() => { setPicker(tab.id, !frame.pickerEnabled) }}
+            ><IconInspectOutlineRegular /></button>
+          </Tooltip>
+        )}
       </form>
+      {frame.pickerEnabled === true && <div className={css.pickerHint} role="status">{t('picker.active')}</div>}
       {sandboxed === false && <div className={css.sandboxWarning} role="status">{t('sandbox.warning')}</div>}
       {error !== undefined && <div className={css.failure} role="status">{error.code !== undefined && error.description !== undefined
         ? t('load.failed.detail', { code: String(error.code), description: error.description })

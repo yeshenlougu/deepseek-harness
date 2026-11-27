@@ -76,6 +76,9 @@ describe('ui-sidebar-browser apply', () => {
       acquire,
       release: vi.fn(async () => {}),
       onOpenRequested: vi.fn(() => () => {}),
+      setPicker: vi.fn(async () => {}),
+      onPicked: vi.fn(() => () => {}),
+      onPickerStopped: vi.fn(() => () => {}),
     }
     vi.stubGlobal('dshDesktop', { protocolVersion, browser: bridge })
     const h = await boot()

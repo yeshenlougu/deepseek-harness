@@ -16,6 +16,21 @@ export interface DesktopBrowserOpenRequest {
   readonly url: string
 }
 
+/** Main-approved element pick from one guest. */
+export interface DesktopBrowserPicked {
+  readonly lease: DesktopBrowserLeaseId
+  /** Visible text of the selected block. */
+  readonly text: string
+  /** CSS selector path of the selected block. */
+  readonly selector: string
+  /** Page address at pick time. */
+  readonly url: string
+  /** Page title at pick time. */
+  readonly title: string
+  /** The reader's required evaluation of the block. */
+  readonly comment: string
+}
+
 /** Origin-scoped operations; no Electron objects or arbitrary IPC cross this interface. */
 export interface DesktopBrowserBridge {
   /** @param workspace - resolved storage account. @returns one approved guest reservation. */
@@ -24,4 +39,10 @@ export interface DesktopBrowserBridge {
   release(lease: DesktopBrowserLeaseId): Promise<void>
   /** @param lease - originating guest. @param listener - approved URL consumer. @returns unsubscribe callback. */
   onOpenRequested(lease: DesktopBrowserLeaseId, listener: (url: string) => void): () => void
+  /** @param lease - the caller's guest. @param enabled - whether its element picker is active. */
+  setPicker(lease: DesktopBrowserLeaseId, enabled: boolean): Promise<void>
+  /** @param lease - originating guest. @param listener - approved picked element. @returns unsubscribe callback. */
+  onPicked(lease: DesktopBrowserLeaseId, listener: (picked: DesktopBrowserPicked) => void): () => void
+  /** @param lease - originating guest. @param listener - picker ended inside the page. @returns unsubscribe callback. */
+  onPickerStopped(lease: DesktopBrowserLeaseId, listener: () => void): () => void
 }

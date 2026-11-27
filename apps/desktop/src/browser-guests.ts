@@ -1,7 +1,7 @@
 /** Main-process ownership and fixed isolation policy for Sidebar webview guests. */
 import { randomUUID } from 'node:crypto'
 import { app, session, type BrowserWindow, type Session, type WebContents } from 'electron'
-import type { DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import type { DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserPicked, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
 interface GuestLease {
@@ -12,13 +12,28 @@ interface GuestLease {
   releaseInput?: () => void
 }
 
+/** @param value - untrusted guest pick payload. @returns bounded fields, or undefined when any field is unsafe. */
+function readPicked(value: unknown): Omit<DesktopBrowserPicked, 'lease'> | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const text = 'text' in value && typeof value.text === 'string' ? value.text.slice(0, 20000) : undefined
+  const selector = 'selector' in value && typeof value.selector === 'string' ? value.selector.slice(0, 2000) : undefined
+  const title = 'title' in value && typeof value.title === 'string' ? value.title.slice(0, 512) : undefined
+  const comment = 'comment' in value && typeof value.comment === 'string' ? value.comment.slice(0, 4000).trim() : undefined
+  const url = 'url' in value && typeof value.url === 'string' ? value.url : undefined
+  if (text === undefined || selector === undefined || title === undefined || comment === undefined || comment === ''
+    || url === undefined || url.length > 4096 || !URL.canParse(url)) return undefined
+  const parsed = new URL(url)
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username !== '' || parsed.password !== '') return undefined
+  return { text, selector, title, comment, url }
+}
+
 /** Owns workspace storage partitions independently from individual tab guests. */
 export class DesktopBrowserGuests {
   private readonly partitions = new Map<string, string>()
   private readonly leases = new Map<DesktopBrowserLeaseId, GuestLease>()
 
   /** @param hostUrl - current authenticated DSH Host, which guests cannot request. */
-  constructor(private readonly hostUrl: () => string | undefined) {}
+  constructor(private readonly hostUrl: () => string | undefined, private readonly preload: string) {}
 
   /**
    * Reserve one guest in a workspace's process-lifetime partition.
@@ -84,6 +99,7 @@ export class DesktopBrowserGuests {
       }
       Object.assign(preferences, {
         partition: lease.partition,
+        preload: this.preload,
         nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
         contextIsolation: true, sandbox: true, webSecurity: true, allowRunningInsecureContent: false,
         webviewTag: false, plugins: false, navigateOnDragDrop: false, disableDialogs: true,
@@ -136,6 +152,54 @@ export class DesktopBrowserGuests {
     })
     owner.on('render-process-gone', releaseAll)
     owner.once('destroyed', releaseAll)
+  }
+
+  /**
+   * Apply the page-side element picker to one owned guest.
+   * @param owner - authenticated IPC sender.
+   * @param id - lease received over IPC.
+   * @param enabled - whether the guest should accept block picks.
+   */
+  setPicker(owner: WebContents, id: unknown, enabled: unknown): void {
+    if (typeof enabled !== 'boolean') throw new Error('desktop browser: invalid picker state')
+    const lease = this.owned(owner, id)
+    lease?.guest?.send(DESKTOP_IPC.browserPickerSet, enabled)
+  }
+
+  /**
+   * Forward one validated block pick to its owning window.
+   * @param sender - guest WebContents that picked the block.
+   * @param payload - pick payload received from that guest.
+   */
+  picked(sender: WebContents, payload: unknown): void {
+    const entry = this.guestLease(sender)
+    if (entry === undefined) return
+    const picked = readPicked(payload)
+    if (picked === undefined) return
+    const [id, lease] = entry
+    if (!lease.owner.isDestroyed()) lease.owner.send(DESKTOP_IPC.browserPickerPicked, { lease: id, ...picked })
+  }
+
+  /**
+   * Report a picker the guest ended itself, such as on Escape.
+   * @param sender - guest WebContents that ended its picker.
+   */
+  stopped(sender: WebContents): void {
+    const entry = this.guestLease(sender)
+    if (entry === undefined) return
+    const [id, lease] = entry
+    if (!lease.owner.isDestroyed()) lease.owner.send(DESKTOP_IPC.browserPickerStopped, { lease: id })
+  }
+
+  private owned(owner: WebContents, id: unknown): GuestLease | undefined {
+    if (typeof id !== 'string') throw new Error('desktop browser: invalid guest lease')
+    const lease = this.leases.get(id as DesktopBrowserLeaseId)
+    if (lease !== undefined && lease.owner !== owner) throw new Error('desktop browser: guest belongs to another window')
+    return lease
+  }
+
+  private guestLease(sender: WebContents): [DesktopBrowserLeaseId, GuestLease] | undefined {
+    return [...this.leases.entries()].find(([, lease]) => lease.guest === sender)
   }
 
   private configureSession(browserSession: Session): void {

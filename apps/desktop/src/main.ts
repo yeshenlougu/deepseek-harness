@@ -489,7 +489,8 @@ async function main(): Promise<void> {
   const applicationUrl = `${SCHEME}://app/`
   let hostUrl: string | undefined
   let hostCookie: string | undefined
-  const browserGuests = new DesktopBrowserGuests(() => hostUrl)
+  const browserGuests = new DesktopBrowserGuests(() => hostUrl,
+    fileURLToPath(new URL('./preload-browser-guest.cjs', import.meta.url)))
   let injections: readonly unknown[] = []
   let welcomeBackend: DesktopWelcomeBackend | undefined
   let reportedLaunch = false
@@ -847,6 +848,16 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.browserRelease, (event, lease: unknown) => {
     assertProductSender(event)
     return browserGuests.release(event.sender, lease)
+  })
+  ipcMain.handle(DESKTOP_IPC.browserPickerSet, (event, lease: unknown, enabled: unknown) => {
+    assertProductSender(event)
+    browserGuests.setPicker(event.sender, lease, enabled)
+  })
+  ipcMain.on(DESKTOP_IPC.browserPickerPicked, (event, payload: unknown) => {
+    browserGuests.picked(event.sender, payload)
+  })
+  ipcMain.on(DESKTOP_IPC.browserPickerStopped, (event) => {
+    browserGuests.stopped(event.sender)
   })
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {

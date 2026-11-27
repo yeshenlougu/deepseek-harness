@@ -1,6 +1,6 @@
 /** Native webview events controlled by each test; presentation and navigation stay real. */
 import { vi } from 'vitest'
-import type { DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopBrowserReservation } from '../src/types.ts'
+import type { DesktopBrowserBridge, DesktopBrowserLeaseId, DesktopBrowserPicked, DesktopBrowserReservation } from '../src/types.ts'
 import type { BrowserTabState } from '../src/client/browser/BrowserPersistence.ts'
 import { createElectronPage } from '../src/client/electron/pages.ts'
 import { ElectronWebviewPresentation } from '../src/client/electron/ElectronWebviewPresentation.ts'
@@ -10,6 +10,8 @@ let sequence = 0
 /** @returns one isolated, explicitly mounted page with native operations replaced by spies. */
 export function electronFixture(initial?: BrowserTabState) {
   const opens = new Set<(url: string) => void>()
+  const picks = new Set<(picked: DesktopBrowserPicked) => void>()
+  const stops = new Set<() => void>()
   const reservation: DesktopBrowserReservation = { lease: `lease-${++sequence}` as DesktopBrowserLeaseId, partition: 'partition' }
   const bridge = {
     acquire: vi.fn(async (_workspace: string) => reservation),
@@ -17,6 +19,15 @@ export function electronFixture(initial?: BrowserTabState) {
     onOpenRequested: vi.fn((_lease: DesktopBrowserLeaseId, listener: (url: string) => void) => {
       opens.add(listener)
       return () => { opens.delete(listener) }
+    }),
+    setPicker: vi.fn(async (_lease: DesktopBrowserLeaseId, _enabled: boolean) => {}),
+    onPicked: vi.fn((_lease: DesktopBrowserLeaseId, listener: (picked: DesktopBrowserPicked) => void) => {
+      picks.add(listener)
+      return () => { picks.delete(listener) }
+    }),
+    onPickerStopped: vi.fn((_lease: DesktopBrowserLeaseId, listener: () => void) => {
+      stops.add(listener)
+      return () => { stops.delete(listener) }
     }),
   } satisfies DesktopBrowserBridge
   const workspace = vi.fn(async (_signal: AbortSignal) => 'cwd:/workspace')
@@ -48,8 +59,15 @@ export function electronFixture(initial?: BrowserTabState) {
   host.id = `electron-fixture-${sequence}`
   document.body.append(host)
   return {
-    ...page, presentation, bridge, workspace, persist, openRequested, opens, guests, host, reservation,
+    ...page, presentation, bridge, workspace, persist, openRequested, opens, picks, stops, guests, host, reservation,
     mount: () => presentation.mount(host.id),
+    /** @param picked - fields of one approved page pick. */
+    pick(picked: Omit<DesktopBrowserPicked, 'lease'>): void {
+      for (const listener of [...picks]) listener({ lease: reservation.lease, ...picked })
+    },
+    stopPicker(): void {
+      for (const listener of [...stops]) listener()
+    },
     async guest() {
       await vi.waitFor(() => { expectGuest() })
       return guests.at(-1)!
