@@ -42,6 +42,16 @@ const resolvedViaSeam = launcherPath((specifier) => {
 });
 assert.equal(resolvedViaSeam, path.join('/fake-install', platformPackage, 'bin', LAUNCHER_BIN));
 
+const archivedManifest = path.join('/fake-install', 'app.asar', 'dsh', 'node_modules', platformPackage, 'package.json');
+assert.equal(launcherPath(() => archivedManifest), path.join(path.dirname(archivedManifest), 'bin', LAUNCHER_BIN));
+Object.defineProperty(process.versions, 'electron', { value: '1.0.0', configurable: true });
+try {
+  assert.equal(launcherPath(() => archivedManifest), path.join('/fake-install', 'app.asar.unpacked', 'dsh', 'node_modules', platformPackage, 'bin', LAUNCHER_BIN));
+  assert.equal(launcherPath(() => path.join('/fake-install', platformPackage, 'package.json')), resolvedViaSeam);
+} finally {
+  delete process.versions.electron;
+}
+
 // --- launcherPath: unresolvable package falls back to an absolute, package-boundary path ---
 const fallback = launcherPath(() => {
   throw new Error('not installed');

@@ -102,6 +102,15 @@ describe('installer preparation preserves application dependencies', () => {
     expect(config.artifactName).toBe('deepseek-harness-${version}-${os}-${arch}-unsigned.${ext}')
   })
 
+  it('builds an unsigned Debian package without a Desktop update feed', async () => {
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const config = createElectronBuilderConfig({ DSH_DESKTOP_APP_ID: 'com.deepseek.harness' }, 'linux', 'x64')
+    expect(config.linux).toMatchObject({ executableName: 'deepseek-harness', target: ['deb'] })
+    expect(config.deb.packageName).toBe('deepseek-harness')
+    expect(config.directories.output).toMatch(/linux-x64[\\/]unsigned-artifacts$/u)
+    expect(config.publish).toBeNull()
+  })
+
   it('packages every preload entry point the shell loads', async () => {
     const { readdirSync, readFileSync } = await import('node:fs')
     const sourceDirectory = new URL('../src/', import.meta.url)

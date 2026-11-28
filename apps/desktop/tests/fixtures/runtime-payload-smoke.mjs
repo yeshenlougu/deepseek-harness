@@ -1,7 +1,7 @@
 /** Exercise filtered Desktop native and HTML dependencies under its Electron Node runtime. */
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -77,6 +77,18 @@ async function checkPty() {
   }
 }
 
+/** Verify the bundled Linux launcher can be executed even when the kernel cannot enforce Landlock. */
+async function checkLandlock() {
+  const { launcherPath, LAUNCHER_FAILURE_EXIT } = await import(pathToFileURL(requireRuntime.resolve('@deepseek-ai/node-addon-system/landlock-run')).href)
+  const launcher = launcherPath()
+  if (root.endsWith('/app.asar/dsh')) assert.ok(launcher.startsWith(`${dirname(root)}.unpacked/dsh/`), launcher)
+  const result = spawnSync(launcher, ['--probe'], { encoding: 'utf8', timeout: 5000, env: {} })
+  assert.ifError(result.error)
+  assert.equal(result.signal, null)
+  if (result.status === LAUNCHER_FAILURE_EXIT) assert.match(result.stderr, /^landlock-run: /u)
+  else assert.equal(result.status, 0, result.stderr)
+}
+
 /** Exercise grep and glob operations with the search tool's resolved native executable. */
 async function checkSearch() {
   const { resolveRgPath } = await import(pathToFileURL(requireRuntime.resolve('@deepseek-ai/dsh-tool-fs-search')).href)
@@ -147,6 +159,10 @@ try {
   await checkPty()
   console.error('runtime payload: search')
   await checkSearch()
+  if (process.platform === 'linux') {
+    console.error('runtime payload: landlock')
+    await checkLandlock()
+  }
   console.error('runtime payload: checks complete; awaiting process exit')
 } finally {
   // This private tree contains only fixture files; Windows may release handles after terminal exit.
