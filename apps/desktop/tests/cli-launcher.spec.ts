@@ -8,7 +8,9 @@ import { dirname, join, relative } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { prepareDesktopCli } from '../scripts/prepare-cli.ts'
 
-function fixture() {
+const platforms = process.platform === 'win32' ? ['win32'] as const : ['darwin', 'linux'] as const
+
+function fixture(platform: typeof platforms[number]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-cli-launcher-')))
   const children: ChildProcessWithoutNullStreams[] = []
   const exits: Promise<unknown>[] = []
@@ -20,11 +22,11 @@ function fixture() {
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   const application = join(root, 'Application 中文 with spaces.app')
-  const platform = process.platform === 'win32' ? 'win32' : 'darwin'
   const resources = join(application, ...platform === 'darwin' ? ['Contents', 'Resources'] : ['resources'])
   const cli = join(resources, 'runtime', 'cli')
   prepareDesktopCli(cli, platform)
-  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', 'DeepSeek Harness'] : ['DeepSeek Harness.exe'])
+  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', 'DeepSeek Harness']
+    : [platform === 'linux' ? 'deepseek-harness' : 'DeepSeek Harness.exe'])
   mkdirSync(dirname(electron), { recursive: true })
   if (platform === 'win32') copyFileSync(process.execPath, electron)
   else symlinkSync(process.execPath, electron)
@@ -62,8 +64,8 @@ function fixture() {
   return { root, command, start }
 }
 
-it('preserves common arguments, cwd, environment, binary input, stderr and exit status', async () => {
-  const f = fixture()
+it.each(platforms)('%s preserves common arguments, cwd, environment, binary input, stderr and exit status', async (platform) => {
+  const f = fixture(platform)
   const args = ['plugin', '--profile', 'desktop', 'hello world', '中文 🚀', '']
   const run = f.start(args)
   const input = Buffer.from([0, 1, 10, 255])
@@ -73,8 +75,8 @@ it('preserves common arguments, cwd, environment, binary input, stderr and exit 
   expect(run.stderr()).toBe('separate stderr\n')
 })
 
-it.skipIf(process.platform === 'win32')('resolves chained command symlinks without expanding argument contents', async () => {
-  const f = fixture()
+it.skipIf(process.platform === 'win32').each(['darwin', 'linux'] as const)('%s resolves chained command symlinks without expanding argument contents', async (platform) => {
+  const f = fixture(platform)
   const link = join(f.root, 'command-link')
   const command = join(f.root, 'dsh')
   symlinkSync(relative(f.root, f.command), link)
