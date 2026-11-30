@@ -21,20 +21,25 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { Volatile, VolatileSnapshot } from '@deepseek-ai/cordis'
+import type { Fiber, FiberState, Volatile, VolatileSnapshot } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { parseCredentialKey } from '@deepseek-ai/dsh-credentials'
-import { McpClientHost } from '@deepseek-ai/dsh-mcp-client'
+import { connectionStatusIn, McpClientHost } from '@deepseek-ai/dsh-mcp-client'
 import type { McpCloseResult, McpOAuthAuthorization, McpProbeOptions, McpProbeResult, McpServerInstance, ReconnectConfig } from '@deepseek-ai/dsh-mcp-client'
 import type { Config as McpClientConfig, McpOAuthAttemptId, McpOAuthAttemptView, McpOAuthConfigInput } from '@deepseek-ai/dsh-mcp-client'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
-import type { McpManagedServerStatus, McpManagedServerView } from './types.ts'
-// Side-effect type imports: declare the tool service and Loader's volatile events.
+import {
+  PROFILE_ROW_MODULE, actionsOf, endpointOf, headerKeysOf, sortInventoryEntries,
+  statusOfConnection, statusOfManaged, transportOf,
+} from './inventory.ts'
+import type { McpInventory, McpManagedServerStatus, McpManagedServerView, McpServerEntry, McpServerStatus } from './types.ts'
+// Side-effect type imports: declare the tool service, Loader's volatile events, and the profile facts.
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+import type {} from '@deepseek-ai/dsh-app-boot'
 
-export type { McpManagedServerStatus, McpManagedServerView } from './types.ts'
+export type { McpInventory, McpManagedServerStatus, McpManagedServerView, McpServerEntry, McpServerStatus } from './types.ts'
 
 /**
  * One managed server entry. Deliberately flat rather than a per-transport
@@ -89,6 +94,76 @@ interface ConfigInput {
 export type McpServerRegistration = Omit<EntryInput, 'enabled'>
 
 type ResolvedEntry = VolatileSnapshot<McpManagedServerEntry>
+
+/** Inventory push interval; a handshake burst collapses into one frame. */
+const INVENTORY_THROTTLE_MS = 150
+
+/** Runtime mirror: FiberState is a cross-package const enum. */
+const FIBER_STATE = {
+  PENDING: 0 as FiberState.PENDING,
+  LOADING: 1 as FiberState.LOADING,
+  ACTIVE: 2 as FiberState.ACTIVE,
+  FAILED: 3 as FiberState.FAILED,
+  DISPOSED: 4 as FiberState.DISPOSED,
+  UNLOADING: 5 as FiberState.UNLOADING,
+} as const
+
+/** Public Loader fiber phase for a profile row. */
+const FIBER_PHASE = {
+  [FIBER_STATE.PENDING]: 'pending',
+  [FIBER_STATE.LOADING]: 'loading',
+  [FIBER_STATE.ACTIVE]: 'active',
+  [FIBER_STATE.FAILED]: 'failed',
+  [FIBER_STATE.DISPOSED]: null,
+  [FIBER_STATE.UNLOADING]: 'unloading',
+} as const satisfies Record<FiberState, McpServerEntry['fiberPhase']>
+
+/** One profile row's retained status observer. */
+interface ObservedProfileRow {
+  readonly fiber: Fiber
+  readonly detach: () => void
+}
+
+/** Redacted view of one `@deepseek-ai/dsh-mcp-client` profile row's declared configuration. */
+interface ProfileRowConfig {
+  readonly serverName?: string
+  readonly transport?: unknown
+  readonly url?: string
+  readonly command?: string
+  readonly args?: readonly string[]
+  readonly headers?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * Narrow a profile row's declared configuration to the fields the inventory
+ * projects. Profile YAML is an untrusted configuration boundary, so every
+ * field is checked before use.
+ * @param raw - declared `options.config` of a Loader entry.
+ * @returns the recognized fields.
+ */
+function profileRowConfig(raw: unknown): ProfileRowConfig {
+  if (typeof raw !== 'object' || raw === null) return {}
+  const record = raw as Record<string, unknown>
+  const headers = record.headers
+  const args = record.args
+  return {
+    ...typeof record.serverName === 'string' ? { serverName: record.serverName } : {},
+    ...record.transport === undefined ? {} : { transport: record.transport },
+    ...typeof record.url === 'string' ? { url: record.url } : {},
+    ...typeof record.command === 'string' ? { command: record.command } : {},
+    ...Array.isArray(args) ? { args: args.filter((arg): arg is string => typeof arg === 'string') } : {},
+    ...typeof headers === 'object' && headers !== null ? { headers: headers as Record<string, unknown> } : {},
+  }
+}
+
+/**
+ * Read a connected status's tool count.
+ * @param status - the current managed status.
+ * @returns the count while connected, otherwise `undefined`.
+ */
+function connectedToolCount(status: McpManagedServerStatus): number | undefined {
+  return status.state === 'connected' ? status.toolCount : undefined
+}
 
 // `oauth` and `reconnect` pass through unresolved: the MCP client host owns their fields,
 // defaults, and bounds, and validates them with the rest of the client configuration.
@@ -155,6 +230,12 @@ export default class McpServerManager extends TypertRemoteService {
   private readonly registrations = new Map<string, ResolvedEntry>()
   /** Wake callbacks of active `watch` streams. */
   private readonly watchers = new Set<() => void>()
+  /** Wake callbacks of active `watchInventory` streams. */
+  private readonly inventoryWatchers = new Set<() => void>()
+  /** Profile-row status observers retained while an inventory stream is open. */
+  private readonly observedProfileRows = new Map<string, ObservedProfileRow>()
+  /** Last inventory push time, for the Host-side throttle. */
+  private lastInventoryPushAt = 0
   /** Aborted at service dispose so `watch` streams end. */
   private readonly lifetime = new AbortController()
   /** Settled operation tail serializing every lifecycle operation. */
@@ -185,6 +266,7 @@ export default class McpServerManager extends TypertRemoteService {
       // The tail never rejects: every enqueue swallows its own settlement.
       await this.tail
       for (const [name, record] of [...this.instances]) await this.unmount(name, record)
+      this.releaseProfileRowObservers()
     }
     const owner = this.ctx.fiber
     const registrations = this.registrations
@@ -201,6 +283,11 @@ export default class McpServerManager extends TypertRemoteService {
       if (fiber === owner && fiber.uid === null) this.stop()
     }, { global: true })
     this.ctx.on('loader/volatile-update', () => { void this.entriesChanged('config reconcile') })
+    // Profile rows come and go with the Loader tree, and a row's instance may
+    // register its status cell after the row exists.
+    this.ctx.on('loader/entry-init', () => { this.shownInventoryChanged() })
+    this.ctx.on('loader/config-update', () => { this.shownInventoryChanged() })
+    this.ctx.on('internal/plugin', () => { this.shownInventoryChanged() }, { global: true })
     // The service is visible to dependents only once this fiber is ACTIVE, so
     // the first reconcile waits for activation instead of racing it.
     void this.ctx.fiber.await().then(
@@ -288,6 +375,60 @@ export default class McpServerManager extends TypertRemoteService {
     } finally {
       this.watchers.delete(notify)
       ended.removeEventListener('abort', notify)
+    }
+  }
+
+  /**
+   * Read the profile's MCP inventory: managed servers plus `@deepseek-ai/dsh-mcp-client`
+   * rows a profile patch inserted directly. Every endpoint field is redacted;
+   * header values, environment values, argument contents, URL credentials,
+   * query, and fragment never leave the Host.
+   * @returns one severity-sorted snapshot.
+   */
+  @Remote
+  inventory(): Promise<McpInventory> {
+    return Promise.resolve(this.buildInventory())
+  }
+
+  /**
+   * Stream the inventory: the current snapshot, then a complete snapshot after
+   * each managed status change, profile-row status change, or Loader tree
+   * change. Pushes are throttled while a handshake publishes several changes.
+   * @param signal - subscription lifetime; aborting ends only this stream.
+   * @returns complete snapshots until the subscriber or the manager stops.
+   */
+  @Remote({ mode: 'stream' })
+  async* watchInventory(signal: AbortSignal): AsyncIterable<McpInventory> {
+    const ended = AbortSignal.any([signal, this.lifetime.signal])
+    // Read through a call: the flag changes while the stream awaits.
+    const aborted = (): boolean => ended.aborted
+    let wake = Promise.withResolvers<void>()
+    let dirty = true
+    const notify = (): void => {
+      dirty = true
+      wake.resolve()
+    }
+    this.inventoryWatchers.add(notify)
+    this.observeProfileRows()
+    ended.addEventListener('abort', notify, { once: true })
+    try {
+      while (!aborted()) {
+        if (!dirty) await wake.promise
+        if (aborted()) break
+        dirty = false
+        wake = Promise.withResolvers<void>()
+        const remaining = Math.min(INVENTORY_THROTTLE_MS, this.lastInventoryPushAt + INVENTORY_THROTTLE_MS - Date.now())
+        if (remaining > 0) await new Promise<void>(resolve => setTimeout(resolve, remaining))
+        if (aborted()) break
+        this.lastInventoryPushAt = Date.now()
+        // A row's instance may have registered its status cell since the last push.
+        this.observeProfileRows()
+        yield this.buildInventory()
+      }
+    } finally {
+      this.inventoryWatchers.delete(notify)
+      ended.removeEventListener('abort', notify)
+      if (this.inventoryWatchers.size === 0) this.releaseProfileRowObservers()
     }
   }
 
@@ -451,9 +592,119 @@ export default class McpServerManager extends TypertRemoteService {
     return this.schedule(() => this.reconcileOnce(), what)
   }
 
-  /** Wake every `watch` stream. */
+  /** Wake every `watch` stream and every inventory stream. */
   private changed(): void {
     for (const notify of this.watchers) notify()
+    this.shownInventoryChanged()
+  }
+
+  /** Wake every active inventory stream; no-op without subscribers. */
+  private shownInventoryChanged(): void {
+    for (const notify of this.inventoryWatchers) notify()
+  }
+
+  /**
+   * Project every managed entry plus every profile row into one inventory.
+   * Managed servers keep their entry order; profile rows that duplicate a
+   * managed name are dropped and mark that managed row.
+   * @returns a fresh severity-sorted snapshot.
+   */
+  private buildInventory(): McpInventory {
+    const entries = new Map<string, McpServerEntry>()
+    for (const [name, entry] of Object.entries(this.entries())) {
+      const managedStatus = this.currentStatus(name)
+      const transport = transportOf(entry.transport)
+      const toolCount = connectedToolCount(managedStatus)
+      entries.set(name, {
+        serverName: name,
+        entryId: null,
+        source: Object.hasOwn(this.config.servers.get(), name) ? 'settings' : 'plugin',
+        managed: true,
+        enabled: entry.enabled,
+        transport,
+        endpoint: endpointOf(transport, entry.url, entry.command, entry.args),
+        headerKeys: headerKeysOf(entry.headers),
+        status: statusOfManaged(managedStatus),
+        ...toolCount === undefined ? {} : { toolCount },
+        fiberPhase: null,
+        actions: actionsOf(true),
+      })
+    }
+    const loader = this.ctx.get('loader')
+    if (loader !== undefined) {
+      for (const entry of loader.entries()) {
+        if (entry.options.group || entry.options.name !== PROFILE_ROW_MODULE) continue
+        const config = profileRowConfig(entry.options.config)
+        const serverName = config.serverName ?? entry.options.id
+        const managed = entries.get(serverName)
+        if (managed !== undefined) {
+          managed.warning = 'duplicate-server-name'
+          continue
+        }
+        const cell = entry.fiber === undefined ? undefined : connectionStatusIn(entry.fiber)
+        const cellStatus = cell?.current()
+        const status: McpServerStatus = entry.disabled ? 'disabled' : cellStatus === undefined ? 'unknown' : statusOfConnection(cellStatus)
+        const transport = transportOf(config.transport)
+        entries.set(serverName, {
+          serverName,
+          entryId: entry.id,
+          source: 'profileRow',
+          managed: false,
+          enabled: !entry.disabled,
+          transport,
+          endpoint: endpointOf(transport, config.url, config.command, config.args),
+          headerKeys: headerKeysOf(config.headers),
+          status,
+          ...cellStatus?.state === 'connected' && !entry.disabled ? { toolCount: cellStatus.toolCount } : {},
+          fiberPhase: entry.fiber === undefined ? null : FIBER_PHASE[entry.fiber.state],
+          actions: actionsOf(false),
+        })
+      }
+    }
+    return {
+      profileId: this.ctx.get('profileContext')?.name ?? '',
+      entries: sortInventoryEntries([...entries.values()]),
+      generatedAt: Date.now(),
+      ...loader === undefined ? { degraded: 'loader-unavailable' as const } : {},
+    }
+  }
+
+  /**
+   * Attach one status observer per live profile row and drop observers for
+   * rows that left the Loader tree. A row whose instance has not registered a
+   * cell yet is retried on the next inventory event.
+   */
+  private observeProfileRows(): void {
+    const loader = this.ctx.get('loader')
+    if (loader === undefined) {
+      this.releaseProfileRowObservers()
+      return
+    }
+    const seen = new Set<string>()
+    for (const entry of loader.entries()) {
+      if (entry.options.group || entry.options.name !== PROFILE_ROW_MODULE) continue
+      const key = entry.id
+      seen.add(key)
+      const fiber = entry.fiber
+      const observed = this.observedProfileRows.get(key)
+      if (observed !== undefined && observed.fiber === fiber) continue
+      observed?.detach()
+      this.observedProfileRows.delete(key)
+      if (fiber === undefined) continue
+      const detach = connectionStatusIn(fiber)?.onChange(() => { this.shownInventoryChanged() })
+      if (detach !== undefined) this.observedProfileRows.set(key, { fiber, detach })
+    }
+    for (const [key, observed] of this.observedProfileRows) {
+      if (seen.has(key)) continue
+      observed.detach()
+      this.observedProfileRows.delete(key)
+    }
+  }
+
+  /** Detach every profile-row status observer. */
+  private releaseProfileRowObservers(): void {
+    for (const observed of this.observedProfileRows.values()) observed.detach()
+    this.observedProfileRows.clear()
   }
 
   /** Queue one lifecycle operation on the serialized tail and contain its failure. */

@@ -46,6 +46,8 @@ Web 与 Desktop profile 还统一挂载一次 [MCP 服务器管理器](../../pac
 
 配置的 `serverName` 在注册作用域内标识服务器。同一作用域中的两个条目不能占用相同名称；不同 Agent 作用域可以复用该名称。公开工具名包含配置的服务器名称，因此不同服务器的同名工具仍可区分。注册副作用拥有名称和已发现工具；插件释放时关闭连接并移除其贡献。
 
+管理器还发布 `mcpManager/inventory` 及其 `watchInventory` 流：这是本 profile 能看到的全部服务器的只读投影，包括 profile patch 直接插入、管理器并不拥有的 `@deepseek-ai/dsh-mcp-client` 行。profile 直插行通过客户端导出的 `connectionStatusIn(fiber)` 状态单元读取实时状态，因此实例尚未注册状态单元的行报告 `unknown`，而不是伪造的 `closed`。投影在 Host 侧脱敏请求头的值、环境变量值、参数内容、URL 凭据、查询串和片段；两个端点都是 `reader-global-read`，共享查看者可以看到清单，而重启和探测仍为 owner-only。`dsh-client-ui-capability-inventory` 中的能力面板负责渲染。
+
 [原生 Cua Driver 提供方](../../packages/experimental/computer-use-cua-driver-native/README.zh.md) 复用客户端导出的结果适配器，无需打开 MCP 连接。桌面提供方选择属于[计算机使用子系统](computer-use.zh.md)。
 
 -----
@@ -219,6 +221,24 @@ register(name: string, entry: McpServerRegistration): () => void
  * @returns coalesced server lists until the subscriber or the manager stops.
  */
 @Remote({ mode: 'stream' }) async* watch(signal: AbortSignal): AsyncIterable<McpManagedServerView[]>
+
+/**
+ * Read the profile's MCP inventory: managed servers plus `@deepseek-ai/dsh-mcp-client`
+ * rows a profile patch inserted directly. Every endpoint field is redacted;
+ * header values, environment values, argument contents, URL credentials,
+ * query, and fragment never leave the Host.
+ * @returns one severity-sorted snapshot.
+ */
+@Remote inventory(): Promise<McpInventory>
+
+/**
+ * Stream the inventory: the current snapshot, then a complete snapshot after
+ * each managed status change, profile-row status change, or Loader tree
+ * change. Pushes are throttled while a handshake publishes several changes.
+ * @param signal - subscription lifetime; aborting ends only this stream.
+ * @returns complete snapshots until the subscriber or the manager stops.
+ */
+@Remote({ mode: 'stream' }) async* watchInventory(signal: AbortSignal): AsyncIterable<McpInventory>
 
 /**
  * Rebuild one server from its current entry: dispose the live instance (if

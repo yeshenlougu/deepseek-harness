@@ -46,6 +46,8 @@ The client is a per-server connection plugin and a consumer of the harness tool 
 
 Configured `serverName` identifies a server in its registration scope. Two entries in that scope cannot reserve the same name; separate Agent scopes can reuse it. Public tool names include the configured server name, so equally named tools from different servers remain distinct. Registration effects own names and discovered tools; plugin disposal closes the connection and removes its contributions.
 
+The manager also publishes `mcpManager/inventory` and its `watchInventory` stream: one read-only projection of every server the profile can see, including `@deepseek-ai/dsh-mcp-client` rows a profile patch inserts directly and the manager does not own. Profile rows read their live status through the client's exported `connectionStatusIn(fiber)` cell, so a row whose instance has not registered a cell reports `unknown` rather than a fabricated `closed`. The projection redacts header values, environment values, argument contents, URL credentials, query, and fragment at the Host; both endpoints are `reader-global-read`, so a share viewer sees the inventory while restart and probe stay owner-only. The capability panels in `dsh-client-ui-capability-inventory` render it.
+
 The [native Cua Driver provider](../../packages/experimental/computer-use-cua-driver-native/README.md) shares the client's exported result adapter without opening an MCP connection. Desktop provider selection belongs to the [computer-use subsystem](computer-use.md).
 
 -----
@@ -219,6 +221,24 @@ register(name: string, entry: McpServerRegistration): () => void
  * @returns coalesced server lists until the subscriber or the manager stops.
  */
 @Remote({ mode: 'stream' }) async* watch(signal: AbortSignal): AsyncIterable<McpManagedServerView[]>
+
+/**
+ * Read the profile's MCP inventory: managed servers plus `@deepseek-ai/dsh-mcp-client`
+ * rows a profile patch inserted directly. Every endpoint field is redacted;
+ * header values, environment values, argument contents, URL credentials,
+ * query, and fragment never leave the Host.
+ * @returns one severity-sorted snapshot.
+ */
+@Remote inventory(): Promise<McpInventory>
+
+/**
+ * Stream the inventory: the current snapshot, then a complete snapshot after
+ * each managed status change, profile-row status change, or Loader tree
+ * change. Pushes are throttled while a handshake publishes several changes.
+ * @param signal - subscription lifetime; aborting ends only this stream.
+ * @returns complete snapshots until the subscriber or the manager stops.
+ */
+@Remote({ mode: 'stream' }) async* watchInventory(signal: AbortSignal): AsyncIterable<McpInventory>
 
 /**
  * Rebuild one server from its current entry: dispose the live instance (if

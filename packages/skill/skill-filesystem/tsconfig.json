@@ -10,6 +10,7 @@
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },
     { "path": "../../fs/fs" },
+    { "path": "../../typert/protocol" },
     { "path": "../../util/home-paths" },
     { "path": "../skill" }
   ]
