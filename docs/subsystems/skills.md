@@ -284,6 +284,41 @@ Host service backing `skills/inventory` without activating a cold Agent.
 
 Source: [`packages/api/session-controller/src/skill-inventory.ts`](../../packages/api/session-controller/src/skill-inventory.ts)
 
+<a id="ctxskillmanagement--skillmanagement"></a>
+
+### `ctx.skillManagement` — `SkillManagement`
+
+Mutates only canonical flat or bundle skill instructions directly under the DSH user skill root.
+
+```ts cordis-catalog
+/**
+ * Read a managed owner skill whose canonical identity matches the inventory row.
+ * @param selection - Inventory row identity, not a filesystem target.
+ * @returns Raw instructions and an exact revision, or a typed Remote failure.
+ */
+@Remote open(selection: SkillManagementSelection): ManagedSkillDocument
+
+/**
+ * Exclusively create a canonical bundle; never overwrite an occupied name.
+ * @param input - The new name and complete Markdown instruction file.
+ */
+@Remote create(input: CreateManagedSkill): void
+
+/**
+ * Atomically replace unchanged managed instructions without changing their name.
+ * @param input - The exact loaded revision and complete replacement Markdown.
+ */
+@Remote update(input: UpdateManagedSkill): void
+
+/**
+ * Remove unchanged instructions. Bundle resources are never deleted.
+ * @param input - The exact loaded revision and canonical row identity.
+ */
+@Remote('removeSkill') remove(input: ManagedSkillRevision): void
+```
+
+Source: [`packages/skill/skill-filesystem/src/management.ts`](../../packages/skill/skill-filesystem/src/management.ts)
+
 <a id="ctxskills--skillregistry"></a>
 
 ### `ctx.skills` — `SkillRegistry`
@@ -370,6 +405,27 @@ register(registration: UpstreamSkillsRegistration): UpstreamSkillsHandle
 ```
 
 Source: [`packages/connector/upstream-skills/src/index.ts`](../../packages/connector/upstream-skills/src/index.ts)
+
+<a id="skill-filesystem-events"></a>
+
+### `skill-filesystem/*` events
+
+<a id="skill-filesysteminstructions-changed--emit"></a>
+
+#### `skill-filesystem/instructions-changed` — emit
+
+Invalidate filesystem skill catalogs after an owner commit.
+
+```ts cordis-catalog
+/**
+ * Invalidate filesystem skill catalogs after an owner commit.
+ * @mode emit
+ * @param path - canonical instruction path after a committed owner write.
+ */
+'skill-filesystem/instructions-changed'(path: string): void
+```
+
+Source: [`packages/skill/skill-filesystem/src/management.ts`](../../packages/skill/skill-filesystem/src/management.ts)
 
 <a id="skills-events"></a>
 

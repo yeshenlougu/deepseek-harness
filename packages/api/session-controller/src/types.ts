@@ -249,7 +249,7 @@ export type SkillInventoryLayer =
 export interface SkillInventoryRequest {
   /** Agent preset whose layers select the view; omitted reads the default preset. */
   readonly presetId?: string
-  /** Workspace directory whose project roots contribute skills; omitted reads the Host default directory. */
+  /** The project root selection input. Owners may override the Host default directory. */
   readonly cwd?: string
 }
 
@@ -279,7 +279,7 @@ export interface SkillInventoryEntry {
 export interface SkillInventory {
   /** Preset whose layers were read; `null` when no preset roster is composed. */
   readonly presetId: string | null
-  /** Directory whose project roots were read; the Host default when the request omitted one. */
+  /** Directory whose project roots were read, or `null` when absent or withheld from the caller. */
   readonly cwd: string | null
   /** Preset composition failure; the list then holds the global layer only. */
   readonly broken?: string

@@ -30,6 +30,10 @@ export interface SkillRowProps {
    * @param path - the absolute instruction-file path.
    */
   readonly onCopy: (path: string) => void
+  /** Available mutations for this owner skill. */
+  readonly mayEdit?: boolean
+  readonly mayRemove?: boolean
+  readonly onManage?: (operation: 'edit' | 'remove') => void
 }
 
 /** One labeled field in the detail body. */
@@ -47,7 +51,9 @@ function Field({ label, children }: { readonly label: string; readonly children:
  * @param props - the row data and its callbacks.
  * @returns the row element.
  */
-export function SkillRow({ entry, expanded, readOnly, home, copied, t, onToggle, onCopy }: SkillRowProps): ReactNode {
+export function SkillRow({
+  entry, expanded, readOnly, home, copied, t, onToggle, onCopy, onManage, mayEdit, mayRemove,
+}: SkillRowProps): ReactNode {
   const detailId = useId()
   const path = entry.path
   return (
@@ -96,6 +102,12 @@ export function SkillRow({ entry, expanded, readOnly, home, copied, t, onToggle,
                 </Field>
               )}
             </dl>
+            {onManage !== undefined && (mayEdit || mayRemove) ? (
+              <div className={css.managementActions}>
+                {mayEdit ? <Button variant="outline" size="sm" onClick={() => { onManage('edit') }}>{t('skillEdit')}</Button> : null}
+                {mayRemove ? <Button variant="outline" size="sm" onClick={() => { onManage('remove') }}>{t('skillRemove')}</Button> : null}
+              </div>
+            ) : null}
             {readOnly ? <p className={css.pathNote}>{t('pathHidden')}</p> : null}
           </div>
         )

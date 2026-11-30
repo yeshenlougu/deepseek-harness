@@ -103,8 +103,9 @@ describe('shareableViewerCatalog', () => {
     for (const namespace of ['session', 'workspaceFiles', 'settings', 'credentials', 'terminal', 'pluginManager', 'liveshareShares']) {
       expect(EXCLUDED_SHARE_NAMESPACES.has(namespace)).toBe(true)
     }
-    expect(shareableViewerCatalog(registry('session/page', 'settings/mutate', 'mekGit/getGraph'),
-      metadata({ package: '@fixture/plugins' }))).toEqual([
+    expect(shareableViewerCatalog(registry(
+      'session/page', 'settings/mutate', 'skillManagement/open', 'skillManagement/update', 'mcpManager/probe', 'mekGit/getGraph',
+    ), metadata({ package: '@fixture/plugins' }))).toEqual([
       { plugin: 'mekGit', package: '@fixture/plugins', endpoints: ['mekGit/getGraph'] },
     ])
   })

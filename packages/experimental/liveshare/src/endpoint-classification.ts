@@ -137,6 +137,10 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'settings/openSettingsDocument': 'owner-only', // owner settings
   'settings/replace': 'owner-only', // owner settings
   'settings/update': 'owner-only', // owner settings
+  'skillManagement/open': 'owner-only', // reads user skill instructions
+  'skillManagement/create': 'owner-only', // writes user skill instructions
+  'skillManagement/update': 'owner-only', // writes user skill instructions
+  'skillManagement/removeSkill': 'owner-only', // removes user skill instructions
   'terminal/attach': 'owner-only', // owner terminals
   'terminal/close': 'owner-only', // owner terminals
   'terminal/create': 'owner-only', // owner terminals

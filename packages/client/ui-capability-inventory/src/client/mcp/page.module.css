@@ -13,7 +13,7 @@
   display: flex;
   flex-direction: column;
   border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
+  border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-layer-2);
 }
 
@@ -53,9 +53,9 @@
 }
 
 .rowToggle:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-accent, var(--dsw-alias-label-primary));
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
   outline-offset: 2px;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm);
 }
 
 .rowTitle {
@@ -169,6 +169,58 @@
 @media (hover: hover) {
   .rowToggle:hover .name {
     color: var(--dsw-alias-label-primary);
+  }
+}
+
+.editor,
+.editorFields {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.editorFields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.editorField {
+  display: grid;
+  gap: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.editorControl {
+  min-inline-size: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+
+textarea.editorControl {
+  resize: vertical;
+  font-family: var(--dsw-font-mono, ui-monospace, monospace);
+}
+
+.editorMessage,
+.editorError {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.editorError {
+  color: var(--dsw-alias-label-secondary);
+}
+
+@media (pointer: coarse) {
+  .editorControl {
+    font-size: 16px;
   }
 }
 

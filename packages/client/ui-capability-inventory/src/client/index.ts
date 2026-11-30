@@ -1,10 +1,6 @@
 /**
- * Capability inventory, browser half: two first-level panels that read what
- * the current profile actually mounts. **MCP servers** lists managed servers
- * and profile-patch rows with their live connection state; **Skills** lists
- * the skills one preset and workspace resolve, grouped by discovery layer.
- * Both are read-only projections: the panels call only the read Remotes and
- * the two management verbs mcp-manager already exposes.
+ * The browser shows MCP connection state and skills for one preset and workspace.
+ * Management calls use the owner-authorized Settings and skill file services.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -18,11 +14,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { McpPanelController, createMcpStore } from './mcp/store.ts'
 import { McpPage, type McpPanelFace } from './mcp/page.tsx'
+import { createMcpSettingsOperations } from './mcp/settings.ts'
 import { SkillsPanelController, createSkillsStore, readStoredScope } from './skills/store.ts'
 import { SkillsPage, type SkillsPanelFace } from './skills/page.tsx'
 import { McpPanelIcon, SkillsPanelIcon } from './shared/icons.tsx'
 import { SettingsLink, type SettingsLinkInjected } from './shared/settings-link.tsx'
-import { en, ja, es, fr, de, ru, pt, zh, type CapabilityInventoryLocaleKey } from './locales.ts'
+import { inventoryLocales, type CapabilityInventoryLocaleKey } from './locales.ts'
 
 export type { McpPanelFace } from './mcp/page.tsx'
 export type { SkillsPanelFace } from './skills/page.tsx'
@@ -56,7 +53,7 @@ export const inject = [
  * @param ctx - the browser plugin context.
  */
 export function apply(ctx: ClientContext): void {
-  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-capability-inventory: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, inventoryLocales), 'ui-capability-inventory: dictionaries')
   const t = ctx.locale.bind(NS)
 
   ctx.remoteAccess.whenAccess('mcpManager/inventory', function* () {
@@ -82,6 +79,9 @@ export function apply(ctx: ClientContext): void {
         refresh: () => { void controller.refresh() },
         restart: (serverName) => { void controller.restart(serverName) },
         probe: (serverName) => { void controller.probe(serverName) },
+        ...ctx.get('remote.settings') === undefined ? {} : {
+          settings: createMcpSettingsOperations(ctx, () => { void controller.refresh() }),
+        },
       }),
     }, McpPage))
     yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
@@ -118,19 +118,30 @@ export function apply(ctx: ClientContext): void {
       key: PANEL_SKILLS,
       locale: NS,
       store,
-      inject: (): SkillsPanelFace => ({
-        refresh: () => { void controller.refresh() },
-        selectPreset: (presetId) => { controller.selectPreset(presetId) },
-        pickDirectory: () => { void controller.pickDirectory() },
-        copyPath: (path) => {
-          try {
-            void navigator.clipboard.writeText(path).catch((error: unknown) => { ctx.logger.error(error) })
-          } catch (error: unknown) {
-            ctx.logger.error(error)
-          }
-        },
-        home: ctx.remote.$host.home,
-      }),
+      inject: (): SkillsPanelFace => {
+        const management = ctx.get('remote.skillManagement') as ClientContext['remote']['skillManagement'] | undefined
+        return {
+          refresh: () => { void controller.refresh() },
+          selectPreset: (presetId) => { controller.selectPreset(presetId) },
+          pickDirectory: () => { void controller.pickDirectory() },
+          copyPath: (path) => {
+            try {
+              void navigator.clipboard.writeText(path).catch((error: unknown) => { ctx.logger.error(error) })
+            } catch (error: unknown) {
+              ctx.logger.error(error)
+            }
+          },
+          ...management === undefined ? {} : {
+            management: {
+              open: (...args) => management.open(...args),
+              create: (...args) => management.create(...args),
+              update: (...args) => management.update(...args),
+              remove: (...args) => management.removeSkill(...args),
+            },
+          },
+          home: ctx.remote.$host.home,
+        }
+      },
     }, SkillsPage))
     yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist',

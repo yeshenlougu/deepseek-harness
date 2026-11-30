@@ -4182,6 +4182,34 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'skillManagement',
+    summary: 'Mutates only canonical flat or bundle skill instructions directly under the DSH user skill root.',
+    description: 'Mutates only canonical flat or bundle skill instructions directly under the DSH user skill root.',
+    methods: [
+      {
+        signature: '@Remote open(selection: SkillManagementSelection): ManagedSkillDocument',
+        description: 'Read a managed owner skill whose canonical identity matches the inventory row.',
+        parameters: [{ name: 'selection', description: 'Inventory row identity, not a filesystem target.' }],
+        returns: 'Raw instructions and an exact revision, or a typed Remote failure.',
+      },
+      {
+        signature: '@Remote create(input: CreateManagedSkill): void',
+        description: 'Exclusively create a canonical bundle; never overwrite an occupied name.',
+        parameters: [{ name: 'input', description: 'The new name and complete Markdown instruction file.' }],
+      },
+      {
+        signature: '@Remote update(input: UpdateManagedSkill): void',
+        description: 'Atomically replace unchanged managed instructions without changing their name.',
+        parameters: [{ name: 'input', description: 'The exact loaded revision and complete replacement Markdown.' }],
+      },
+      {
+        signature: '@Remote(\'removeSkill\') remove(input: ManagedSkillRevision): void',
+        description: 'Remove unchanged instructions. Bundle resources are never deleted.',
+        parameters: [{ name: 'input', description: 'The exact loaded revision and canonical row identity.' }],
+      },
+    ],
+  },
+  {
     key: 'skills',
     summary: 'Layered registry of skill providers, the host+per-scope shape the tools registry established.',
     description: 'Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context\'s scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset\'s standing composition lands in that preset\'s layer. A read merges the global layer with the viewing scope\'s chain — the nearest layer\'s entry wins a duplicate name outright, and the rank order decides duplicates only within one layer. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand.',
@@ -6089,6 +6117,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'ns', description: 'Profile entry id.' }, { name: 'revision', description: 'The entry\'s new revision.' }],
   },
   {
+    name: 'skill-filesystem/instructions-changed',
+    mode: 'emit',
+    signature: '\'skill-filesystem/instructions-changed\'(path: string): void',
+    summary: 'Invalidate filesystem skill catalogs after an owner commit.',
+    description: 'Invalidate filesystem skill catalogs after an owner commit.',
+    parameters: [{ name: 'path', description: 'canonical instruction path after a committed owner write.' }],
+  },
+  {
     name: 'skills/change',
     mode: 'emit',
     signature: '\'skills/change\'(): void',
@@ -7255,6 +7291,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CreateGoalResult',
     declaration: 'export interface CreateGoalResult {\n    readonly ref: GoalRef;\n}',
+  },
+  {
+    name: 'CreateManagedSkill',
+    declaration: 'export interface CreateManagedSkill {\n    readonly name: string;\n    readonly content: string;\n}',
   },
   {
     name: 'CreateSessionOptions',
@@ -8475,6 +8515,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LspRange',
     declaration: 'export interface LspRange {\n    readonly start: LspPosition;\n    readonly end: LspPosition;\n}',
+  },
+  {
+    name: 'ManagedSkillDocument',
+    declaration: 'export interface ManagedSkillDocument {\n    readonly content: string;\n    readonly revision: string;\n}',
+  },
+  {
+    name: 'ManagedSkillRevision',
+    declaration: 'export interface ManagedSkillRevision extends SkillManagementSelection {\n    readonly revision: string;\n}',
   },
   {
     name: 'ManagementError',
@@ -10685,6 +10733,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SkillLookupOptions {\n    readonly cwd?: string | undefined;\n    readonly signal?: AbortSignal | undefined;\n}',
   },
   {
+    name: 'SkillManagementSelection',
+    declaration: 'export interface SkillManagementSelection {\n    readonly name: string;\n    readonly inventoryPath: string;\n}',
+  },
+  {
     name: 'SkillProvider',
     declaration: 'export interface SkillProvider {\n    readonly name: string;\n    readonly list: (options: SkillLookupOptions) => Promise<readonly SkillCandidate[] | SkillProviderObservation>;\n    readonly get: (candidate: SkillCandidate, options: SkillLookupOptions) => Promise<SkillDefinition | undefined>;\n}',
   },
@@ -11619,6 +11671,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UpdateBundleOptions',
     declaration: 'export interface UpdateBundleOptions {\n    readonly registry?: Registry;\n    readonly spec?: string;\n    readonly requestId?: PluginInstallRequestId;\n}',
+  },
+  {
+    name: 'UpdateManagedSkill',
+    declaration: 'export interface UpdateManagedSkill extends ManagedSkillRevision {\n    readonly content: string;\n}',
   },
   {
     name: 'UpdateSharePermissionsRequest',

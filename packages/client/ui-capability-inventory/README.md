@@ -1,5 +1,5 @@
 ---
-description: "Read-only MCP server and skill inventory panels for the dsh web client: what the profile mounts, connection state, and the skills one preset and workspace resolve."
+description: "View MCP connection state, manage MCP servers configured in Settings, and edit user skills in the Web client."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Web client answers "what is mounted here" from two panels. **MCP servers** lists every server the profile sees — Settings entries, plugin registrations, and profile-patch rows — with its source, transport, redacted endpoint, live connection status, tool count, and header names. **Skills** lists what one preset and workspace resolve, grouped by discovery layer with each skill's invocation policy. Both read-only panels start in the sidebar's More menu, can be pinned, and also appear in Settings. A share viewer sees both lists but gets no actions and no absolute paths.
+The Web client answers "what is mounted here" from two panels. **MCP servers** lists every server the profile sees — Settings entries, plugin registrations, and profile-patch rows — with its source, transport, redacted endpoint, live connection status, tool count, and header names. **Skills** lists what one preset and workspace resolve, grouped by discovery layer with each skill's invocation policy. Both panels start in the sidebar’s More menu, can be pinned, and also appear in Settings. Owners can manage Settings entries and user skill files. Share viewers can browse the lists with local paths hidden.
 
 ## Table of Contents
 
@@ -25,16 +25,19 @@ The Web client answers "what is mounted here" from two panels. **MCP servers** l
 <a id="use-this-package"></a>
 ## Use this package
 
-Open **MCP servers** from the sidebar's More menu, a pinned sidebar icon, or Settings. Each row names its server, source, transport, endpoint, and status. Expand a row for the Loader entry id, plugin fiber phase, header names, and the restart and test-connection actions. A failed or closed managed server can be restarted; a profile row explains that it must be edited in the profile instead. Status changes arrive over one stream and replace the row in place, so the list never reorders under the pointer.
+Open **MCP servers** from the sidebar's More menu, a pinned sidebar icon, or Settings. Each row names its server, source, transport, endpoint, and status. Expand a row for the Loader entry id, plugin fiber phase, header names, and the restart and test-connection actions. A failed or closed managed server can be restarted; a profile row explains that it must be edited in the profile instead. Use **Add server** to configure a server. Expand a Settings row to edit or enable it. Remove is available for servers defined in user Settings. Status changes update rows in place.
 
-Open **Skills** to see what the current preset and workspace resolve. The scope selector chooses another preset and another workspace directory; both choices persist in this browser. Groups follow the discovery layers (`project-dsh` through `bundled`, then runtime registrations), empty layers are hidden, and the search box filters names, descriptions, and usage guidance. Expand a skill for its provider, guidance, and instruction-file path with a copy action.
+Open **Skills** to see what the current preset and workspace resolve. The scope selector chooses another preset and another workspace directory; both choices persist in this browser. Groups follow the discovery layers (`project-dsh` through `bundled`, then runtime registrations), empty layers are hidden, and the search box filters names, descriptions, and usage guidance. Expand a skill for its provider, guidance, and instruction-file path with a copy action. Use **Create skill** to write a personal skill. Expand a skill in the DSH user directory to edit or remove its instructions. Removing instructions preserves any files bundled with them.
 
+-----
+
+<a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The panels read two Host Remotes: `mcpManager/inventory` (plus its `watchInventory` stream) and `skills/inventory`. Both are registered as `reader-global-read` endpoints, so a share viewer may read them; the skill inventory clears the absolute path on the Host for a non-owner caller.
+The panels read two Host Remotes: `mcpManager/inventory` (plus its `watchInventory` stream) and `skills/inventory`. Share viewers receive the default skill scope with local paths hidden. Owner writes use Settings revisions for MCP and file revisions for skill instructions.
 
 The MCP store sorts a snapshot once by severity, then name. A stream push merges by server name: known rows keep their position, new rows append, and removed rows disappear. The skills store groups by the layer the Host projects and keeps the search query, while the page filters the groups through the shared text-search index.
 
@@ -66,16 +69,16 @@ The sidebar's slot registry has no registration metadata channel, so the panels 
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as the read-only inventory panels add no model input.
+None, as the panels send no model input directly.
 
 #### KV Cache effect
 
-None; the package assembles and sends no model request.
+Saved changes may affect the tools and skills available in subsequent model requests.
 
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
 
 - **Shadowed skills are not listed** — the Host registry returns the winning skill per name, so a lower layer hidden by an override never appears.
-- **No authorization action** — mcp-manager publishes no authorization Remote, so the MCP rows offer restart and probe only.
-- **Read-only projections** — adding, editing, enabling, or removing a server or skill stays in Settings and the profile patch.
+- **MCP authorization** stays on the connector’s account page where the connector offers one.
+- **Other sources** have their own configuration. Manage plugin MCP servers through their plugins, direct MCP rows through the profile patch, and project or bundled skills at their source.

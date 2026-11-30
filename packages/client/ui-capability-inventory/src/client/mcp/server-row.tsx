@@ -17,8 +17,10 @@ export interface ServerRowProps {
   readonly expanded: boolean
   /** Whether an action on this row is in flight. */
   readonly busy: boolean
-  /** A viewer cannot invoke actions. */
-  readonly readOnly: boolean
+  /** The peer may restart this server. */
+  readonly mayRestart: boolean
+  /** The peer may test this server. */
+  readonly mayProbe: boolean
   /** Translate seat of this package's namespace. */
   readonly t: CapabilityTranslate
   /** Toggle the detail accordion. */
@@ -28,6 +30,8 @@ export interface ServerRowProps {
    * @param id - the action the Host published for this row.
    */
   readonly onAction: (id: McpServerActionId) => void
+  /** Configuration actions appear only for settings-owned servers. */
+  readonly onManage?: ((kind: 'edit' | 'toggle' | 'remove') => void) | undefined
 }
 
 /** One labeled field in the detail body. */
@@ -45,7 +49,7 @@ function Field({ label, children }: { readonly label: string; readonly children:
  * @param props - the row data and its callbacks.
  * @returns the row element.
  */
-export function ServerRow({ entry, expanded, busy, readOnly, t, onToggle, onAction }: ServerRowProps): ReactNode {
+export function ServerRow({ entry, expanded, busy, mayRestart, mayProbe, t, onToggle, onAction, onManage }: ServerRowProps): ReactNode {
   const detailId = useId()
   const status = entry.status === 'connected'
     ? t('connectedSummary', { count: entry.toolCount ?? 0 })
@@ -98,7 +102,7 @@ export function ServerRow({ entry, expanded, busy, readOnly, t, onToggle, onActi
             <div className={css.actions}>
               {entry.actions.map((action) => {
                 const label = action.id === 'restart' ? t('actionRestart') : t('actionProbe')
-                const disabled = readOnly || !action.enabled || busy
+                const disabled = !(action.id === 'restart' ? mayRestart : mayProbe) || !action.enabled || busy
                 const reason = !action.enabled && action.disabledReason === 'unmanaged' ? t('reasonUnmanaged') : undefined
                 return (
                   <span key={action.id} title={reason}>
@@ -113,6 +117,15 @@ export function ServerRow({ entry, expanded, busy, readOnly, t, onToggle, onActi
                   </span>
                 )
               })}
+              {onManage === undefined ? null : (
+                <>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => { onManage('edit') }}>{t('mcpEdit')}</Button>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => { onManage('toggle') }}>
+                    {t(entry.enabled ? 'mcpDisable' : 'mcpEnable')}
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => { onManage('remove') }}>{t('mcpRemove')}</Button>
+                </>
+              )}
             </div>
           </div>
         )

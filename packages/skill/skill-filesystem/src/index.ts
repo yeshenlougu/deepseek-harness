@@ -140,6 +140,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.effect(function* () {
     yield async () => { await provider.dispose() }
   }, 'skill-filesystem watcher')
+  ctx.on('skill-filesystem/instructions-changed', path => provider.observeHostMutation(path))
   ctx.on('fs/observed', (target, _observation, actor) => {
     if (mutationToolName(actor) === undefined) return
     provider.observeHostMutation(target.displayPath)
@@ -926,6 +927,24 @@ async function nodeEntryKind(fullPath: string, entry: { isDirectory(): boolean; 
   } catch (error) {
     ctx.logger.warn(`skill entry ${fullPath} ignored: failed to follow symbolic link: ${errorMessage(error)}`)
     return undefined
+  }
+}
+
+/**
+ * Check that a complete document will load under its managed name.
+ * @param name - Canonical skill name from the managed file location.
+ * @param content - Raw Markdown including YAML frontmatter.
+ * @returns Whether discovery accepts the document with that exact name.
+ */
+export function validateManagedSkillDocument(name: string, content: string): boolean {
+  try {
+    const parsed = parseFrontmatter(content)
+    if (parsed === undefined || stringField(parsed.data, 'name') !== name
+      || !stringField(parsed.data, 'description')?.trim()) return false
+    parseInvocationPolicy(parsed.data)
+    return true
+  } catch {
+    return false
   }
 }
 

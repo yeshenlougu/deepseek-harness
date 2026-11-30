@@ -1,5 +1,8 @@
 /** Capability inventory interface copy: MCP server and skill panels, settings entries, and states. */
 
+import { mcpManagementLocales } from './mcp/locales.ts'
+import { skillManagementEn, skillManagementZh } from './skills/management-locales.ts'
+
 /** Simplified Chinese dictionary and key source of truth. */
 export const zh = {
   panelMcp: 'MCP 服务器',
@@ -664,8 +667,20 @@ export const pt = {
   pathHidden: 'Caminhos absolutos ficam ocultos em uma visualização compartilhada.',
 } satisfies Record<keyof typeof zh, string>
 
+/** The inventory and management copy for each built-in language. */
+export const inventoryLocales = {
+  zh: { ...zh, ...mcpManagementLocales.zh, ...skillManagementZh },
+  en: { ...en, ...mcpManagementLocales.en, ...skillManagementEn },
+  ja: { ...ja, ...mcpManagementLocales.ja, ...skillManagementEn },
+  es: { ...es, ...mcpManagementLocales.es, ...skillManagementEn },
+  fr: { ...fr, ...mcpManagementLocales.fr, ...skillManagementEn },
+  de: { ...de, ...mcpManagementLocales.de, ...skillManagementEn },
+  ru: { ...ru, ...mcpManagementLocales.ru, ...skillManagementEn },
+  pt: { ...pt, ...mcpManagementLocales.pt, ...skillManagementEn },
+}
+
 /** Locale key union shared by the panels and the settings entries. */
-export type CapabilityInventoryLocaleKey = keyof typeof zh
+export type CapabilityInventoryLocaleKey = keyof typeof inventoryLocales.en
 
 /** Translate seat of this package's namespace. */
 export type CapabilityTranslate = (key: CapabilityInventoryLocaleKey, params?: Record<string, unknown>) => string

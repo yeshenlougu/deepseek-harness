@@ -63,6 +63,9 @@
       config:
         maxNoteBytes: 8192
 
+    - id: skill-management
+      name: '@deepseek-ai/dsh-skill-filesystem/management'
+
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download
       name: '@deepseek-ai/dsh-session-log-export'

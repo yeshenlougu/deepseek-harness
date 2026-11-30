@@ -8,7 +8,7 @@
  * @module
  */
 
-import { basename } from 'node:path'
+import { win32 } from 'node:path'
 import type { McpConnectionStatus } from '@deepseek-ai/dsh-mcp-client/types'
 import type {
   McpManagedServerStatus,
@@ -58,7 +58,7 @@ export function sanitizeEndpointUrl(raw: string | undefined): string | undefined
  */
 export function commandFileBase(raw: string | undefined): string | undefined {
   if (raw === undefined || raw === '') return undefined
-  return basename(raw)
+  return win32.basename(raw)
 }
 
 /**

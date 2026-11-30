@@ -423,7 +423,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'api-session-controller',
     title: 'Scope-addressed skill inventory Remote adapter',
     mode: 'core',
-    note: 'Lists every skill one preset and workspace resolve, with absolute paths withheld from non-owner callers.',
+    note: 'Lists the skills resolved for a preset and workspace. Share viewers receive the default scope without absolute paths.',
+  },
+  {
+    key: 'skillManagement',
+    pkg: 'skill-filesystem',
+    title: 'Host user skill management',
+    mode: 'core',
+    consumers: ['client-ui-capability-inventory'],
+    note: 'Lets the Host owner create, edit, and remove canonical user skill instructions with revision checks.',
   },
   {
     key: 'jobController',

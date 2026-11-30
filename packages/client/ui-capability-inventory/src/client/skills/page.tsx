@@ -6,6 +6,7 @@ import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepsee
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { Banner, EmptyState, ErrorState, PanelFrame, SkeletonList } from '../shared/panel.tsx'
 import { SkillRow } from './skill-row.tsx'
+import { SkillManagementDialog, skillProblem, type SkillEditRequest, type SkillSelection, type SkillsManagementActions } from './management-dialog.tsx'
 import { foldHome, layerLabel } from './presentation.ts'
 import { createSkillsStore } from './store.ts'
 import css from './page.module.css'
@@ -28,6 +29,8 @@ export interface SkillsPanelFace {
   readonly copyPath: (path: string) => void
   /** Host home directory for display folding, absent before the first ready frame. */
   readonly home: string | undefined
+  /** Owner management calls; absent in profiles without the management service. */
+  readonly management?: SkillsManagementActions
 }
 
 /** Full component props assembled by the main slot renderer. */
@@ -43,12 +46,34 @@ export type SkillsPanelProps =
  * @returns the panel element.
  */
 export function SkillsPage({
-  t, useStore, actions, useRemoteAccess, refresh, selectPreset, pickDirectory, copyPath, home,
+  t, useStore, actions, useRemoteAccess, refresh, selectPreset, pickDirectory, copyPath, home, management,
 }: SkillsPanelProps): ReactNode {
   const state = useStore(snapshot => snapshot)
   const [copied, setCopied] = useState<string | undefined>(undefined)
-  // The directory picker is owner-only, so a viewer can read but not choose a scope.
+  const [request, setRequest] = useState<SkillEditRequest>()
+  const [receipt, setReceipt] = useState<'skillSaved' | 'skillRemoved'>()
   const readOnly = !useRemoteAccess('directoryPicker/pick')
+  const mayCreate = useRemoteAccess('skillManagement/create') && management !== undefined
+  const mayOpen = useRemoteAccess('skillManagement/open') && management !== undefined
+  const mayEdit = useRemoteAccess('skillManagement/update') && mayOpen
+  const mayRemove = useRemoteAccess('skillManagement/removeSkill') && mayOpen
+  const open = async (kind: 'edit' | 'remove', selection: SkillSelection): Promise<void> => {
+    if (management === undefined) return
+    const operation = { kind, selection }
+    setReceipt(undefined)
+    setRequest(operation)
+    try {
+      const result = await management.open(selection)
+      setRequest(current => current !== operation ? current : result.ok
+        ? { ...operation, loaded: result.value }
+        : { ...operation, problem: skillProblem(result.error.code) })
+    } catch {
+      setRequest(current => current !== operation ? current : { ...operation, problem: 'skillIoFailed' })
+    }
+  }
+  const showDialog = request !== undefined && (
+    request.kind === 'create' ? mayCreate : request.kind === 'edit' ? mayEdit : mayRemove
+  )
   const index = useMemo(() => new TextSearchIndex(state.entries, entry => ({
     fuzzy: [entry.name],
     substring: [entry.description, entry.whenToUse ?? ''],
@@ -57,7 +82,7 @@ export function SkillsPage({
   const modelCount = state.entries.filter(entry => entry.modelInvocable).length
   const defaultPreset = state.presets.find(preset => preset.isDefault)
   const presetValue = state.scope.presetId ?? defaultPreset?.id ?? state.presetId ?? ''
-  const workspaceText = state.cwd ?? state.scope.cwd
+  const workspaceText = readOnly ? undefined : state.cwd ?? state.scope.cwd
   return (
     <PanelFrame
       title={t('panelSkills')}
@@ -98,9 +123,20 @@ export function SkillsPage({
               {workspaceText === undefined ? t('chooseWorkspace') : foldHome(workspaceText, home)}
             </Button>
           </label>
+          {mayCreate ? <Button variant="primary" size="sm" onClick={() => { setReceipt(undefined); setRequest({ kind: 'create' }) }}>{t('skillCreate')}</Button> : null}
         </>
       )}
     >
+      {showDialog && management !== undefined && request !== undefined ? (
+        <SkillManagementDialog request={request} actions={management} t={t}
+          close={() => { setRequest(undefined) }}
+          commit={() => {
+            setReceipt(request.kind === 'remove' ? 'skillRemoved' : 'skillSaved')
+            setRequest(undefined)
+            refresh()
+          }} />
+      ) : null}
+      {receipt === undefined ? null : <Banner tone="info">{t(receipt)}</Banner>}
       {readOnly ? <Banner tone="info">{t('readOnly')}</Banner> : null}
       {state.broken === undefined ? null : <Banner tone="warning">{t('brokenPreset', { reason: state.broken })}</Banner>}
       <Input
@@ -114,7 +150,7 @@ export function SkillsPage({
         ? <SkeletonList count={3} />
         : state.phase === 'error'
           ? <ErrorState title={t('errorSkills')} reason={state.error ?? ''} retryLabel={t('retry')} onRetry={refresh} />
-          : state.cwd === null
+          : !readOnly && state.cwd === null && state.entries.length === 0
             ? (
               <EmptyState
                 title={t('emptySkillsCwd')}
@@ -140,6 +176,13 @@ export function SkillsPage({
                             <SkillRow
                               key={entry.name}
                               entry={entry}
+                              {...entry.layer === 'user-dsh' && entry.path !== undefined ? {
+                                onManage: (kind: 'edit' | 'remove') => {
+                                  if (entry.path !== undefined) void open(kind, { name: entry.name, inventoryPath: entry.path })
+                                },
+                                mayEdit,
+                                mayRemove,
+                              } : {}}
                               expanded={state.expanded.includes(entry.name)}
                               readOnly={readOnly}
                               home={home}

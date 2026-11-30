@@ -1,9 +1,8 @@
 /**
  * Scope-addressed skill inventory Remote (`skills/inventory`): every skill a
  * preset and workspace see, independent of the invocation filter the
- * session-addressed `skills/list` applies. The path field is withheld from
- * non-owner callers on the Host, so a share viewer never receives absolute
- * local paths.
+ * session-addressed `skills/list` applies. Non-owner callers get the default
+ * scope without local paths or preset failure diagnostics.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -72,9 +71,9 @@ export class SkillCatalogInventory extends TypertRemoteService {
         {},
       )
     }
+    const owner = principalOf(this.ctx.invocation) === undefined
     const presets = this.ctx.get('agentPresets')
-    const requestedPreset = request.presetId
-    const presetId = requestedPreset ?? presets?.defaultId ?? null
+    const presetId = (owner ? request.presetId : undefined) ?? presets?.defaultId ?? null
     let broken: string | undefined
     let lease: ({ key: ScopeKey } & AsyncDisposable) | undefined
     if (presetId !== null) {
@@ -89,8 +88,7 @@ export class SkillCatalogInventory extends TypertRemoteService {
         }
       }
     }
-    const cwd = request.cwd ?? this.ctx.workingDirectory.defaultDirectory
-    const withholdPath = principalOf(this.ctx.invocation) !== undefined
+    const cwd = (owner ? request.cwd : undefined) ?? this.ctx.workingDirectory.defaultDirectory
     try {
       const snapshot = await skills.snapshot({ cwd, scope: lease?.key, signal })
       const entries: SkillInventoryEntry[] = snapshot.skills.map((skill) => {
@@ -102,18 +100,19 @@ export class SkillCatalogInventory extends TypertRemoteService {
           layer,
           priority: LAYER_PRIORITY[layer],
           provider: skill.provider,
-          ...skill.path === undefined || withholdPath ? {} : { path: skill.path },
+          ...skill.path === undefined || !owner ? {} : { path: skill.path },
           modelInvocable: skill.invocation.modelInvocable,
           userInvocable: skill.invocation.userInvocable,
         }
       })
       return {
         presetId,
-        cwd,
-        ...broken === undefined ? {} : { broken },
+        cwd: owner ? cwd : null,
+        ...broken === undefined || !owner ? {} : { broken },
         entries,
       }
     } catch (error: unknown) {
+      if (!owner) throw new RemoteError('gateway/internal', 'Skill inventory is unavailable', {})
       throw new RemoteError('gateway/internal', `skill inventory failed: ${String(error)}`, {})
     } finally {
       await lease?.[Symbol.asyncDispose]()

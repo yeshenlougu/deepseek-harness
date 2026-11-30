@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-capability-inventory/README.md
 /:
-  en: f93fb9b1f01bb780
-  zh: 562981eec98bcab5
+  en: a23f65dfcea81652
+  zh: da11eea5508a7467
 /deepseek-ai-dsh-client-ui-capability-inventory:
   en: cdc5f9f3a5e4b32c
   zh: 8512e9be75ff0b3f
 /deepseek-ai-dsh-client-ui-capability-inventory/summary:
-  en: 5abd26c44d2b76fe
-  zh: fce9efc3832eee80
+  en: 129dd86614d21a13
+  zh: 3868bd6650d90c3e
 /deepseek-ai-dsh-client-ui-capability-inventory/table-of-contents:
   en: 07f3642294ee905d
   zh: e7e00e91340e9736
 /deepseek-ai-dsh-client-ui-capability-inventory/use-this-package:
-  en: 32ea6ed20d445716
-  zh: 6b09ca661db8438d
+  en: e7866d4f4644acbc
+  zh: 019ed50d9bbd7c25
 /deepseek-ai-dsh-client-ui-capability-inventory/understand-the-implementation:
-  en: 976f2a14bbea0f52
-  zh: 7b51ea707ae9192b
+  en: 6d9cd579903ddf7f
+  zh: 04e45135f5ea567a
 /deepseek-ai-dsh-client-ui-capability-inventory/further-exploration:
   en: d632ab8f258082e0
   zh: 047558fdd2811474
@@ -27,11 +27,11 @@
   en: 320ee6a89ab9c9d2
   zh: 342e41403bf4a721
 /deepseek-ai-dsh-client-ui-capability-inventory/model-experience:
-  en: 288f5183eb19a1c6
-  zh: fa6e472b734241e4
+  en: 9863c2d1e59ab9cb
+  zh: e60e8a95ce700c33
 /deepseek-ai-dsh-client-ui-capability-inventory/model-experience/kv-cache-effect:
-  en: 9c6dea8080c6ce02
-  zh: 57356ad8d004546a
+  en: 6e032b8a7f0b19ff
+  zh: 74e88962f98d3788
 /deepseek-ai-dsh-client-ui-capability-inventory/known-limitations-and-deferred-work:
-  en: 196bcf94de9bf3c0
-  zh: b68cca1074bc938b
+  en: 5a24d374008a8413
+  zh: e0dedec2f7c9bf70

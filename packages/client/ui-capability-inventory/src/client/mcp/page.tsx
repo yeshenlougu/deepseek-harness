@@ -1,7 +1,7 @@
 /** The MCP servers panel: the profile's mounted servers, their source, and their live connection state. */
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import type { McpServerActionId } from '@deepseek-ai/dsh-mcp-manager/types'
@@ -9,6 +9,8 @@ import type { CapabilityTranslate } from '../locales.ts'
 import { Banner, EmptyState, ErrorState, PanelFrame, SkeletonList } from '../shared/panel.tsx'
 import { createMcpStore, type McpPanelState } from './store.ts'
 import { ServerRow } from './server-row.tsx'
+import { McpSettingsDialog } from './settings-dialog.tsx'
+import type { McpEditRequest, McpSettingsOperations, McpSettingsRead } from './settings.ts'
 import css from './page.module.css'
 
 /** Rows above this count get a search box. */
@@ -16,6 +18,8 @@ const SEARCH_THRESHOLD = 10
 
 /** Host calls the page may make; the component never touches ctx. */
 export interface McpPanelFace {
+  /** Configuration actions, when the Settings Remote is mounted. */
+  readonly settings?: McpSettingsOperations
   /** Re-read the snapshot. */
   readonly refresh: () => void
   /** Restart one managed server. */
@@ -44,10 +48,36 @@ function noticeText(state: McpPanelState, t: CapabilityTranslate): string | unde
  * @param props - the store share, locale seat, and Host callbacks.
  * @returns the panel element.
  */
-export function McpPage({ t, useStore, actions, useRemoteAccess, refresh, restart, probe }: McpPanelProps): ReactNode {
+export function McpPage(props: McpPanelProps): ReactNode {
+  const mayRestart = props.useRemoteAccess('mcpManager/restart')
+  const mayProbe = props.useRemoteAccess('mcpManager/probe')
+  const mayReadSettings = props.useRemoteAccess('settings/describe')
+  const mayWriteSettings = props.useRemoteAccess('settings/mutate')
+  const settings = mayReadSettings && mayWriteSettings ? props.settings : undefined
+  return (
+    <McpInventoryPage key={String(settings !== undefined)} {...props} settings={settings} mayRestart={mayRestart} mayProbe={mayProbe} />
+  )
+}
+
+function McpInventoryPage({ t, useStore, actions, refresh, restart, probe, settings,
+  mayRestart, mayProbe }: Omit<McpPanelProps, 'settings'> & {
+    settings: McpSettingsOperations | undefined
+    mayRestart: boolean
+    mayProbe: boolean
+  }): ReactNode {
   const state = useStore(snapshot => snapshot)
   const [query, setQuery] = useState('')
-  const readOnly = !useRemoteAccess('mcpManager/restart')
+  const [dialog, setDialog] = useState<{ request: McpEditRequest; result?: McpSettingsRead }>()
+  const [saved, setSaved] = useState(false)
+  const readOnly = !mayRestart && !mayProbe && settings === undefined
+  const open = (request: McpEditRequest): void => {
+    if (settings === undefined) return
+    setSaved(false)
+    setDialog({ request })
+    void settings.readSettings().then((result) => {
+      setDialog(current => current?.request === request ? { request, result } : current)
+    })
+  }
   const index = useMemo(() => new TextSearchIndex(state.entries, entry => ({
     fuzzy: [entry.serverName],
     substring: [entry.endpoint.url ?? entry.endpoint.command ?? ''],
@@ -64,11 +94,15 @@ export function McpPage({ t, useStore, actions, useRemoteAccess, refresh, restar
       refreshLabel={t('refreshAria')}
       onRefresh={refresh}
       refreshDisabled={state.phase === 'loading'}
+      toolbar={settings !== undefined && state.phase === 'ready'
+        ? <Button variant="primary" size="sm" onClick={() => { open({ kind: 'add' }) }}>{t('mcpAdd')}</Button>
+        : undefined}
     >
       {readOnly ? <Banner tone="info">{t('readOnly')}</Banner> : null}
       {state.degraded === 'loader-unavailable' ? <Banner tone="warning">{t('degradedLoader')}</Banner> : null}
       {state.streamFailed ? <Banner tone="warning">{t('streamFailed')}</Banner> : null}
       {notice === undefined ? null : <Banner tone="info">{notice}</Banner>}
+      {saved ? <Banner tone="info">{t('mcpSaved')}</Banner> : null}
       {state.entries.length > SEARCH_THRESHOLD
         ? (
           <Input
@@ -94,7 +128,11 @@ export function McpPage({ t, useStore, actions, useRemoteAccess, refresh, restar
                     entry={entry}
                     expanded={state.expanded.includes(entry.serverName)}
                     busy={state.busy.includes(entry.serverName)}
-                    readOnly={readOnly}
+                    mayRestart={mayRestart}
+                    mayProbe={mayProbe}
+                    onManage={settings !== undefined && entry.source === 'settings'
+                      ? (kind) => { open({ kind, name: entry.serverName }) }
+                      : undefined}
                     t={t}
                     onToggle={() => { actions.toggleExpanded(entry.serverName) }}
                     onAction={(id: McpServerActionId) => {
@@ -105,6 +143,21 @@ export function McpPage({ t, useStore, actions, useRemoteAccess, refresh, restar
                 ))}
               </ul>
             )}
+      {dialog === undefined || settings === undefined ? null : (
+        <McpSettingsDialog
+          t={t}
+          request={dialog.request}
+          result={dialog.result}
+          knownNames={state.entries.map(entry => entry.serverName)}
+          close={() => { setDialog(current => current?.request === dialog.request ? undefined : current) }}
+          committed={() => {
+            setSaved(true)
+            if (dialog.request.kind === 'add') setQuery('')
+            setDialog(current => current?.request === dialog.request ? undefined : current)
+          }}
+          writeSettings={settings.writeSettings}
+        />
+      )}
     </PanelFrame>
   )
 }
