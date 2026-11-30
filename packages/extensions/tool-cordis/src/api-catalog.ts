@@ -2655,6 +2655,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'coalesced server lists until the subscriber or the manager stops.',
       },
       {
+        signature: '@Remote inventory(): Promise<McpInventory>',
+        description: 'Read the profile\'s MCP inventory: managed servers plus `@deepseek-ai/dsh-mcp-client` rows a profile patch inserted directly. Every endpoint field is redacted; header values, environment values, argument contents, URL credentials, query, and fragment never leave the Host.',
+        parameters: [],
+        returns: 'one severity-sorted snapshot.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async* watchInventory(signal: AbortSignal): AsyncIterable<McpInventory>',
+        description: 'Stream the inventory: the current snapshot, then a complete snapshot after each managed status change, profile-row status change, or Loader tree change. Pushes are throttled while a handshake publishes several changes.',
+        parameters: [{ name: 'signal', description: 'subscription lifetime; aborting ends only this stream.' }],
+        returns: 'complete snapshots until the subscriber or the manager stops.',
+      },
+      {
         signature: '@Remote async restart(name: string): Promise<void>',
         description: 'Rebuild one server from its current entry: dispose the live instance (if any) and mount a fresh one with a fresh reconnect budget. Incomplete cleanup blocks replacement until the Host restarts.',
         parameters: [{ name: 'name', description: 'the configured or registered server key.' }],
@@ -4152,6 +4164,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Enumerate plugin-contributed variables without executing their resolvers.',
         parameters: [],
         returns: 'declarations sorted by environment variable name.',
+      },
+    ],
+  },
+  {
+    key: 'skillInventory',
+    summary: 'Host service backing `skills/inventory` without activating a cold Agent.',
+    description: 'Host service backing `skills/inventory` without activating a cold Agent.',
+    methods: [
+      {
+        signature: '@Remote async inventory(request: SkillInventoryRequest, signal: AbortSignal): Promise<SkillInventory>',
+        description: 'List every skill visible in one preset and workspace scope.',
+        parameters: [{ name: 'request', description: 'optional preset identity and workspace directory.' }, { name: 'signal', description: 'caller lifetime; cancels provider discovery.' }],
+        returns: 'discovered skills with layer, priority, provider, invocation flags, and (owner-only) path.',
+        throws: ['RemoteError when the Host mounts no skill registry.'],
       },
     ],
   },
@@ -8563,6 +8589,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface McpConnectionStatusHandle {\n    current(): McpConnectionStatus;\n    closure(): McpCloseResult;\n    onChange(callback: (status: McpConnectionStatus) => void | Promise<void>): () => void;\n}',
   },
   {
+    name: 'McpInventory',
+    declaration: 'export interface McpInventory {\n    profileId: string;\n    entries: McpServerEntry[];\n    generatedAt: number;\n    degraded?: \'loader-unavailable\';\n}',
+  },
+  {
     name: 'McpManagedServerStatus',
     declaration: 'export type McpManagedServerStatus = McpConnectionStatus | {\n    state: \'disabled\';\n} | {\n    state: \'failed\';\n    reason: \'load\';\n    lastError: string;\n} | {\n    state: \'failed\';\n    reason: \'cleanup\';\n    result: McpCloseResult;\n};',
   },
@@ -8615,12 +8645,44 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type McpResourceRequest = {\n    method: \'resources/list\' | \'resources/templates/list\';\n    cursor?: string;\n} | {\n    method: \'resources/read\';\n    uri: string;\n};',
   },
   {
+    name: 'McpServerAction',
+    declaration: 'export interface McpServerAction {\n    id: McpServerActionId;\n    enabled: boolean;\n    disabledReason?: McpServerActionDisabledReason;\n}',
+  },
+  {
+    name: 'McpServerActionDisabledReason',
+    declaration: 'export type McpServerActionDisabledReason = \'unmanaged\' | \'viewer\';',
+  },
+  {
+    name: 'McpServerActionId',
+    declaration: 'export type McpServerActionId = \'restart\' | \'probe\' | \'authorize\';',
+  },
+  {
+    name: 'McpServerEndpoint',
+    declaration: 'export interface McpServerEndpoint {\n    url?: string;\n    command?: string;\n    argCount?: number;\n}',
+  },
+  {
+    name: 'McpServerEntry',
+    declaration: 'export interface McpServerEntry {\n    serverName: string;\n    entryId: string | null;\n    source: McpServerSource;\n    managed: boolean;\n    enabled: boolean;\n    transport: McpServerTransport;\n    endpoint: McpServerEndpoint;\n    headerKeys: string[];\n    status: McpServerStatus;\n    toolCount?: number;\n    fiberPhase: \'pending\' | \'loading\' | \'active\' | \'failed\' | \'unloading\' | null;\n    actions: McpServerAction[];\n    warning?: \'duplicate-server-name\';\n}',
+  },
+  {
     name: 'McpServerInstance',
     declaration: 'export interface McpServerInstance {\n    readonly ready: Promise<McpConnectionStatusHandle>;\n    dispose(): Promise<McpCloseResult | undefined>;\n}',
   },
   {
     name: 'McpServerRegistration',
     declaration: 'export type McpServerRegistration = Omit<EntryInput, \'enabled\'>;',
+  },
+  {
+    name: 'McpServerSource',
+    declaration: 'export type McpServerSource = \'settings\' | \'plugin\' | \'profileRow\';',
+  },
+  {
+    name: 'McpServerStatus',
+    declaration: 'export type McpServerStatus = \'connected\' | \'connecting\' | \'starting\' | \'reconnecting\' | \'waiting-authorization\' | \'waiting-credentials\' | \'closed\' | \'failed\' | \'disabled\' | \'unknown\';',
+  },
+  {
+    name: 'McpServerTransport',
+    declaration: 'export type McpServerTransport = \'streamable-http\' | \'stdio\' | \'sse\' | \'unknown\';',
   },
   {
     name: 'Mergeability',
@@ -10589,6 +10651,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SkillEntry',
     declaration: 'export interface SkillEntry {\n    readonly path?: string;\n    readonly name: string;\n    readonly description: string;\n    readonly whenToUse?: string;\n    readonly modelInvocable: boolean;\n}',
+  },
+  {
+    name: 'SkillInventory',
+    declaration: 'export interface SkillInventory {\n    readonly presetId: string | null;\n    readonly cwd: string | null;\n    readonly broken?: string;\n    readonly entries: readonly SkillInventoryEntry[];\n}',
+  },
+  {
+    name: 'SkillInventoryEntry',
+    declaration: 'export interface SkillInventoryEntry {\n    readonly name: string;\n    readonly description: string;\n    readonly whenToUse?: string;\n    readonly layer: SkillInventoryLayer;\n    readonly priority: number;\n    readonly provider: string;\n    readonly path?: string;\n    readonly modelInvocable: boolean;\n    readonly userInvocable: boolean;\n}',
+  },
+  {
+    name: 'SkillInventoryLayer',
+    declaration: 'export type SkillInventoryLayer = \'project-dsh\' | \'project-agents\' | \'custom\' | \'user-dsh\' | \'user-agents\' | \'bundled\' | \'runtime\';',
+  },
+  {
+    name: 'SkillInventoryRequest',
+    declaration: 'export interface SkillInventoryRequest {\n    readonly presetId?: string;\n    readonly cwd?: string;\n}',
   },
   {
     name: 'SkillInvocationPolicy',

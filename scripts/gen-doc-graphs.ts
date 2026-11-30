@@ -419,6 +419,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Lists the Session composition\'s user-invocable skills without activating a cold Agent.',
   },
   {
+    key: 'skillInventory',
+    pkg: 'api-session-controller',
+    title: 'Scope-addressed skill inventory Remote adapter',
+    mode: 'core',
+    note: 'Lists every skill one preset and workspace resolve, with absolute paths withheld from non-owner callers.',
+  },
+  {
     key: 'jobController',
     pkg: 'api-job-controller',
     title: 'Host job Remote controller',
