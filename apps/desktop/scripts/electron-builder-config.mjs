@@ -284,7 +284,7 @@ export function createElectronBuilderConfig(
       synopsis: 'DeepSeek Harness desktop application',
       desktop: { entry: { Icon: '/opt/DeepSeek Harness/resources/icon.png' } },
       packageCategory: 'devel',
-      fpm: ['--depends', 'libgbm1', '--depends', 'libasound2t64 | libasound2'],
+      fpm: ['--depends', 'libgbm1', '--depends', 'libasound2t64 | libasound2', '--depends', 'libglib2.0-bin'],
     },
     nsis: {
       uninstallDisplayName: '${productName}',

@@ -1,11 +1,23 @@
-/** Windows system tray: the always-present way back to a hidden window and the explicit quit entry. */
+/** System tray actions and the Linux check for a desktop that can display the icon. */
 
+import { execFile } from 'node:child_process'
 import { Menu, nativeImage, Tray } from 'electron'
 import type { DesktopLocale } from './locale.ts'
 
+/** @returns Whether the Linux session currently has a StatusNotifier host. Missing or unresponsive hosts return false. */
+export function hasLinuxTrayHost(): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile('/usr/bin/gdbus', [
+      'call', '--session', '--timeout', '1', '--dest', 'org.kde.StatusNotifierWatcher',
+      '--object-path', '/StatusNotifierWatcher', '--method', 'org.freedesktop.DBus.Properties.Get',
+      'org.kde.StatusNotifierWatcher', 'IsStatusNotifierHostRegistered',
+    ], { timeout: 1500 }, (error, stdout) => { resolve(error === null && stdout.trim() === '(<true>,)') })
+  })
+}
+
 /** Main-process actions the tray triggers; both run the same paths as the window and application menu. */
 export interface DesktopTrayOptions {
-  /** Multi-size ICO rendered by `scripts/render-tray-icon.ts`; Windows picks the bitmap for the display scale. */
+  /** App PNG on Linux or the multi-size tray ICO on Windows. */
   readonly iconPath: string
   readonly locale: () => DesktopLocale
   /** Show and focus the primary window. */
