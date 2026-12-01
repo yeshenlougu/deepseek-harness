@@ -130,6 +130,10 @@ flowchart LR
   svc_sessionController["ctx.sessionController<br/>Host Session Remote controller"]
   svc_sessionFileReferences["ctx.sessionFileReferences<br/>Session-addressed file-reference Remote adapter"]
   svc_sessionSkillCatalog["ctx.sessionSkillCatalog<br/>Session-addressed skill Remote adapter"]
+  svc_skillInventory["ctx.skillInventory<br/>Scope-addressed skill inventory Remote adapter"]
+  pkg_skill_filesystem["skill-filesystem"]
+  svc_skillManagement["ctx.skillManagement<br/>Host user skill management"]
+  pkg_client_ui_capability_inventory["client-ui-capability-inventory"]
   pkg_api_job_controller["api-job-controller"]
   svc_jobController["ctx.jobController<br/>Host job Remote controller"]
   pkg_api_settings_controller["api-settings-controller"]
@@ -226,7 +230,6 @@ flowchart LR
   svc_skills["ctx.skills<br/>Skill provider registry"]
   pkg_sandbox_windows_acl["sandbox-windows-acl"]
   pkg_skill_badge["skill-badge"]
-  pkg_skill_filesystem["skill-filesystem"]
   pkg_skill_office["skill-office"]
   pkg_upstream_skills["upstream-skills"]
   svc_upstreamSkills["ctx.upstreamSkills<br/>Upstream skills of CLI app plugins"]
@@ -354,6 +357,7 @@ flowchart LR
   pkg_api_session_controller --> svc_sessionController
   pkg_api_session_controller --> svc_sessionFileReferences
   pkg_api_session_controller --> svc_sessionSkillCatalog
+  pkg_api_session_controller --> svc_skillInventory
   pkg_api_settings_controller --> svc_credentialsController
   pkg_api_settings_controller --> svc_settingsController
   pkg_api_terminal_controller --> svc_terminalController
@@ -482,6 +486,7 @@ flowchart LR
   pkg_shell_env --> svc_shellEnv
   pkg_skill --> svc_skills
   pkg_skill_badge --> svc_skills
+  pkg_skill_filesystem --> svc_skillManagement
   pkg_skill_filesystem --> svc_skills
   pkg_skill_office --> svc_skills
   pkg_spill --> svc_spillStore
@@ -638,6 +643,7 @@ flowchart LR
   svc_shell --> pkg_tool_pwsh
   svc_shellEnv --> pkg_tool_bash
   svc_shellEnv --> pkg_tool_pwsh
+  svc_skillManagement --> pkg_client_ui_capability_inventory
   svc_skills --> pkg_tool_skill
   svc_speechToText --> pkg_experimental_api_speech_to_text
   svc_spillStore --> pkg_spill_policy
@@ -748,6 +754,8 @@ flowchart LR
 | `ctx.sessionController` | `core` | [`api-session-controller`](../packages/api/session-controller) | - | - | - | 负责 Session 命令、冷读取、持久事件跟随、实时控制状态、模型目录、workspace 打开与 Agent 激活策略。 |
 | `ctx.sessionFileReferences` | `core` | [`api-session-controller`](../packages/api/session-controller) | - | - | - | 通过 Session Controller 的既有 Agent lookup 策略委托文件引用发现。 |
 | `ctx.sessionSkillCatalog` | `core` | [`api-session-controller`](../packages/api/session-controller) | - | - | - | 在不激活冷 Agent 的前提下列出 Session 组合中允许用户调用的 skill。 |
+| `ctx.skillInventory` | `core` | [`api-session-controller`](../packages/api/session-controller) | - | - | - | 列出预设和工作区解析出的技能。共享查看者可读取默认作用域，宿主会隐藏绝对路径。 |
+| `ctx.skillManagement` | `core` | [`skill-filesystem`](../packages/skill/skill-filesystem) | - | [`client-ui-capability-inventory`](../packages/client/ui-capability-inventory) | - | 宿主所有者可以创建、编辑和移除标准路径下的个人技能指令。写入时检查文件版本。 |
 | `ctx.jobController` | `core` | [`api-job-controller`](../packages/api/job-controller) | - | - | - | 经生成的 Remote namespace 流式发送一个后台任务的观测 record；名册仍在会话控制流上。 |
 | `ctx.credentialsController` | `core` | [`api-settings-controller`](../packages/api/settings-controller) | - | - | - | 把凭据引用 seam 投影到生成的 Remote namespace：批量扇出、视图投影与拒绝映射都在这里，而不在 seam Definition 上。 |
 | `ctx.settingsController` | `core` | [`api-settings-controller`](../packages/api/settings-controller) | - | - | - | 把用户设置 seam 投影到生成的 Remote namespace：读取一律脱敏，所有拒绝在这里分类，而不在 seam Definition 上。 |

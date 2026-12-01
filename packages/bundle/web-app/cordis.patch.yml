@@ -63,6 +63,9 @@
       config:
         maxNoteBytes: 8192
 
+    - id: skill-management
+      name: '@deepseek-ai/dsh-skill-filesystem/management'
+
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download
       name: '@deepseek-ai/dsh-session-log-export'
@@ -362,6 +365,12 @@
     # Without a profile-backed Host it reports itself unavailable.
     - id: ui-plugin-manager
       name: '@deepseek-ai/dsh-client-ui-plugin-manager'
+
+    # Capability inventory: read-only MCP server and skill panels behind the
+    # `mcpManager` inventory and `skills/inventory` Remotes; both panels start
+    # in the sidebar's More menu and can be pinned.
+    - id: ui-capability-inventory
+      name: '@deepseek-ai/dsh-client-ui-capability-inventory'
 
     # Connector account sections on the Plugins page; CLI app plugins and MCP
     # connectors register their accounts with `ctx.connectorAccounts`.

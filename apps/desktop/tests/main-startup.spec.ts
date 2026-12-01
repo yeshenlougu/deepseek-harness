@@ -20,6 +20,11 @@ import { runOperationReportJob } from '../src/operation-report-job.ts'
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
 type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
 
+const hasLinuxTrayHost = vi.hoisted(() => vi.fn(async () => false))
+vi.mock('../src/tray.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/tray.ts')>(), hasLinuxTrayHost,
+}))
+
 const fileDrag = vi.hoisted(() => ({ dispose: vi.fn<() => Promise<void>>(), install: vi.fn() }))
 vi.mock('../src/file-drag.ts', () => ({ installDesktopFileDrag: () => { fileDrag.install(); return fileDrag.dispose } }))
 
@@ -853,8 +858,7 @@ describe('desktop main startup', () => {
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](
       { sender, senderFrame: sender.mainFrame }, nextLocale,
     )
-    const refreshed = platform === 'win32' ? applicationMenuItems()
-      : harness.menu.mock.lastCall![0][0]!.submenu as MenuItemConstructorOptions[]
+    const refreshed = applicationMenuItems()
     expect(refreshed.filter(item => item.role === 'toggleDevTools' && item.visible !== false)).toEqual([
       { role: 'toggleDevTools', label: nextLocale === 'en' ? en.toggleDevToolsMenu : zh.toggleDevToolsMenu },
     ])
@@ -1792,6 +1796,60 @@ describe('desktop main startup', () => {
     const relabels = harness.trays[0]!.setContextMenu.mock.calls.length
     harness.ipcOn.mock.calls.find(call => call[0] === DESKTOP_IPC.localeChanged)![1]({ sender: window.webContents, senderFrame: window.webContents.mainFrame }, 'zh')
     expect(harness.trays[0]!.setContextMenu.mock.calls.length).toBe(relabels + 1)
+  })
+
+  it('hides to the Linux tray and reuses its localized open and quit actions', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    const host = await readyWorkspace()
+    const window = harness.windows[0]!
+    const tray = harness.trays[0]!
+    expect(tray.image).toEqual({ path: join('desktop-test-resources', 'icon.png') })
+    const probe = Promise.withResolvers<boolean>()
+    hasLinuxTrayHost.mockReturnValueOnce(probe.promise)
+    window.close()
+    window.close()
+    expect(hasLinuxTrayHost).toHaveBeenCalledOnce()
+    expect(window.hide).not.toHaveBeenCalled()
+    probe.resolve(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(window.hide).toHaveBeenCalledOnce()
+    expect(window.isDestroyed()).toBe(false)
+    expect(host.stop).not.toHaveBeenCalled()
+    expect(harness.app.quit).not.toHaveBeenCalled()
+
+    const items = harness.menu.mock.lastCall![0]
+    expect(items.map(item => item.label ?? item.type)).toEqual([en.openApplication, 'separator', en.quitApplication])
+    window.show.mockClear()
+    ;(items[0] as { click: () => void }).click()
+    expect(window.show).toHaveBeenCalledOnce()
+    ;(items[2] as { click: () => void }).click()
+    await vi.advanceTimersByTimeAsync(0)
+    await host.stopping.promise
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    expect(tray.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('requests ordinary quit on Linux without a tray host and keeps the window visible on cancellation', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    const host = await readyWorkspace()
+    const window = harness.windows[0]!
+    host.inspectQuit.mockResolvedValueOnce({ activeTasks: true, scheduledTasks: false })
+    window.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: en.quitActiveTasks }))
+    expect(window.isDestroyed()).toBe(false)
+    expect(window.hide).not.toHaveBeenCalled()
+    expect(host.stop).not.toHaveBeenCalled()
+
+    harness.closeWindowsOnQuit = true
+    window.close()
+    await vi.advanceTimersByTimeAsync(0)
+    await host.stopping.promise
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    expect(window.isDestroyed()).toBe(true)
+    expect(harness.trays[0]!.destroy).toHaveBeenCalledOnce()
   })
 
   it('hides a macOS owner with a mandatory view without quitting or stopping the Host', async () => {

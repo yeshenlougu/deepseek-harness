@@ -235,6 +235,58 @@ export interface SkillListValue {
   readonly skills: readonly SkillEntry[]
 }
 
+/** Filesystem layer a skill's winning provider discovered it in. */
+export type SkillInventoryLayer =
+  | 'project-dsh'
+  | 'project-agents'
+  | 'custom'
+  | 'user-dsh'
+  | 'user-agents'
+  | 'bundled'
+  | 'runtime'
+
+/** Scope selection for one skill inventory read. */
+export interface SkillInventoryRequest {
+  /** Agent preset whose layers select the view; omitted reads the default preset. */
+  readonly presetId?: string
+  /** The project root selection input. Owners may override the Host default directory. */
+  readonly cwd?: string
+}
+
+/** One skill as the capability inventory lists it, independent of invocation filtering. */
+export interface SkillInventoryEntry {
+  /** Kebab-case identifier used to address the skill. */
+  readonly name: string
+  /** Short routing description. */
+  readonly description: string
+  /** Optional extra routing guidance. */
+  readonly whenToUse?: string
+  /** Discovery layer of the winning provider. */
+  readonly layer: SkillInventoryLayer
+  /** Precedence rank of the layer; runtime registrations sort after file layers. */
+  readonly priority: number
+  /** Provider that owns the skill body. */
+  readonly provider: string
+  /** Absolute instruction-file path; withheld from non-owner callers. */
+  readonly path?: string
+  /** Whether a model-facing catalog advertises the skill. */
+  readonly modelInvocable: boolean
+  /** Whether a human-facing command catalog advertises the skill. */
+  readonly userInvocable: boolean
+}
+
+/** One skill inventory read in one preset and workspace scope. */
+export interface SkillInventory {
+  /** Preset whose layers were read; `null` when no preset roster is composed. */
+  readonly presetId: string | null
+  /** Directory whose project roots were read, or `null` when absent or withheld from the caller. */
+  readonly cwd: string | null
+  /** Preset composition failure; the list then holds the global layer only. */
+  readonly broken?: string
+  /** Discovered skills sorted by name. */
+  readonly entries: readonly SkillInventoryEntry[]
+}
+
 /** Session list request. */
 export interface SessionListRequest {
   readonly cursor?: string

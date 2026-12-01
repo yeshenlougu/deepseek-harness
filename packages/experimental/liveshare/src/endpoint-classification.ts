@@ -51,6 +51,9 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'speech/follow': 'reader-global-read', // the page follows recognizer readiness
   'speech/prepare': 'reader-global-read', // the page prepares a recognizer for its own recording
   'speech/transcribe': 'reader-global-read', // the page transcribes its own recording
+  'mcpManager/inventory': 'reader-global-read', // the capability page reads the redacted MCP inventory; values never cross
+  'mcpManager/watchInventory': 'reader-global-read', // the capability page follows the redacted MCP inventory
+  'skills/inventory': 'reader-global-read', // the capability page reads scope-wide skills; absolute paths are withheld from viewers
 
   // ── reader-session-read ─────────────────────────────────────────────────────────────
   'commands/list': 'reader-session-read', // the page lists slash commands for a visible Session (also granted globally)
@@ -134,6 +137,10 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'settings/openSettingsDocument': 'owner-only', // owner settings
   'settings/replace': 'owner-only', // owner settings
   'settings/update': 'owner-only', // owner settings
+  'skillManagement/open': 'owner-only', // reads user skill instructions
+  'skillManagement/create': 'owner-only', // writes user skill instructions
+  'skillManagement/update': 'owner-only', // writes user skill instructions
+  'skillManagement/removeSkill': 'owner-only', // removes user skill instructions
   'terminal/attach': 'owner-only', // owner terminals
   'terminal/close': 'owner-only', // owner terminals
   'terminal/create': 'owner-only', // owner terminals

@@ -419,6 +419,21 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Lists the Session composition\'s user-invocable skills without activating a cold Agent.',
   },
   {
+    key: 'skillInventory',
+    pkg: 'api-session-controller',
+    title: 'Scope-addressed skill inventory Remote adapter',
+    mode: 'core',
+    note: 'Lists the skills resolved for a preset and workspace. Share viewers receive the default scope without absolute paths.',
+  },
+  {
+    key: 'skillManagement',
+    pkg: 'skill-filesystem',
+    title: 'Host user skill management',
+    mode: 'core',
+    consumers: ['client-ui-capability-inventory'],
+    note: 'Lets the Host owner create, edit, and remove canonical user skill instructions with revision checks.',
+  },
+  {
     key: 'jobController',
     pkg: 'api-job-controller',
     title: 'Host job Remote controller',

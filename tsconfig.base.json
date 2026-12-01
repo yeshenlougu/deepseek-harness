@@ -391,6 +391,8 @@
       "@deepseek-ai/dsh-client-ui-settings-general/types": ["./packages/client/ui-settings-general/src/types.ts"],
       "@deepseek-ai/dsh-client-ui-settings-models": ["./packages/client/ui-settings-models/src"],
       "@deepseek-ai/dsh-client-ui-plugin-manager": ["./packages/client/ui-plugin-manager/src"],
+      "@deepseek-ai/dsh-client-ui-capability-inventory": ["./packages/client/ui-capability-inventory/src"],
+      "@deepseek-ai/dsh-client-ui-capability-inventory/client": ["./packages/client/ui-capability-inventory/src/client/index.ts"],
       "@deepseek-ai/dsh-client-ui-feishu": ["./packages/client/ui-feishu/src"],
       "@deepseek-ai/dsh-client-ui-plugin-market": ["./packages/client/ui-plugin-market/src"],
       "@deepseek-ai/dsh-client-ui-wecom": ["./packages/client/ui-wecom/src"],
