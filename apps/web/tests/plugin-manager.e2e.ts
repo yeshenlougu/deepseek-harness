@@ -34,6 +34,7 @@ const { version: badgeVersion } = JSON.parse(await readFile(
 const MODE = webSnapshotMode()
 /** The profile manifest's bundles as the scaffold initializes them. */
 const SCAFFOLD_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', SCAFFOLD_DEFAULTS_BUNDLE]
+const REQUIREMENTS_PIPELINE = '@deepseek-ai/dsh-requirements-pipeline'
 
 describe('web e2e: plugin manager', () => {
   let scaffold: WebScaffold
@@ -889,6 +890,7 @@ describe('web e2e: plugin manager', () => {
       ['@deepseek-ai/dsh-experimental-session-titles-bundle', 1],
       ['@deepseek-ai/dsh-experimental-badge-skill-bundle', 1],
       ['@deepseek-ai/dsh-deepseek-chat-import', 1],
+      [REQUIREMENTS_PIPELINE, 1],
       ['@deepseek-ai/dsh-subagent-codex', 0],
       ['@deepseek-ai/dsh-subagent-claude-code', 0],
     ])
@@ -1674,6 +1676,78 @@ describe('web e2e: plugin manager', () => {
       'touch-tooltips.expected.md', 'forge-preview.expected.md', 'timeline-tracking.expected.md',
     ])
   })
+})
+
+
+it('opens the requirements pipeline from Experimental plugins and unloads the board when disabled', async () => {
+  const scaffold = await launchWebScaffold()
+  const browserPromise = chromium.launch()
+  onTestFinished(async () => {
+    try {
+      await (await browserPromise).close()
+    } finally {
+      await scaffold.close()
+    }
+  })
+  const browser = await browserPromise
+  const plugins = await newEnglishPage(browser)
+  const pipeline = await newEnglishPage(browser)
+  const managerConsole = watchConsole(plugins)
+  const pipelineConsole = watchConsole(pipeline)
+  onTestFailed(async () => {
+    await saveFailureShot(plugins, 'web-e2e-requirements-pipeline-switch')
+    await saveFailureShot(pipeline, 'web-e2e-requirements-pipeline-board')
+  })
+  await Promise.all([
+    plugins.goto(scaffold.authenticatedUrl, { waitUntil: 'load' }),
+    pipeline.goto(scaffold.authenticatedUrl, { waitUntil: 'load' }),
+  ])
+
+  const panel = plugins.locator('[data-plugin-panel]')
+  const card = `[data-plugin-package="${REQUIREMENTS_PIPELINE}"]`
+  const more = panel.getByRole('button', { name: 'More', exact: true })
+  const sidebar = pipeline.getByRole('navigation', { name: 'Global panels', exact: true })
+  const entry = sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true })
+  const board = pipeline.getByRole('heading', { name: 'Requirements pipeline', level: 1, exact: true })
+  const manifest = () => readProfileManifest('dsh', join(scaffold.harnessHome, 'profiles', 'scaffold'))
+  const initialProfile = manifest()
+  const active = () => [...scaffold.ctx.loader.entries()].some(entry =>
+    entry.options.id === 'requirements-pipeline' && entry.fiber?.state === FiberState.ACTIVE)
+
+  await sidebar.waitFor()
+  await plugins.getByRole('navigation', { name: 'Global panels', exact: true })
+    .getByRole('button', { name: 'Plugins', exact: true }).click()
+  await more.waitFor()
+  expect(await panel.locator(card).count()).toBe(0)
+  expect(await entry.count()).toBe(0)
+  expect(active()).toBe(false)
+  expect(initialProfile.dsh?.profile?.bundles).not.toContain(REQUIREMENTS_PIPELINE)
+
+  await more.click()
+  await panel.getByRole('heading', { name: 'Experimental plugins', level: 1, exact: true }).waitFor()
+  const experimental = panel.locator(`[data-plugin-group="more"] ${card}`)
+  const toggle = experimental.getByRole('switch', { name: 'Enable Requirements pipeline', exact: true })
+  await toggle.waitFor()
+  expect(await experimental.getByText('Experimental', { exact: true }).count()).toBe(1)
+  expect(await toggle.getAttribute('aria-checked')).toBe('false')
+
+  await toggle.click()
+  await toggle.and(plugins.locator('[aria-checked="true"]')).waitFor({ timeout: PLUGIN_TOGGLE_SETTLE_MS })
+  await expect.poll(active, { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(true)
+  expect(manifest().dsh?.profile?.bundles).toContain(REQUIREMENTS_PIPELINE)
+  expect(manifest().dependencies).toEqual(initialProfile.dependencies)
+  await entry.click()
+  await board.waitFor()
+  await pipeline.getByText('Register a repository first.', { exact: true }).waitFor()
+
+  await toggle.click()
+  await toggle.and(plugins.locator('[aria-checked="false"]')).waitFor({ timeout: PLUGIN_TOGGLE_SETTLE_MS })
+  await expect.poll(active, { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(false)
+  expect(manifest().dsh?.profile?.bundles).toEqual(initialProfile.dsh?.profile?.bundles)
+  await entry.waitFor({ state: 'detached' })
+  await board.waitFor({ state: 'detached' })
+  expect(managerConsole.pageErrors).toEqual([])
+  expect(pipelineConsole.pageErrors).toEqual([])
 })
 
 

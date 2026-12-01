@@ -23,7 +23,7 @@ Requirements pipeline is an opt-in Web plugin for managing requirements, Git che
 
 ## Enable the plugin
 
-After the package is published, install it in the Web profile with `dsh plugin --profile web add @deepseek-ai/dsh-requirements-pipeline`. Reload the profile and open **Requirements pipeline** below **Scheduled tasks**. Access is limited to the profile owner.
+In the Web sidebar, open **Plugins → More** and switch on **Requirements pipeline**. The installation includes the bundle but leaves it off by default. Once enabled, **Requirements pipeline** opens from the sidebar. Only the profile owner can use it. Switching it off removes the sidebar entry and the page.
 
 ## Use the pipeline
 

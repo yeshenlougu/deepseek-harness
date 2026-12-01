@@ -24,7 +24,7 @@ kind: package-bundle
 <a id="enable-the-plugin"></a>
 ## 启用插件
 
-包发布后，运行 `dsh plugin --profile web add @deepseek-ai/dsh-requirements-pipeline` 安装到 Web 配置。重新加载配置后，在**自动化任务**下方打开**需求管道**。仅配置所有者可以使用。
+在 Web 侧栏打开**插件 → 更多**，开启**需求管道**。安装时已随附此组合包，但默认关闭。开启后即可从侧栏打开**需求管道**，仅配置所有者可以使用。关闭后，侧栏入口和页面会消失。
 
 <a id="use-the-pipeline"></a>
 ## 使用需求管道
