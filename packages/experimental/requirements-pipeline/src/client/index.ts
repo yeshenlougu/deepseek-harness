@@ -1,0 +1,66 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-resources/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import remote from '@deepseek-ai/dsh-requirements-pipeline/remote'
+import type { PipelineState } from '../types.ts'
+import { en, NS, zh } from './locale.ts'
+import { PipelineIcon, PipelinePage } from './page.tsx'
+
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface ResourceProtocolMap { 'requirements-pipeline': PipelineState }
+}
+
+/** Services needed before mounting the generated Remote. */
+export const inject = ['remote']
+
+function register(ctx: Context): void {
+  const api = ctx.remote.requirementsPipeline
+  const t = ctx.locale.bind(NS)
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'requirements pipeline locale')
+  ctx.effect(() => ctx.resources.register({
+    protocol: 'requirements-pipeline',
+    async *open(_address, { signal }) {
+      try {
+        for await (const value of api.follow(signal)) yield { ok: true, value }
+      } catch (error) {
+        if (signal.aborted) return
+        ctx.logger.warn('requirements-pipeline: snapshot stream ended', error)
+        yield await api.snapshot()
+      }
+    },
+  }), 'requirements pipeline snapshot provider')
+  const id = 'requirements-pipeline'
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main', key: id, locale: NS,
+    inject: () => ({ commands: {
+      create: api.create, addCriterion: api.addCriterion, block: api.block, confirm: api.confirm,
+      sendBack: api.sendBack, saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
+      discover: api.discover, register: api.register, inspect: api.inspect, fetch: api.fetch, change: api.change,
+    } }),
+  }, PipelinePage))
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist', id, order: 15, locale: NS, label: () => t('panel'),
+  }, PipelineIcon))
+}
+
+/** Mount the Remote before the slots that use it.
+ * @param ctx - Client plugin owner.
+ * @returns Disposer for the UI and Remote.
+ */
+export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  const unmount = await ctx.remote.$mount(remote)
+  const ui = ctx.inject(['remote.requirementsPipeline', 'locale', 'slots', 'resources'], register)
+  try {
+    await ui
+  } catch (error) {
+    try { await ui.dispose() } finally { await unmount() }
+    throw error
+  }
+  return async () => {
+    try { await ui.dispose() } finally { await unmount() }
+  }
+}

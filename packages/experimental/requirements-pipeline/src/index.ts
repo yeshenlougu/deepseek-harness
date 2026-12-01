@@ -1,0 +1,412 @@
+/** Owner-only Host service for the requirements pipeline. */
+import { randomUUID } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type { KvUnit } from '@deepseek-ai/dsh-storage'
+import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
+import { executeRole } from './execute.ts'
+import { stateSchema } from './storage.ts'
+import { advance, automatic, editable, initialState, PipelineError, requireCondition, reserve } from './workflow.ts'
+import type { ActiveStage, Binding, PipelineState, Repository, RepositoryId, RepositoryStatus, RequirementId, Run, RunId, Trigger } from './types.ts'
+
+export type * from './types.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context { requirementsPipeline: RequirementsPipeline }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    'requirementsPipeline/refused': { reason: PipelineError['reason'] }
+    'requirementsPipeline/owner-only': Record<string, never>
+  }
+}
+
+function text(value: string, limit: number, empty = false): string {
+  requireCondition(typeof value === 'string' && value.length <= limit && (empty || value.trim()), 'invalid', 'Enter text within the field length limit.')
+  return value.trim()
+}
+
+function repositoryAt(state: PipelineState, id: RepositoryId): Repository {
+  const repository = state.repositories.find(entry => entry.id === id)
+  requireCondition(repository, 'missing', 'The registered checkout could not be found.')
+  return repository
+}
+
+/** Persists workflow mutations before publishing state or dispatching agent work. */
+export default class RequirementsPipeline extends TypertRemoteService {
+  static inject = ['typert', 'storage', 'storage.backend.json', 'agentLoop', 'agentDefaultModel', 'agentPresets']
+
+  private readonly lifetime = new AbortController()
+  private readonly tasks = new Set<Promise<void>>()
+  private readonly changes = new Set<() => void>()
+  private repump = false
+  private readonly opened: Promise<KvUnit>
+  private readonly ready: Promise<void>
+  private pending = Promise.resolve()
+  private state = initialState()
+  private storageFailure: PipelineError | undefined
+  private pumping = false
+
+  constructor(ctx: Context) {
+    super(ctx, 'requirementsPipeline')
+    const backend = ctx.storage.backend.get('json')
+    if (!backend?.kv) throw new PipelineError('storage', 'The requirements pipeline requires JSON profile storage.')
+    this.opened = backend.kv.open({ name: 'requirements_pipeline', version: 1, tables: [], hasGlobal: true })
+    this.ready = this.load()
+    void this.ready.then(() => this.pump(), (error) => { ctx.logger.error('requirements-pipeline: could not load profile data', error) })
+    ctx.effect(() => async () => {
+      this.lifetime.abort()
+      await this.ready.catch(() => undefined)
+      await Promise.allSettled([...this.tasks])
+      await this.pending
+      const unit = await this.opened.catch(() => undefined)
+      await unit?.close()
+    }, 'requirements-pipeline: close workflow')
+  }
+
+  private async load(): Promise<void> {
+    try {
+      const unit = await this.opened
+      const { global } = await unit.loadAll()
+      if (global === null) return
+      const state = stateSchema.parse(global)
+      const interrupted = state.runs.filter(run => run.status === 'running')
+      for (const run of interrupted) {
+        run.status = 'interrupted'
+        run.outcome = 'interrupted'
+        run.ended = Date.now()
+      }
+      if (interrupted.length) await unit.setGlobal({ ...state, revision: ++state.revision })
+      this.state = state
+    } catch (cause) {
+      this.storageFailure = new PipelineError('storage', 'Pipeline data could not be loaded. Check the Host log before restarting the plugin.', { cause })
+      throw this.storageFailure
+    }
+  }
+
+  private async available(): Promise<void> {
+    await this.ready
+    if (this.storageFailure) throw this.storageFailure
+    this.lifetime.signal.throwIfAborted()
+  }
+
+  private transact<T>(change: (draft: PipelineState) => T | Promise<T>): Promise<T> {
+    const operation = this.pending.then(async () => {
+      await this.available()
+      const draft = structuredClone(this.state)
+      const value = await change(draft)
+      draft.revision++
+      try {
+        await (await this.opened).setGlobal(draft)
+      } catch (cause) {
+        this.storageFailure = new PipelineError('storage', 'Pipeline data could not be saved. Check the Host log before restarting the plugin.', { cause })
+        this.ctx.logger.error('requirements-pipeline: storage commit failed', this.storageFailure)
+        for (const notify of this.changes) notify()
+        throw this.storageFailure
+      }
+      this.state = draft
+      for (const notify of this.changes) notify()
+      return value
+    })
+    this.pending = operation.then(() => undefined, () => undefined)
+    return operation
+  }
+
+  private async owner<T>(operation: () => T | Promise<T>): Promise<T> {
+    if (principalOf(this.ctx.invocation) !== undefined) {
+      throw new RemoteError('requirementsPipeline/owner-only', 'Only the profile owner can use the requirements pipeline.', {})
+    }
+    try { return await operation() }
+    catch (error) {
+      if (error instanceof PipelineError) throw new RemoteError('requirementsPipeline/refused', error.message, { reason: error.reason })
+      throw error
+    }
+  }
+
+  private edit(operation: (state: PipelineState) => void): Promise<void> {
+    return this.owner(async () => {
+      await this.transact(operation)
+      this.pump()
+    })
+  }
+
+  /** Read the profile's committed pipeline records.
+   * @returns The current snapshot.
+   */
+  @Remote async snapshot(): Promise<PipelineState> {
+    return this.owner(async () => {
+      await this.available()
+      return structuredClone(this.state)
+    })
+  }
+
+  /** Follow committed changes to the owner's pipeline.
+   * @param signal - Subscription cancellation.
+   * @returns Initial snapshot followed by committed revisions.
+   */
+  @Remote({ mode: 'stream' }) async *follow(signal: AbortSignal): AsyncIterable<PipelineState> {
+    const active = AbortSignal.any([signal, this.lifetime.signal])
+    let revision = -1
+    while (!active.aborted) {
+      const snapshot = await this.snapshot()
+      if (snapshot.revision !== revision) {
+        revision = snapshot.revision
+        yield snapshot
+      }
+      if (active.aborted) return
+      if (this.state.revision !== revision || this.storageFailure) continue
+      await new Promise<void>((resolve) => {
+        const notify = () => {
+          this.changes.delete(notify)
+          active.removeEventListener('abort', notify)
+          resolve()
+        }
+        this.changes.add(notify)
+        active.addEventListener('abort', notify, { once: true })
+      })
+    }
+  }
+
+  /** Discover unregistered working trees under an absolute directory.
+   * @param path - Directory to scan.
+   * @param signal - Scan cancellation.
+   * @returns Unregistered checkout paths.
+   */
+  @Remote async discover(path: string, signal: AbortSignal): Promise<string[]> {
+    return this.owner(async () => {
+      await this.available()
+      const roots = await scan(text(path, 4_096), AbortSignal.any([signal, this.lifetime.signal]))
+      return roots.filter(root => !this.state.repositories.some(repo => repo.path === root))
+    })
+  }
+
+  /** Register one working tree by its absolute path.
+   * @param path - Checkout path selected by the owner.
+   * @param signal - Registration cancellation.
+   */
+  @Remote async register(path: string, signal: AbortSignal): Promise<void> {
+    await this.owner(async () => {
+      const root = await checkoutRoot(text(path, 4_096), AbortSignal.any([signal, this.lifetime.signal]))
+      await this.transact((state) => {
+        if (!state.repositories.some(repo => repo.path === root)) state.repositories.push({ id: randomUUID() as RepositoryId, path: root })
+      })
+    })
+  }
+
+  /** Inspect a registered checkout.
+   * @param id - Registered repository.
+   * @param signal - Inspection cancellation.
+   * @returns Branch, working tree status and upstream comparison.
+   */
+  @Remote async inspect(id: RepositoryId, signal: AbortSignal): Promise<RepositoryStatus> {
+    return this.owner(async () => {
+      await this.available()
+      return status(repositoryAt(this.state, id).path, AbortSignal.any([signal, this.lifetime.signal]))
+    })
+  }
+
+  /** Refresh remote-tracking refs without merging.
+   * @param id - Registered repository.
+   * @param signal - Fetch cancellation.
+   * @returns Status after the fetch.
+   */
+  @Remote async fetch(id: RepositoryId, signal: AbortSignal): Promise<RepositoryStatus> {
+    return this.repositoryAction(id, signal, fetchUpstream)
+  }
+
+  /** Switch to a local branch, or update the current branch by fast-forward.
+   * @param id - Registered repository.
+   * @param branch - Local branch name, or null for a fast-forward update.
+   * @param signal - Checkout operation cancellation.
+   * @returns Status after the operation.
+   */
+  @Remote async change(id: RepositoryId, branch: string | null, signal: AbortSignal): Promise<RepositoryStatus> {
+    return this.repositoryAction(id, signal, (path, active) => changeCheckout(path, branch, active))
+  }
+
+  private repositoryAction(
+    id: RepositoryId,
+    signal: AbortSignal,
+    action: (path: string, signal: AbortSignal) => Promise<void>,
+  ): Promise<RepositoryStatus> {
+    return this.owner(async () => {
+      const active = AbortSignal.any([signal, this.lifetime.signal])
+      const result = await this.transact(async (state) => {
+        requireCondition(!state.runs.some(run => run.repo === id && run.status === 'running'), 'running', 'Wait for the active invocation before changing the checkout.')
+        const path = repositoryAt(state, id).path
+        await action(path, active)
+        return status(path, active)
+      })
+      this.pump()
+      return result
+    })
+  }
+
+  /** Start a requirement in technical analysis.
+   * @param title - Requirement title.
+   * @param description - Requirement description.
+   * @param repo - Primary checkout.
+   */
+  @Remote async create(title: string, description: string, repo: RepositoryId): Promise<void> {
+    await this.edit((state) => {
+      repositoryAt(state, repo)
+      state.requirements.push({ id: randomUUID() as RequirementId, title: text(title, 200), description: text(description, 16_000), repo, tasks: [], stage: 'analysis', visit: 1, block: '', feedback: '' })
+    })
+  }
+
+  /** Add a subtask and its acceptance criterion.
+   * @param id - Requirement to update.
+   * @param title - Subtask title.
+   * @param criteria - Observable acceptance criterion.
+   */
+  @Remote async addCriterion(id: RequirementId, title: string, criteria: string): Promise<void> {
+    await this.edit((state) => {
+      const item = editable(state, id)
+      requireCondition(item.tasks.length < 50, 'invalid', 'A requirement can have up to 50 subtasks.')
+      item.tasks.push({ title: text(title, 200), criteria: text(criteria, 2_000) })
+      item.visit++
+    })
+  }
+
+  /** Block a requirement or clear its blocking reason.
+   * @param id - Requirement to update.
+   * @param reason - Blocking reason, or null to unblock.
+   */
+  @Remote async block(id: RequirementId, reason: string | null): Promise<void> {
+    await this.edit((state) => { editable(state, id).block = reason === null ? '' : text(reason, 1_000) })
+  }
+
+  /** Confirm the current stage and advance the requirement.
+   * @param id - Requirement to advance.
+   */
+  @Remote async confirm(id: RequirementId): Promise<void> {
+    await this.edit((state) => { advance(state, editable(state, id)) })
+  }
+
+  /** Return a requirement from audit or acceptance to development rework.
+   * @param id - Requirement to return.
+   * @param reason - Changes required before the next audit.
+   */
+  @Remote async sendBack(id: RequirementId, reason: string): Promise<void> {
+    await this.edit((state) => {
+      const item = editable(state, id)
+      requireCondition(!item.block && (item.stage === 'audit' || item.stage === 'acceptance'), 'blocked', 'Only unblocked audit and acceptance requirements can be returned.')
+      item.feedback = text(reason, 4_000)
+      item.stage = 'rework'
+      item.visit++
+    })
+  }
+
+  /** Create a role function, or append a version to it.
+   * @param template - Role-function identifier.
+   * @param prompt - New prompt text.
+   */
+  @Remote async saveTemplate(template: string, prompt: string): Promise<void> {
+    await this.edit((state) => {
+      requireCondition(/^[a-z][a-z0-9-]{0,79}$/u.test(template), 'invalid', 'Use a role-function ID such as technical-analysis.')
+      const existing = state.templates.find(entry => entry.id === template)
+      const content = text(prompt, 16_000)
+      if (existing) existing.versions.push({ version: (existing.versions.at(-1)?.version ?? 0) + 1, prompt: content })
+      else state.templates.push({ id: template, versions: [{ version: 1, prompt: content }] })
+    })
+  }
+
+  /** Bind a role trigger to a version and set the role's execution mode.
+   * @param stage - Stage whose role is configured.
+   * @param trigger - Trigger to configure.
+   * @param binding - Existing role-function version.
+   * @param auto - Whether this role starts and advances automatically.
+   */
+  @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding, auto: boolean): Promise<void> {
+    await this.edit((state) => {
+      const role = Object.hasOwn(state.roles, stage) ? state.roles[stage] : undefined
+      requireCondition(role && Object.hasOwn(role.calls, trigger) && (!auto || automatic.includes(stage)), 'invalid', 'This role or execution mode is unavailable.')
+      requireCondition(state.templates.some(entry => entry.id === binding.template && entry.versions.some(version => version.version === binding.version)), 'invalid', 'Select an existing prompt version.')
+      role.calls[trigger] = { ...binding }
+      role.auto = auto
+    })
+  }
+
+  /** Start an invocation, or retry one using its original prompt version and input.
+   * @param id - Requirement to run.
+   * @param trigger - Stage trigger to invoke.
+   * @param input - Additional input.
+   * @param retryOf - Previous unsuccessful invocation, or null for a new run.
+   */
+  @Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void> {
+    await this.owner(() => this.start(id, trigger, text(input, 16_000, true), retryOf))
+  }
+
+  private async start(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null, expectedVisit?: number): Promise<void> {
+    const { item, run, prompt, repository, history } = await this.transact((state) => {
+      const item = editable(state, id)
+      if (expectedVisit !== undefined) {
+        requireCondition(item.visit === expectedVisit && item.stage !== 'done' && state.roles[item.stage].auto &&
+          !state.runs.some(run => run.item === item.id && run.visit === item.visit), 'invalid', 'Automatic dispatch is no longer applicable.')
+      }
+      const repository = repositoryAt(state, item.repo)
+      return { item, repository, ...reserve(state, item, trigger, input, retryOf), history: state.runs.filter(run => run.item === id) }
+    })
+    const task = this.complete(repository, item, run, prompt, history)
+    this.tasks.add(task)
+    void task.then(() => { this.tasks.delete(task); this.pump() }, (error) => {
+      this.tasks.delete(task)
+      if (!this.lifetime.signal.aborted) this.ctx.logger.error('requirements-pipeline: could not record invocation result', error)
+    })
+  }
+
+  private async complete(repository: Repository, item: PipelineState['requirements'][number], run: Run, prompt: string, history: Run[]): Promise<void> {
+    let result: Pick<Run, 'status' | 'outcome' | 'result'>
+    try {
+      result = await executeRole(this.ctx, repository, item, run, prompt, history, this.lifetime.signal)
+    } catch (error) {
+      if (this.lifetime.signal.aborted) return
+      this.ctx.logger.error(`requirements-pipeline: invocation ${run.id} failed`, error)
+      result = { status: 'failed', outcome: 'executionFailed', result: '' }
+    }
+    await this.transact((state) => {
+      const saved = state.runs.find(entry => entry.id === run.id)
+      requireCondition(saved, 'missing', 'The reserved invocation record is missing.')
+      Object.assign(saved, result, { ended: Date.now() })
+      if (result.status === 'success' && run.trigger === 'run' && state.roles[run.stage].auto) {
+        advance(state, editable(state, item.id))
+      }
+    })
+  }
+
+  private pump(): void {
+    if (this.storageFailure || this.lifetime.signal.aborted) return
+    if (this.pumping) {
+      this.repump = true
+      return
+    }
+    this.pumping = true
+    const task = this.dispatchAutomatic()
+    this.tasks.add(task)
+    const settle = () => {
+      this.tasks.delete(task)
+      this.pumping = false
+      if (this.repump) {
+        this.repump = false
+        this.pump()
+      }
+    }
+    void task.then(settle, (error) => {
+      settle()
+      if (!this.lifetime.signal.aborted) this.ctx.logger.error('requirements-pipeline: automatic dispatch failed', error)
+    })
+  }
+
+  private async dispatchAutomatic(): Promise<void> {
+    const candidates = this.state.requirements.filter(item => item.stage !== 'done' && this.state.roles[item.stage].auto &&
+      !item.block && item.tasks.length && !this.state.runs.some(run => (run.item === item.id && run.visit === item.visit) ||
+        (run.repo === item.repo && run.status === 'running')))
+    for (const item of candidates) {
+      try { await this.start(item.id, 'run', '', null, item.visit) }
+      catch (error) {
+        if (!(error instanceof PipelineError) || !['invalid', 'running', 'blocked', 'missing'].includes(error.reason)) throw error
+      }
+    }
+  }
+}

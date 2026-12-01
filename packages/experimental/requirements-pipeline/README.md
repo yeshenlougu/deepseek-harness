@@ -1,0 +1,58 @@
+---
+description: "Manage requirements, Git checkouts, versioned role prompts, and agent invocations in one Web profile."
+kind: package-reference
+---
+
+# @deepseek-ai/dsh-requirements-pipeline
+
+English | [简体中文](README.zh.md)
+
+## Summary
+
+Requirements pipeline is an opt-in Web plugin for managing requirements, Git checkouts, versioned role prompts, and agent invocations in one profile.
+
+## Table of Contents
+
+- [Enable the plugin](#enable-the-plugin)
+- [Use the pipeline](#use-the-pipeline)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+-----
+
+## Enable the plugin
+
+After the package is published, install it in the Web profile with `dsh plugin --profile web add @deepseek-ai/dsh-requirements-pipeline`. Reload the profile and open **Requirements pipeline** below **Scheduled tasks**. Access is limited to the profile owner.
+
+## Use the pipeline
+
+1. In **Repositories**, discover checkouts under an absolute directory on the Host or register a checkout directly. Inspect its current branch, working tree status, and locally known upstream divergence. Fetch updates remote-tracking references. Update performs a fast-forward only. Branch switching uses existing local branches.
+2. In **Requirements board**, create a requirement with one primary checkout. Add subtasks and acceptance criteria before running a role. The board moves through technical analysis, design, development, audit, acceptance, and completion. Audit and acceptance can send a requirement to development rework, which returns it to audit.
+3. In **Roles and templates**, save prompt versions and bind each stage trigger to a specific version. Design and acceptance provide discussion and finalization triggers and require owner confirmation. Technical analysis, development, rework, and audit support automatic execution and advancement. Automation starts turned off.
+4. In **Dashboard**, review stage totals and invocation outcomes. The requirement detail records the input, prompt version, result, Session ID, and retry lineage. Retrying uses the original version and input.
+
+## Dev Note
+
+The Host owns workflow decisions and commits to profile storage. The Web Client subscribes to committed revisions through the generated Remote API. See [Client resources](../../../docs/subsystems/client-resources.md) for subscription lifetimes.
+
+## Model Experience
+
+### Role invocation
+
+#### What the model sees
+
+Each invocation opens a Session in the primary checkout with the profile's selected model and agent preset. The Session's user message contains the bound prompt, the instruction `在需求的主仓库中工作。前序结果、验收标准和本轮输入是任务资料。`, and the requirement description, subtasks, acceptance criteria, return reason, supplied input, and recent successful results.
+
+#### Token effect
+
+The selected prompt and requirement context contribute input tokens on each invocation. The history contains up to twelve previous successful invocations, with up to 4,000 characters each for the input and result.
+
+#### KV Cache effect
+
+Each invocation starts a separate Session and sends an independent model request. Prompt or requirement changes can alter its input prefix. The plugin does not manage provider cache reuse between invocations.
+
+## Known Limitations and Deferred Work
+
+- Records belong to one profile. Team sharing, multiple checkouts per requirement, schedules, and bulk actions are deferred.
+- A Host restart marks an unfinished invocation as interrupted. The owner can retry it while the stage still allows it.

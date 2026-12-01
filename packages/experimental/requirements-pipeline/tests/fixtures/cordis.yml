@@ -1,0 +1,32 @@
+- id: typert
+  name: '../../../../typert/registry/lib/index.js'
+- name: '../../../../typert/loader/lib/index.js'
+- name: '../../../../api/remote-access/lib/index.js'
+- name: '../../../../api/gateway/lib/index.js'
+- name: '../../../../storage/storage/lib/index.js'
+- name: '../../../../storage/storage-json/lib/index.js'
+  config:
+    root: !!js process.env.DSH_PIPELINE_TEST_STORAGE
+- name: '../../../../llm/llm/lib/index.js'
+- name: '../../../../core/session/lib/index.js'
+- name: '../../../../session/session-projection/lib/index.js'
+- name: '../../../../core/system-prompt/lib/index.js'
+- name: '../../../../core/tools/lib/index.js'
+- name: '../../../../core/tool-executor-native/lib/index.js'
+- name: '../../../../core/agent/lib/index.js'
+- name: '../../../../core/agent-loop/lib/index.js'
+  config:
+    agents: []
+- name: '../../../../core/agent-default-model/lib/index.js'
+  config:
+    provider: fixture
+    model: fixture
+- name: '../../../../preset/agent-preset-registry/lib/index.js'
+  config:
+    default: fixture
+- name: '../../../../preset/agent-preset/lib/index.js'
+  config:
+    id: fixture
+    plugins: []
+- id: requirements-pipeline
+  name: '@deepseek-ai/dsh-requirements-pipeline'
