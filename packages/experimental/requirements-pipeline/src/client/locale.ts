@@ -1,4 +1,6 @@
+/** Namespace for requirements pipeline UI messages. */
 export const NS = 'requirementsPipeline'
+/** Simplified Chinese messages and canonical translation keys. */
 export const zh = {
   board: '需求看板', roles: '角色与模板', repositories: '仓库管理', dashboard: '仪表盘', panel: '需求管道',
   analysis: '技术分析', design: '设计', development: '开发', audit: '审计', acceptance: '验收', done: '已完成', rework: '开发返工',
@@ -18,7 +20,9 @@ export const zh = {
   automationFor: '{stage}自动执行并推进', autoOn: '自动执行并推进', autoOff: '手动执行',
   criteria: '子任务与验收标准', criteriaRequired: '添加子任务和验收标准后才能执行。', milestoneActions: '阻塞与返工',
 } as const
+/** Message keys shared by the supported locales. */
 export type Key = keyof typeof zh
+/** English messages for every requirements pipeline key. */
 export const en: Record<Key, string> = {
   board: 'Requirements board', roles: 'Roles and templates', repositories: 'Repositories', dashboard: 'Dashboard', panel: 'Requirements pipeline',
   analysis: 'Technical analysis', design: 'Design', development: 'Development', audit: 'Audit', acceptance: 'Acceptance', done: 'Done', rework: 'Development rework',

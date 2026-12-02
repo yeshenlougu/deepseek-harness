@@ -16,6 +16,7 @@ export class PipelineError extends HarnessError {
  * @param condition - Required condition.
  * @param reason - Recovery category.
  * @param message - Diagnostic for the failed condition.
+ * @returns No value. On return, TypeScript narrows `condition` to a truthy value.
  */
 export function requireCondition(condition: unknown, reason: PipelineError['reason'], message: string): asserts condition {
   if (!condition) throw new PipelineError(reason, message)

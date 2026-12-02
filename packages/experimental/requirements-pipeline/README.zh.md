@@ -37,7 +37,7 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
-Host 负责流程决策并提交到配置存储。Web Client 通过生成的 Remote API 订阅已提交的修订。订阅生命周期见 [Client 资源](../../../docs/subsystems/client-resources.zh.md)。
+Host 负责流程决策并提交到配置存储。Web Client 通过生成的 Remote API 订阅已提交的修订。接口和订阅生命周期见[需求管道 API](../../../docs/subsystems/requirements-pipeline.zh.md)与 [Client 资源](../../../docs/subsystems/client-resources.zh.md)。
 
 <a id="model-experience"></a>
 ## 模型体验

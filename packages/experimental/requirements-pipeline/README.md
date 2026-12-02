@@ -34,7 +34,7 @@ After the package is published, install it in the Web profile with `dsh plugin -
 
 ## Dev Note
 
-The Host owns workflow decisions and commits to profile storage. The Web Client subscribes to committed revisions through the generated Remote API. See [Client resources](../../../docs/subsystems/client-resources.md) for subscription lifetimes.
+The Host owns workflow decisions and commits to profile storage. The Web Client subscribes to committed revisions through the generated Remote API. See the [requirements pipeline API](../../../docs/subsystems/requirements-pipeline.md) and [Client resources](../../../docs/subsystems/client-resources.md) for subscription lifetimes.
 
 ## Model Experience
 
