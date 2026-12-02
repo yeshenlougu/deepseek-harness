@@ -2,15 +2,16 @@ import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { Context } from '@deepseek-ai/cordis'
+import { automaticMilestones, primaryMilestones } from '../milestones.ts'
 import type { ActiveStage, PipelineState, RepositoryStatus, Requirement, Run, Stage, Trigger } from '../types.ts'
 import type { Key, NS } from './locale.ts'
 import styles from './page.module.css'
 
-const stages: readonly Stage[] = ['analysis', 'design', 'development', 'audit', 'acceptance', 'done', 'rework']
+const stages: readonly Stage[] = [...primaryMilestones, 'rework']
+const timeline: readonly Stage[] = ['analysis', 'design', 'development', 'rework', 'audit', 'acceptance', 'done']
 const tabs = ['board', 'roles', 'repositories', 'dashboard'] as const
 const triggers: readonly Trigger[] = ['run', 'chat', 'finalize']
-const automatic: readonly Stage[] = ['analysis', 'development', 'rework', 'audit']
-type Commands = Pick<Context['remote']['requirementsPipeline'], 'create' | 'addCriterion' | 'block' | 'confirm' | 'sendBack' | 'saveTemplate' | 'bindRole' | 'invoke' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
+type Commands = Pick<Context['remote']['requirementsPipeline'], 'create' | 'addCriterion' | 'block' | 'confirm' | 'sendBack' | 'setMilestoneAutomation' | 'saveTemplate' | 'bindRole' | 'invoke' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
 type T = (key: Key, params?: Record<string, string | number>) => string
 type Reply<T> = { ok: true; value: T } | { ok: false; error: { message: string; details?: unknown } }
 type Action = <T>(call: () => Promise<Reply<T>>, succeeded?: (value: T) => void) => void
@@ -45,50 +46,121 @@ function History({ runs, t, retry }: { runs: Run[]; t: T; retry?: (run: Run) => 
   </details>)}</div>
 }
 
-function RequirementDetail({ item, state, t, commands, action, busy }: View & { item: Requirement }) {
+function CurrentMilestone({ item, role, latest, running, t, commands, action, busy }: Pick<View, 't' | 'commands' | 'action' | 'busy'> & {
+  item: Requirement
+  role: PipelineState['roles'][ActiveStage]
+  latest: Run | undefined
+  running: boolean
+}) {
   const [input, setInput] = useState('')
   const [reason, setReason] = useState('')
-  const runs = state.runs.filter(run => run.item === item.id)
-  const role = item.stage === 'done' ? undefined : state.roles[item.stage]
-  const running = runs.some(run => run.status === 'running')
-  const latest = runs.findLast(run => run.visit === item.visit)
-  return <section className={styles.card}>
-    <h2>{item.title}</h2>
-    <p>{t(item.stage)} · {state.repositories.find(repo => repo.id === item.repo)?.path}</p>
-    {item.description && <p className={styles.output}>{item.description}</p>}
-    {item.block && <p role="status">{t('blocked')} · {item.block}</p>}
-    {item.feedback && <p>{t('back')} · {item.feedback}</p>}
-    <h3>{t('criterion')}</h3>
-    <ul>{item.tasks.map(task => <li key={task.title + '\u0000' + task.criteria}><strong>{task.title}</strong> · {task.criteria}</li>)}</ul>
-    {role && <fieldset disabled={busy || running} className={styles.stack}>
-      <form className={styles.row} onSubmit={event => submit(event, (data, reset) => action(() => commands.addCriterion(item.id, field(data, 'title'), field(data, 'criteria')), reset))}>
-        <label>{t('subtask')}<input name="title" required /></label><label>{t('criterion')}<input name="criteria" required /></label><button>{t('add')}</button>
-      </form>
-      <label>{t('input')}<textarea value={input} onChange={event => setInput(event.target.value)} /></label>
+  const terminal = role.calls.finalize ? 'finalize' : 'run'
+  return <div className={styles.currentActions}>
+    {item.block && <p role="status" className={styles.problem}>{item.block}</p>}
+    {item.feedback && item.stage === 'rework' && <p>{t('back')} · {item.feedback}</p>}
+    {!item.tasks.length && <p className={styles.muted}>{t('criteriaRequired')}</p>}
+    <fieldset disabled={busy || running} className={styles.stack}>
+      <label>{t('input')}<textarea value={input} onChange={event => setInput(event.target.value)} rows={2} /></label>
       <div className={styles.row}>
         {triggers.filter(trigger => role.calls[trigger]).map(trigger => <button type="button" key={trigger} disabled={!!item.block || !item.tasks.length} onClick={() => action(() => commands.invoke(item.id, trigger, input, null), () => setInput(''))}>{t(trigger)}</button>)}
-        <button type="button" disabled={!!item.block || latest?.status !== 'success' || latest.trigger !== (role.calls.finalize ? 'finalize' : 'run')} onClick={() => action(() => commands.confirm(item.id))}>{t('confirm')}</button>
+        <button type="button" className={styles.primaryButton} disabled={!!item.block || latest?.status !== 'success' || latest.trigger !== terminal} onClick={() => action(() => commands.confirm(item.id))}>{t('confirm')}</button>
       </div>
-      <div className={styles.row}>
-        <label>{t('reason')}<input value={reason} onChange={event => setReason(event.target.value)} /></label>
-        <button type="button" disabled={!item.block && !reason.trim()} onClick={() => action(() => commands.block(item.id, item.block ? null : reason), () => setReason(''))}>{t(item.block ? 'unblock' : 'block')}</button>
-        {(item.stage === 'audit' || item.stage === 'acceptance') && <button type="button" disabled={!reason.trim()} onClick={() => action(() => commands.sendBack(item.id, reason), () => setReason(''))}>{t('back')}</button>}
-      </div>
-    </fieldset>}
-    <h3>{t('history')}</h3>
-    <History runs={runs} t={t} retry={run => role && run.visit === item.visit && run.status !== 'running' && run.status !== 'success' &&
-      <button disabled={busy || running || !!item.block} onClick={() => action(() => commands.invoke(item.id, run.trigger, '', run.id))}>{t('retry')}</button>} />
-  </section>
+      <details className={styles.secondaryActions}>
+        <summary>{t('milestoneActions')}</summary>
+        <div className={styles.row}>
+          <label>{t('reason')}<input value={reason} onChange={event => setReason(event.target.value)} /></label>
+          <button type="button" disabled={!item.block && !reason.trim()} onClick={() => action(() => commands.block(item.id, item.block ? null : reason), () => setReason(''))}>{t(item.block ? 'unblock' : 'block')}</button>
+          {(item.stage === 'audit' || item.stage === 'acceptance') && <button type="button" disabled={!!item.block || !reason.trim()} onClick={() => action(() => commands.sendBack(item.id, reason), () => setReason(''))}>{t('back')}</button>}
+        </div>
+      </details>
+    </fieldset>
+  </div>
+}
+
+function RequirementDetail({ item, state, t, commands, action, busy }: View & { item: Requirement }) {
+  const runs = state.runs.filter(run => run.item === item.id)
+  const role = item.stage === 'done' ? undefined : state.roles[item.stage]
+  const latest = runs.findLast(run => run.visit === item.visit)
+  const running = latest?.status === 'running'
+  const currentIndex = item.stage === 'rework' ? primaryMilestones.indexOf('audit') : primaryMilestones.indexOf(item.stage)
+  const completed = item.stage === 'done' ? primaryMilestones.length : currentIndex
+  const currentStatus: Key = item.block ? 'blocked' : running ? 'running' : latest?.status === 'success'
+    ? (latest.trigger === (role?.calls.finalize ? 'finalize' : 'run') ? 'awaitingConfirmation' : 'inProgress')
+    : latest?.status === 'failed' ? 'runFailed' : latest?.status ?? 'inProgress'
+  return <article className={styles.detail}>
+    <header className={styles.detailHeader}>
+      <h2>{item.title}</h2>
+      <p className={styles.repositoryPath}>{state.repositories.find(repo => repo.id === item.repo)?.path}</p>
+      {item.description && <p className={styles.output}>{item.description}</p>}
+    </header>
+    <details className={styles.card} open={!item.tasks.length && !!role}>
+      <summary>{t('criteria')} <span className={styles.muted}>({item.tasks.length})</span></summary>
+      {item.tasks.length > 0 && <ul className={styles.criteria}>
+        {item.tasks.map((task, index) => <li key={index}><strong>{task.title}</strong> · {task.criteria}</li>)}
+      </ul>}
+      {role && <form onSubmit={event => submit(event, (data, reset) => action(() => commands.addCriterion(item.id, field(data, 'title'), field(data, 'criteria')), reset))}>
+        <fieldset disabled={busy || running} className={styles.row}>
+          <label>{t('subtask')}<input name="title" required /></label><label>{t('criterion')}<input name="criteria" required /></label><button>{t('add')}</button>
+        </fieldset>
+      </form>}
+    </details>
+    <section className={styles.milestones} aria-label={t('milestones')}>
+      <header className={styles.milestoneHeader}>
+        <h3>{t('milestones')}</h3>
+        <span className={styles.progressCount}>{t('milestoneCount', { completed, total: primaryMilestones.length })}</span>
+      </header>
+      <ol className={styles.timeline}>
+        {timeline.map((stage) => {
+          const active = stage === item.stage && stage !== 'done'
+          const done = stage === 'rework'
+            ? !!item.feedback && item.stage !== 'rework'
+            : primaryMilestones.indexOf(stage) < completed
+          const status = active ? 'current' : done ? 'complete' : stage === 'rework' ? 'optional' : 'pending'
+          const automationStage = automaticMilestones.find(entry => entry === stage)
+          const auto = automationStage !== undefined && item.automaticMilestones.includes(automationStage)
+          const manualGate = stage === 'design' || stage === 'acceptance'
+          return <li key={stage} className={styles.milestone} data-phase={status} aria-current={active ? 'step' : undefined}>
+            <span className={styles.marker} aria-hidden="true" />
+            <div className={styles.milestoneBody}>
+              <div className={styles.milestoneRow}>
+                <div className={styles.milestoneIdentity}>
+                  <h4>{t(stage === 'done' ? 'completion' : stage)}</h4>
+                  <span className={styles.milestoneStatus} data-problem={active && (currentStatus === 'blocked' || currentStatus === 'runFailed' || currentStatus === 'interrupted') ? true : undefined}>{t(active ? currentStatus : status)}</span>
+                </div>
+                {automationStage !== undefined && <button type="button" className={styles.automation} aria-label={t('automationFor', { stage: t(stage) })} aria-pressed={auto}
+                  disabled={item.stage === 'done'} aria-disabled={busy || undefined} onClick={() => { if (!busy) action(() => commands.setMilestoneAutomation(item.id, automationStage, !auto)) }}>
+                  <span className={styles.switchTrack} aria-hidden="true" />{t(auto ? 'autoOn' : 'autoOff')}
+                </button>}
+                {manualGate && <span className={styles.muted}>{t('manualGate')}</span>}
+              </div>
+              {active && role && <CurrentMilestone key={item.visit} {...{ item, role, latest, running, t, commands, action, busy }} />}
+            </div>
+          </li>
+        })}
+      </ol>
+    </section>
+    <details className={styles.card}>
+      <summary>{t('history')} <span className={styles.muted}>({runs.length})</span></summary>
+      <History runs={runs} t={t} retry={run => role && run.visit === item.visit && run.status !== 'running' && run.status !== 'success' &&
+        <button type="button" disabled={busy || running || !!item.block} onClick={() => action(() => commands.invoke(item.id, run.trigger, '', run.id))}>{t('retry')}</button>} />
+    </details>
+  </article>
 }
 
 function Board(view: View) {
   const { state, t, commands, action, busy } = view
-  const [selected, setSelected] = useState<string>()
-  const item = state.requirements.find(entry => entry.id === selected)
-  return <>
-    {state.repositories.length ? <form className={styles.card} onSubmit={event => submit(event, (data, reset) => {
+  const [selected, setSelected] = useState<Requirement['id']>()
+  const [creating, setCreating] = useState(false)
+  const item = state.requirements.find(entry => entry.id === selected) ?? state.requirements.at(-1)
+  const activeCount = state.requirements.filter(entry => entry.stage !== 'done').length
+  return <section className={styles.board}>
+    <header className={styles.boardHeader}>
+      <div><h2>{t('board')}</h2><p>{t('requirementCount', { active: activeCount, completed: state.requirements.length - activeCount })}</p></div>
+      {state.repositories.length > 0 && <button type="button" aria-expanded={creating} className={styles.primaryButton} onClick={() => setCreating(value => !value)}>{t('create')}</button>}
+    </header>
+    {creating && state.repositories.length > 0 && <form className={styles.card} onSubmit={event => submit(event, (data, reset) => {
       const repo = state.repositories.find(entry => entry.id === field(data, 'repo'))
-      if (repo) action(() => commands.create(field(data, 'title'), field(data, 'description'), repo.id), reset)
+      if (repo) action(() => commands.create(field(data, 'title'), field(data, 'description'), repo.id), () => { reset(); setSelected(undefined); setCreating(false) })
     })}>
       <fieldset disabled={busy} className={styles.row}>
         <label>{t('title')}<input name="title" required /></label>
@@ -96,16 +168,19 @@ function Board(view: View) {
         <label>{t('repository')}<select name="repo" required defaultValue=""><option value="">{t('select')}</option>{state.repositories.map(repo => <option value={repo.id} key={repo.id}>{repo.path}</option>)}</select></label>
         <button>{t('create')}</button>
       </fieldset>
-    </form> : <p>{t('noRepositories')}</p>}
-    <div className={styles.board}>{stages.map((stage) => {
-      const items = state.requirements.filter(entry => entry.stage === stage)
-      return <section key={stage} className={styles.column}>
-        <h2>{t(stage)} <span>{items.length}</span></h2>
-        {items.length ? items.map(entry => <button type="button" className={styles.item} key={entry.id} aria-pressed={selected === entry.id} onClick={() => setSelected(entry.id)}>{entry.title}{entry.block && <small>{t('blocked')}</small>}</button>) : <p>{t('empty')}</p>}
+    </form>}
+    {item ? <div className={styles.boardLayout}>
+      <section className={styles.queue} aria-label={t('requirements')}>
+        <h3>{t('requirements')}</h3>
+        <ul>{state.requirements.slice().reverse().map(entry => <li key={entry.id}>
+          <button type="button" className={styles.item} aria-pressed={item.id === entry.id} onClick={() => setSelected(entry.id)}>
+            <strong>{entry.title}</strong><small>{t(entry.stage)}{entry.block && ` · ${t('blocked')}`}</small>
+          </button>
+        </li>)}</ul>
       </section>
-    })}</div>
-    {item && <RequirementDetail key={item.id} {...view} item={item} />}
-  </>
+      <RequirementDetail key={item.id} {...view} item={item} />
+    </div> : <div className={styles.empty}><h3>{t('empty')}</h3><p>{t(state.repositories.length ? 'emptyHint' : 'noRepositories')}</p></div>}
+  </section>
 }
 
 function Roles({ state, t, commands, action, busy }: View) {
@@ -125,16 +200,15 @@ function Roles({ state, t, commands, action, busy }: View) {
         const role = state.roles[stage]
         const binding = role.calls[trigger]
         if (!binding) return null
-        return <form key={`${trigger}:${binding.template}:${binding.version}:${role.auto}`} onSubmit={event => submit(event, (data) => {
+        return <form key={`${trigger}:${binding.template}:${binding.version}`} onSubmit={event => submit(event, (data) => {
           const selected = state.templates.flatMap(entry => entry.versions.map(version => ({ template: entry.id, version: version.version }))).find(value => JSON.stringify(value) === field(data, 'binding'))
-          if (selected) action(() => commands.bindRole(stage, trigger, selected, data.has('auto')))
+          if (selected) action(() => commands.bindRole(stage, trigger, selected))
         })}>
           <fieldset disabled={busy} className={styles.stack}>
             <label>{t(trigger)}<select name="binding" defaultValue={JSON.stringify(binding)}>{state.templates.flatMap(entry => entry.versions.map((version) => {
               const option = JSON.stringify({ template: entry.id, version: version.version })
               return <option value={option} key={option}>{entry.id} · v{version.version}</option>
             }))}</select></label>
-            {automatic.includes(stage) && <label className={styles.row}><input type="checkbox" name="auto" defaultChecked={role.auto} />{t('auto')}</label>}
             <button>{t('bind')}</button>
           </fieldset>
         </form>

@@ -38,7 +38,8 @@ function register(ctx: Context): void {
     name: 'main', key: id, locale: NS,
     inject: () => ({ commands: {
       create: api.create, addCriterion: api.addCriterion, block: api.block, confirm: api.confirm,
-      sendBack: api.sendBack, saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
+      sendBack: api.sendBack, setMilestoneAutomation: api.setMilestoneAutomation,
+      saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
       discover: api.discover, register: api.register, inspect: api.inspect, fetch: api.fetch, change: api.change,
     } }),
   }, PipelinePage))

@@ -28,8 +28,8 @@ After the package is published, install it in the Web profile with `dsh plugin -
 ## Use the pipeline
 
 1. In **Repositories**, discover checkouts under an absolute directory on the Host or register a checkout directly. Inspect its current branch, working tree status, and locally known upstream divergence. Fetch updates remote-tracking references. Update performs a fast-forward only. Branch switching uses existing local branches.
-2. In **Requirements board**, create a requirement with one primary checkout. Add subtasks and acceptance criteria before running a role. The board moves through technical analysis, design, development, audit, acceptance, and completion. Audit and acceptance can send a requirement to development rework, which returns it to audit.
-3. In **Roles and templates**, save prompt versions and bind each stage trigger to a specific version. Design and acceptance provide discussion and finalization triggers and require owner confirmation. Technical analysis, development, rework, and audit support automatic execution and advancement. Automation starts turned off.
+2. In **Requirements board**, create a requirement with one primary checkout and add subtasks and acceptance criteria. Select the requirement to track its milestones from technical analysis through design, development, audit, acceptance, and completion. Audit and acceptance can send a requirement to development rework, which returns it to audit.
+3. On a requirement’s milestone, turn on automatic execution and advancement for technical analysis, development, audit, or rework. New requirements start in manual mode. An unsuccessful run stops at its milestone and can be retried. Turning automation off during a run lets the run finish and leaves advancement for the owner to confirm. Design and acceptance always require finalization and owner confirmation. Use **Roles and templates** to bind each trigger to a specific prompt version.
 4. In **Dashboard**, review stage totals and invocation outcomes. The requirement detail records the input, prompt version, result, Session ID, and retry lineage. Retrying uses the original version and input.
 
 ## Dev Note

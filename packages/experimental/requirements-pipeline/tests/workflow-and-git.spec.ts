@@ -15,7 +15,7 @@ it('requires a terminal role result, serializes a checkout, and pins retries acr
   state.repositories.push({ id: repo, path: process.cwd() })
   const item: Requirement = {
     id: randomUUID() as RequirementId, title: 'Example', description: 'Example requirement', repo,
-    tasks: [{ title: 'Observe behavior', criteria: 'Behavior is observable' }], stage: 'analysis', visit: 1, block: '', feedback: '',
+    tasks: [{ title: 'Observe behavior', criteria: 'Behavior is observable' }], stage: 'analysis', visit: 1, block: '', feedback: '', automaticMilestones: [],
   }
   state.requirements.push(item)
   const first = reserve(state, item, 'run', 'Original input', null)
@@ -37,6 +37,27 @@ it('requires a terminal role result, serializes a checkout, and pins retries acr
   expect(item.stage).toBe('development')
   expect(stateSchema.parse(JSON.parse(JSON.stringify(state)))).toEqual(state)
   expect(stateSchema.safeParse({ ...state, roles: {} }).success).toBe(false)
+})
+
+it('inherits enabled legacy roles only for requirements without milestone settings', () => {
+  const state = initialState()
+  const legacy = {
+    id: randomUUID() as RequirementId, title: 'Existing requirement', description: '', repo: randomUUID() as RepositoryId,
+    tasks: [], stage: 'analysis', visit: 1, block: '', feedback: '',
+  }
+  const migrated = stateSchema.parse({
+    ...state,
+    roles: {
+      ...state.roles,
+      analysis: { ...state.roles.analysis, auto: true },
+      design: { ...state.roles.design, auto: true },
+      rework: { ...state.roles.rework, auto: true },
+    },
+    requirements: [legacy, { ...legacy, id: randomUUID(), automaticMilestones: [] }],
+  })
+  expect(migrated.requirements.map(item => item.automaticMilestones)).toEqual([['analysis', 'rework'], []])
+  expect(migrated.roles).toEqual(state.roles)
+  expect(stateSchema.parse(migrated)).toEqual(migrated)
 })
 
 it('discovers a checkout and only switches a clean working tree to an existing local branch', async () => {

@@ -5,9 +5,10 @@ import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek
 import type { KvUnit } from '@deepseek-ai/dsh-storage'
 import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
 import { executeRole } from './execute.ts'
+import { automaticMilestones } from './milestones.ts'
 import { stateSchema } from './storage.ts'
-import { advance, automatic, editable, initialState, PipelineError, requireCondition, reserve } from './workflow.ts'
-import type { ActiveStage, Binding, PipelineState, Repository, RepositoryId, RepositoryStatus, RequirementId, Run, RunId, Trigger } from './types.ts'
+import { advance, editable, initialState, PipelineError, requireCondition, reserve } from './workflow.ts'
+import type { ActiveStage, AutomaticMilestone, Binding, PipelineState, Repository, RepositoryId, RepositoryStatus, RequirementId, Run, RunId, Trigger } from './types.ts'
 
 export type * from './types.ts'
 
@@ -251,7 +252,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async create(title: string, description: string, repo: RepositoryId): Promise<void> {
     await this.edit((state) => {
       repositoryAt(state, repo)
-      state.requirements.push({ id: randomUUID() as RequirementId, title: text(title, 200), description: text(description, 16_000), repo, tasks: [], stage: 'analysis', visit: 1, block: '', feedback: '' })
+      state.requirements.push({ id: randomUUID() as RequirementId, title: text(title, 200), description: text(description, 16_000, true), repo, tasks: [], automaticMilestones: [], stage: 'analysis', visit: 1, block: '', feedback: '' })
     })
   }
 
@@ -312,19 +313,31 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
-  /** Bind a role trigger to a version and set the role's execution mode.
+  /** Set automatic execution and advancement for one requirement milestone.
+   * @param id - Requirement to update.
+   * @param stage - Milestone to configure, including future visits.
+   * @param enabled - Whether to start an unattempted milestone and advance after a successful run.
+   */
+  @Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void> {
+    await this.edit((state) => {
+      const item = state.requirements.find(entry => entry.id === id)
+      requireCondition(item && item.stage !== 'done', 'missing', 'No editable requirement matches this ID.')
+      requireCondition(automaticMilestones.includes(stage), 'invalid', 'This milestone requires manual confirmation.')
+      item.automaticMilestones = automaticMilestones.filter(entry => entry === stage ? enabled : item.automaticMilestones.includes(entry))
+    })
+  }
+
+  /** Bind a role trigger to a prompt version.
    * @param stage - Stage whose role is configured.
    * @param trigger - Trigger to configure.
    * @param binding - Existing role-function version.
-   * @param auto - Whether this role starts and advances automatically.
    */
-  @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding, auto: boolean): Promise<void> {
+  @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void> {
     await this.edit((state) => {
       const role = Object.hasOwn(state.roles, stage) ? state.roles[stage] : undefined
-      requireCondition(role && Object.hasOwn(role.calls, trigger) && (!auto || automatic.includes(stage)), 'invalid', 'This role or execution mode is unavailable.')
+      requireCondition(role && Object.hasOwn(role.calls, trigger), 'invalid', 'This role trigger is unavailable.')
       requireCondition(state.templates.some(entry => entry.id === binding.template && entry.versions.some(version => version.version === binding.version)), 'invalid', 'Select an existing prompt version.')
       role.calls[trigger] = { ...binding }
-      role.auto = auto
     })
   }
 
@@ -342,7 +355,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     const { item, run, prompt, repository, history } = await this.transact((state) => {
       const item = editable(state, id)
       if (expectedVisit !== undefined) {
-        requireCondition(item.visit === expectedVisit && item.stage !== 'done' && state.roles[item.stage].auto &&
+        requireCondition(item.visit === expectedVisit && item.automaticMilestones.some(stage => stage === item.stage) &&
           !state.runs.some(run => run.item === item.id && run.visit === item.visit), 'invalid', 'Automatic dispatch is no longer applicable.')
       }
       const repository = repositoryAt(state, item.repo)
@@ -369,8 +382,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const saved = state.runs.find(entry => entry.id === run.id)
       requireCondition(saved, 'missing', 'The reserved invocation record is missing.')
       Object.assign(saved, result, { ended: Date.now() })
-      if (result.status === 'success' && run.trigger === 'run' && state.roles[run.stage].auto) {
-        advance(state, editable(state, item.id))
+      if (result.status === 'success' && run.trigger === 'run') {
+        const current = editable(state, item.id)
+        if (current.automaticMilestones.some(stage => stage === run.stage)) advance(state, current)
       }
     })
   }
@@ -399,7 +413,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   }
 
   private async dispatchAutomatic(): Promise<void> {
-    const candidates = this.state.requirements.filter(item => item.stage !== 'done' && this.state.roles[item.stage].auto &&
+    const candidates = this.state.requirements.filter(item => item.automaticMilestones.some(stage => stage === item.stage) &&
       !item.block && item.tasks.length && !this.state.runs.some(run => (run.item === item.id && run.visit === item.visit) ||
         (run.repo === item.repo && run.status === 'running')))
     for (const item of candidates) {

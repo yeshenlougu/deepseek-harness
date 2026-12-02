@@ -3,10 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { ActiveStage, PipelineState, Requirement, RequirementId, Run, RunId, Stage, Trigger } from './types.ts'
 
-/** Display order for the board and dashboard. */
-export const stages: readonly Stage[] = ['analysis', 'design', 'development', 'audit', 'acceptance', 'done', 'rework']
-/** Stages eligible for automatic execution and advancement. */
-export const automatic: readonly ActiveStage[] = ['analysis', 'development', 'rework', 'audit']
 const next: Record<ActiveStage, Stage> = { analysis: 'design', design: 'development', development: 'audit', rework: 'audit', audit: 'acceptance', acceptance: 'done' }
 
 /** Expected pipeline and checkout failures. */
@@ -32,12 +28,12 @@ export function initialState(): PipelineState {
   return {
     version: 1, revision: 0, requirements: [], repositories: [], runs: [],
     roles: {
-      analysis: { auto: false, calls: { run: { template: 'technical-analysis', version: 1 } } },
-      design: { auto: false, calls: { chat: { template: 'design-chat', version: 1 }, finalize: { template: 'design-finalize', version: 1 } } },
-      development: { auto: false, calls: { run: { template: 'development', version: 1 } } },
-      rework: { auto: false, calls: { run: { template: 'rework', version: 1 } } },
-      audit: { auto: false, calls: { run: { template: 'audit', version: 1 } } },
-      acceptance: { auto: false, calls: { chat: { template: 'acceptance-chat', version: 1 }, finalize: { template: 'acceptance-finalize', version: 1 } } },
+      analysis: { calls: { run: { template: 'technical-analysis', version: 1 } } },
+      design: { calls: { chat: { template: 'design-chat', version: 1 }, finalize: { template: 'design-finalize', version: 1 } } },
+      development: { calls: { run: { template: 'development', version: 1 } } },
+      rework: { calls: { run: { template: 'rework', version: 1 } } },
+      audit: { calls: { run: { template: 'audit', version: 1 } } },
+      acceptance: { calls: { chat: { template: 'acceptance-chat', version: 1 }, finalize: { template: 'acceptance-finalize', version: 1 } } },
     },
     templates: ([
       ['technical-analysis', '分析需求的可行性、影响范围、依赖、风险和待确认问题。结合子任务与验收标准说明依据。'],

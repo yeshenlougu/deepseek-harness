@@ -1,5 +1,6 @@
 /** Validation for profile data loaded from local storage. */
 import { z } from 'zod'
+import { automaticMilestones } from './milestones.ts'
 import type { PipelineState, RepositoryId, RequirementId, RunId } from './types.ts'
 
 const requirementId = z.uuid().transform(id => id as RequirementId)
@@ -9,7 +10,8 @@ const active = z.enum(['analysis', 'design', 'development', 'audit', 'acceptance
 const trigger = z.enum(['run', 'chat', 'finalize'])
 const version = z.int().positive()
 const binding = z.object({ template: z.string(), version })
-const role = z.object({ auto: z.boolean(), calls: z.partialRecord(trigger, binding) })
+const role = z.object({ auto: z.boolean().optional(), calls: z.partialRecord(trigger, binding) })
+const enabledMilestones = z.array(z.enum(automaticMilestones))
 
 /** Durable version-one workflow records. */
 export const stateSchema: z.ZodType<PipelineState> = z.object({
@@ -17,7 +19,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
   requirements: z.array(z.object({
     id: requirementId, title: z.string(), description: z.string(), repo: repositoryId,
     tasks: z.array(z.object({ title: z.string(), criteria: z.string() })), stage: active.or(z.literal('done')),
-    visit: version, block: z.string(), feedback: z.string(),
+    visit: version, block: z.string(), feedback: z.string(), automaticMilestones: enabledMilestones.optional(),
   })),
   repositories: z.array(z.object({ id: repositoryId, path: z.string() })),
   runs: z.array(binding.extend({
@@ -27,4 +29,18 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
   })),
   roles: z.record(active, role),
   templates: z.array(z.object({ id: z.string(), versions: z.array(z.object({ version, prompt: z.string() })) })),
+}).transform(({ requirements, roles, ...state }): PipelineState => {
+  const inherited = automaticMilestones.filter(stage => roles[stage].auto === true)
+  return {
+    ...state,
+    requirements: requirements.map(item => ({ ...item, automaticMilestones: item.automaticMilestones ?? [...inherited] })),
+    roles: {
+      analysis: { calls: roles.analysis.calls },
+      design: { calls: roles.design.calls },
+      development: { calls: roles.development.calls },
+      audit: { calls: roles.audit.calls },
+      acceptance: { calls: roles.acceptance.calls },
+      rework: { calls: roles.rework.calls },
+    },
+  }
 })
