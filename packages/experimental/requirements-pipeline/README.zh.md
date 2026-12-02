@@ -1,6 +1,6 @@
 ---
 description: "在一个 Web 配置中管理需求、Git 工作副本、角色提示词版本和 Agent 调用记录。"
-kind: package-reference
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-requirements-pipeline

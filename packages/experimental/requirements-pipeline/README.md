@@ -1,11 +1,11 @@
 ---
 description: "Manage requirements, Git checkouts, versioned role prompts, and agent invocations in one Web profile."
-kind: package-reference
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-requirements-pipeline
 
-English | [简体中文](README.zh.md)
+English | [中文](README.zh.md)
 
 ## Summary
 
