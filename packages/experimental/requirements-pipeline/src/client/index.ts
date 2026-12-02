@@ -1,10 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import remote from '@deepseek-ai/dsh-requirements-pipeline/remote'
 import type { PipelineState } from '../types.ts'
 import { en, NS, zh } from './locale.ts'
@@ -19,7 +22,10 @@ export const inject = ['remote']
 
 function register(ctx: Context): void {
   const api = ctx.remote.requirementsPipeline
+  const sessions = ctx.get('sessions') as ISessions
   const t = ctx.locale.bind(NS)
+  const lifetime = new AbortController()
+  ctx.effect(() => () => { lifetime.abort() }, 'requirements pipeline navigation')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'requirements pipeline locale')
   ctx.effect(() => ctx.resources.register({
     protocol: 'requirements-pipeline',
@@ -37,10 +43,18 @@ function register(ctx: Context): void {
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: id, locale: NS,
     inject: () => ({ commands: {
-      create: api.create, addCriterion: api.addCriterion, block: api.block, confirm: api.confirm,
-      sendBack: api.sendBack, setMilestoneAutomation: api.setMilestoneAutomation,
-      saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
+      createMilestone: api.createMilestone, setRepositories: api.setRepositories,
+      setStageAutomatic: api.setStageAutomatic, setMilestoneAutomation: api.setMilestoneAutomation,
+      setPriority: api.setPriority, setAutoExcluded: api.setAutoExcluded,
+      addCriterion: api.addCriterion, block: api.block, confirm: api.confirm,
+      sendBack: api.sendBack, saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
       discover: api.discover, register: api.register, inspect: api.inspect, fetch: api.fetch, change: api.change,
+      openSession: async (id: string) => {
+        const sessionId = id as SessionId
+        if (sessions.list.getSnapshot().byId[sessionId] === undefined) await sessions.refresh()
+        lifetime.signal.throwIfAborted()
+        ctx.uiWorkspace.openSession(sessionId)
+      },
     } }),
   }, PipelinePage))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
@@ -54,7 +68,7 @@ function register(ctx: Context): void {
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const unmount = await ctx.remote.$mount(remote)
-  const ui = ctx.inject(['remote.requirementsPipeline', 'locale', 'slots', 'resources'], register)
+  const ui = ctx.inject(['remote.requirementsPipeline', 'locale', 'slots', 'resources', 'sessions', 'uiWorkspace'], register)
   try {
     await ui
   } catch (error) {

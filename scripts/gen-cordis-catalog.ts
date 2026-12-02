@@ -356,6 +356,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   ActiveStage: 'requirements-pipeline.md',
   AutomaticMilestone: 'requirements-pipeline.md',
   Binding: 'requirements-pipeline.md',
+  Criterion: 'requirements-pipeline.md',
+  Priority: 'requirements-pipeline.md',
   PipelineState: 'requirements-pipeline.md',
   RepositoryId: 'requirements-pipeline.md',
   RepositoryStatus: 'requirements-pipeline.md',

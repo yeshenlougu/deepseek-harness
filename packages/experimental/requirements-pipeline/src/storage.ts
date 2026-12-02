@@ -16,10 +16,16 @@ const enabledMilestones = z.array(z.enum(automaticMilestones))
 /** Durable version-one workflow records. */
 export const stateSchema: z.ZodType<PipelineState> = z.object({
   version: z.literal(1), revision: z.int().nonnegative(),
+  stageAutomation: enabledMilestones.optional(),
   requirements: z.array(z.object({
-    id: requirementId, title: z.string(), description: z.string(), repo: repositoryId,
+    id: requirementId, title: z.string(), description: z.string(), repo: repositoryId.nullable(),
+    relatedRepos: z.array(repositoryId).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+    autoExcluded: z.boolean().optional(),
     tasks: z.array(z.object({ title: z.string(), criteria: z.string() })), stage: active.or(z.literal('done')),
     visit: version, block: z.string(), feedback: z.string(), automaticMilestones: enabledMilestones.optional(),
+  }).refine(({ repo, relatedRepos }) => !relatedRepos?.length || (repo !== null
+    && !relatedRepos.includes(repo) && new Set(relatedRepos).size === relatedRepos.length), {
+    path: ['relatedRepos'], message: 'Related repositories must be distinct and require a primary repository.',
   })),
   repositories: z.array(z.object({ id: repositoryId, path: z.string() })),
   runs: z.array(binding.extend({
@@ -29,11 +35,18 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
   })),
   roles: z.record(active, role),
   templates: z.array(z.object({ id: z.string(), versions: z.array(z.object({ version, prompt: z.string() })) })),
-}).transform(({ requirements, roles, ...state }): PipelineState => {
+}).transform(({ requirements, roles, stageAutomation, ...state }): PipelineState => {
   const inherited = automaticMilestones.filter(stage => roles[stage].auto === true)
   return {
     ...state,
-    requirements: requirements.map(item => ({ ...item, automaticMilestones: item.automaticMilestones ?? [...inherited] })),
+    ...(stageAutomation === undefined ? {} : { stageAutomation }),
+    requirements: requirements.map(({ relatedRepos, priority, autoExcluded, automaticMilestones: milestones, ...item }) => ({
+      ...item,
+      ...(relatedRepos?.length ? { relatedRepos } : {}),
+      ...(priority === undefined ? {} : { priority }),
+      ...(autoExcluded === undefined ? {} : { autoExcluded }),
+      automaticMilestones: milestones ?? [...inherited],
+    })),
     roles: {
       analysis: { calls: roles.analysis.calls },
       design: { calls: roles.design.calls },

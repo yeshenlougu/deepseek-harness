@@ -28,9 +28,9 @@ In the Web sidebar, open **Plugins → More** and switch on **Requirements pipel
 ## Use the pipeline
 
 1. In **Repositories**, discover checkouts under an absolute directory on the Host or register a checkout directly. Inspect its current branch, working tree status, and locally known upstream divergence. Fetch updates remote-tracking references. Update performs a fast-forward only. Branch switching uses existing local branches.
-2. In **Requirements board**, create a requirement with one primary checkout and add subtasks and acceptance criteria. Select the requirement to track its milestones from technical analysis through design, development, audit, acceptance, and completion. Audit and acceptance can send a requirement to development rework, which returns it to audit.
-3. On a requirement’s milestone, turn on automatic execution and advancement for technical analysis, development, audit, or rework. New requirements start in manual mode. An unsuccessful run stops at its milestone and can be retried. Turning automation off during a run lets the run finish and leaves advancement for the owner to confirm. Design and acceptance always require finalization and owner confirmation. Use **Roles and templates** to bind each trigger to a specific prompt version.
-4. In **Dashboard**, review stage totals and invocation outcomes. The requirement detail records the input, prompt version, result, Session ID, and retry lineage. Retrying uses the original version and input.
+2. In **Requirements milestones**, search requirements or filter by stage. Create a requirement with a priority and zero or more registered checkouts. If you select several, choose the primary checkout for runs. You can change the associations before the first run. A run requires a primary checkout and at least one subtask with acceptance criteria.
+3. Use the stage switches on **Requirements milestones** to enable automatic runs for technical analysis, development, rework, or audit. Among eligible requirements, higher priorities start first. You can also enable individual stages from a requirement’s milestone list. The card’s **Actions** menu lets you change priority, exclude a requirement from automatic runs, start it manually when eligible, or open its conversation. Excluding a requirement leaves manual runs available. Audit results wait for the owner to confirm advancement or return the requirement for rework.
+4. In **Roles and templates**, save prompt versions and bind them to stage triggers. Design and acceptance offer discussion and finalization. **Dashboard** and the requirement detail show invocation history. Each invocation opens a separate conversation with the role prompt, requirement details, acceptance criteria, and relevant earlier results. Retrying uses the original prompt version and input.
 
 ## Dev Note
 
@@ -54,5 +54,5 @@ Each invocation starts a separate Session and sends an independent model request
 
 ## Known Limitations and Deferred Work
 
-- Records belong to one profile. Team sharing, multiple checkouts per requirement, schedules, and bulk actions are deferred.
+- Records belong to one profile. Team sharing, automatic execution across multiple checkouts, schedules, and bulk actions are deferred.
 - A Host restart marks an unfinished invocation as interrupted. The owner can retry it while the stage still allows it.

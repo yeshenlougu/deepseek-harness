@@ -1,0 +1,27 @@
+- region "Requirement details":
+  - button "Back to board"
+  - text: Technical analysis Ready
+  - heading "Export quarterly reports" [level=2]
+  - text: "Priority: Normal"
+  - heading "Next action" [level=3]
+  - paragraph: Run the current stage
+  - group:
+    - text: Additional instructions
+    - textbox "Additional instructions"
+    - button "Run"
+    - button "Stage actions"
+  - heading "Associated repositories" [level=3]
+  - button "Edit repositories"
+  - paragraph: "Primary repository: {{cwd}}/web-app"
+  - list "Other associated repositories":
+    - listitem: {{cwd}}/service-api
+  - heading "Requirement and acceptance criteria" [level=3]
+  - paragraph: Operations needs a downloadable report.
+  - list:
+    - listitem:
+      - strong: Export a CSV
+      - paragraph: The report includes a header and one row per order.
+  - group: Add subtask
+  - group: Milestone settings 0 of 6 complete
+  - heading "Invocation history" [level=3]
+  - paragraph: No invocations yet

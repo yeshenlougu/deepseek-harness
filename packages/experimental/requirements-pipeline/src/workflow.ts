@@ -1,14 +1,16 @@
 /** Stage order, transition rules, and starter role functions. */
 import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { ActiveStage, PipelineState, Requirement, RequirementId, Run, RunId, Stage, Trigger } from './types.ts'
+import type { ActiveStage, PipelineRefusalReason, PipelineState, Priority, Requirement, RequirementId, Run, RunId, Stage, Trigger } from './types.ts'
+
+const priorityRank: Record<Priority, number> = { low: 0, normal: 1, high: 2, urgent: 3 }
 
 const next: Record<ActiveStage, Stage> = { analysis: 'design', design: 'development', development: 'audit', rework: 'audit', audit: 'acceptance', acceptance: 'done' }
 
 /** Expected pipeline and checkout failures. */
 export class PipelineError extends HarnessError {
-  constructor(readonly reason: 'invalid' | 'missing' | 'running' | 'blocked' | 'criteria' | 'result' | 'checkout' | 'dirty' | 'upstream' | 'scan' | 'storage', message: string, options?: ErrorOptions) {
-    super(message, `PIPELINE_${reason.toUpperCase()}`, options)
+  constructor(readonly reason: PipelineRefusalReason, message: string, options?: ErrorOptions) {
+    super(message, reason === 'repositoryRequired' ? 'PIPELINE_REPOSITORY_REQUIRED' : `PIPELINE_${reason.toUpperCase()}`, options)
   }
 }
 
@@ -49,16 +51,54 @@ export function initialState(): PipelineState {
   }
 }
 
+/** Resolve an unfinished requirement, including one with an active invocation.
+ * @param state - Current transaction snapshot.
+ * @param id - Requirement to resolve.
+ * @returns The matching unfinished requirement.
+ */
+export function requirementAt(state: PipelineState, id: RequirementId): Requirement {
+  const item = state.requirements.find(entry => entry.id === id)
+  requireCondition(item && item.stage !== 'done', 'missing', 'No editable requirement matches this ID.')
+  return item
+}
+
 /** Resolve an editable requirement.
  * @param state - Current transaction snapshot.
  * @param id - Requirement to resolve.
  * @returns Requirement without an active invocation.
  */
 export function editable(state: PipelineState, id: RequirementId): Requirement {
-  const item = state.requirements.find(entry => entry.id === id)
-  requireCondition(item && item.stage !== 'done', 'missing', 'No editable requirement matches this ID.')
+  const item = requirementAt(state, id)
   requireCondition(!state.runs.some(run => run.item === id && run.status === 'running'), 'running', 'The requirement has an active invocation.')
   return item
+}
+
+/** Whether the current stage may dispatch or advance automatically under the latest settings.
+ * @param state - Current transaction snapshot.
+ * @param item - Requirement whose current stage is being evaluated.
+ * @returns True when the lane or the requirement enables the stage and the requirement is not excluded.
+ */
+export function automaticEnabled(state: PipelineState, item: Requirement): boolean {
+  return item.autoExcluded !== true && (item.automaticMilestones.some(stage => stage === item.stage)
+    || state.stageAutomation?.some(stage => stage === item.stage) === true)
+}
+
+/** Find the highest-priority requirement eligible for its current automatic milestone.
+ * @param state - Current committed workflow snapshot.
+ * @returns Next eligible requirement, or undefined when every milestone waits.
+ */
+export function nextAutomatic(state: PipelineState): Requirement | undefined {
+  let selected: Requirement | undefined
+  let selectedRank = -1
+  for (const item of state.requirements) {
+    if (item.repo === null || !automaticEnabled(state, item) || item.block || !item.tasks.length) continue
+    const rank = priorityRank[item.priority ?? 'normal']
+    if (rank <= selectedRank || state.runs.some(run => (run.item === item.id && run.visit === item.visit)
+      || (run.status === 'running' && (run.repo === item.repo || run.item === item.id)))) continue
+    selected = item
+    selectedRank = rank
+  }
+  return selected
 }
 
 /** Advance after a successful terminal trigger for the current visit.
@@ -87,7 +127,9 @@ export function reserve(
 ): { run: Run; prompt: string } {
   requireCondition(item.stage !== 'done' && !item.block, 'blocked', 'The requirement is blocked.')
   requireCondition(item.tasks.length > 0, 'criteria', 'Add at least one subtask with an acceptance criterion.')
-  requireCondition(!state.runs.some(run => run.repo === item.repo && run.status === 'running'), 'running', 'The repository has an active invocation.')
+  const repo = item.repo
+  requireCondition(repo !== null, 'repositoryRequired', 'Select a primary repository before running this requirement.')
+  requireCondition(!state.runs.some(run => run.repo === repo && run.status === 'running'), 'running', 'The repository has an active invocation.')
   let binding = state.roles[item.stage].calls[trigger]
   requireCondition(binding, 'invalid', 'This trigger is unavailable in the current stage.')
   if (retryOf) {
@@ -102,7 +144,7 @@ export function reserve(
   const version = template?.versions.find(entry => entry.version === binding.version)
   requireCondition(version, 'invalid', 'The bound role function version is unavailable.')
   const run: Run = {
-    id: randomUUID() as RunId, sessionId: `session-${randomUUID()}`, item: item.id, repo: item.repo, stage: item.stage,
+    id: randomUUID() as RunId, sessionId: `session-${randomUUID()}`, item: item.id, repo, stage: item.stage,
     visit: item.visit, trigger, input, template: binding.template, version: binding.version,
     started: Date.now(), ended: null, status: 'running', outcome: '', result: '', retryOf,
   }

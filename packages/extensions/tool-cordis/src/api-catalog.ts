@@ -3300,6 +3300,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'title', description: 'Requirement title.' }, { name: 'description', description: 'Requirement description.' }, { name: 'repo', description: 'Primary checkout.' }],
       },
       {
+        signature: '@Remote async createPrepared(title: string, description: string, repo: RepositoryId, tasks: Criterion[]): Promise<RequirementId>',
+        description: 'Save a requirement and its initial acceptance criteria together in technical analysis.',
+        parameters: [{ name: 'title', description: 'Requirement title.' }, { name: 'description', description: 'Requirement description; blank text is saved as an empty description.' }, { name: 'repo', description: 'Primary checkout.' }, { name: 'tasks', description: 'Up to 50 subtasks with acceptance criteria. An empty list prevents invocation until a criterion is added.' }],
+        returns: 'The committed requirement ID.',
+        throws: ['If any input is invalid, no requirement is committed.'],
+      },
+      {
+        signature: '@Remote async createWithRepositories( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], ): Promise<RequirementId>',
+        description: 'Save a requirement, its repository associations, and initial acceptance criteria together.',
+        parameters: [{ name: 'title', description: 'Requirement title.' }, { name: 'description', description: 'Requirement description; blank text is saved as an empty description.' }, { name: 'repo', description: 'Primary checkout, or null to leave the requirement unable to run.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.' }, { name: 'tasks', description: 'Up to 50 subtasks with acceptance criteria. At least one is required before invocation.' }],
+        returns: 'The committed requirement ID.',
+        throws: ['If any input is invalid, no requirement is committed.'],
+      },
+      {
+        signature: '@Remote async createMilestone( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority, ): Promise<RequirementId>',
+        description: 'Create a milestone with its repository associations, criteria, and dispatch priority in one revision.',
+        parameters: [{ name: 'title', description: 'Milestone title.' }, { name: 'description', description: 'Milestone description. Blank text becomes empty.' }, { name: 'repo', description: 'Primary checkout, or null until one is selected.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts for reference only, excluding the primary.' }, { name: 'tasks', description: 'Up to 50 subtasks with acceptance criteria. At least one is required before invocation.' }, { name: 'priority', description: 'Relative dispatch priority when an automatic stage chooses its next run.' }],
+        returns: 'The committed milestone ID.',
+        throws: ['If any input is invalid, no milestone is committed.'],
+      },
+      {
+        signature: '@Remote async setPriority(id: RequirementId, priority: Priority): Promise<void>',
+        description: 'Change a requirement\'s place in the automatic queue without interrupting active runs.',
+        parameters: [{ name: 'id', description: 'An unfinished requirement.' }, { name: 'priority', description: 'Relative priority to use at the next reservation.' }],
+      },
+      {
+        signature: '@Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void>',
+        description: 'Exclude a requirement from automatic starts and advancement without cancelling its current invocation.',
+        parameters: [{ name: 'id', description: 'An unfinished requirement.' }, { name: 'excluded', description: 'True to leave new runs and stage advancement to the owner, false to restore stage policy.' }],
+      },
+      {
+        signature: '@Remote async setRepositories(id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[]): Promise<void>',
+        description: 'Replace the repository associations before the first invocation pins the primary checkout.',
+        parameters: [{ name: 'id', description: 'Requirement with no invocation history.' }, { name: 'repo', description: 'Primary checkout, or null to clear the association and prevent dispatch.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.' }],
+        throws: ['If the selection is invalid or an invocation already exists, no associations change.'],
+      },
+      {
         signature: '@Remote async addCriterion(id: RequirementId, title: string, criteria: string): Promise<void>',
         description: 'Add a subtask and its acceptance criterion.',
         parameters: [{ name: 'id', description: 'Requirement to update.' }, { name: 'title', description: 'Subtask title.' }, { name: 'criteria', description: 'Observable acceptance criterion.' }],
@@ -3325,9 +3362,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'template', description: 'Role-function identifier.' }, { name: 'prompt', description: 'New prompt text.' }],
       },
       {
+        signature: '@Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>',
+        description: 'Set an automatic stage for every non-excluded requirement on the board.',
+        parameters: [{ name: 'stage', description: 'Stage eligible for automatic execution.' }, { name: 'enabled', description: 'Whether to enable the lane. An individual requirement can also enable this stage.' }],
+      },
+      {
         signature: '@Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void>',
-        description: 'Set automatic execution and advancement for one requirement milestone.',
-        parameters: [{ name: 'id', description: 'Requirement to update.' }, { name: 'stage', description: 'Milestone to configure, including future visits.' }, { name: 'enabled', description: 'Whether to start an unattempted milestone and advance after a successful run.' }],
+        description: 'Set automatic execution for one requirement milestone. Audit still requires confirmation.',
+        parameters: [{ name: 'id', description: 'Requirement to update.' }, { name: 'stage', description: 'Milestone to configure, including future visits.' }, { name: 'enabled', description: 'Whether this requirement enables the stage independently of its lane.' }],
       },
       {
         signature: '@Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>',
@@ -9227,7 +9269,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PipelineState',
-    declaration: 'export interface PipelineState {\n    version: 1;\n    revision: number;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
+    declaration: 'export interface PipelineState {\n    version: 1;\n    revision: number;\n    stageAutomation?: AutomaticMilestone[];\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
   },
   {
     name: 'PlatformSession',
@@ -9759,7 +9801,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Requirement',
-    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    block: string;\n    feedback: string;\n}',
+    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    block: string;\n    feedback: string;\n}',
   },
   {
     name: 'RequirementId',

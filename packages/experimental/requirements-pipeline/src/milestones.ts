@@ -3,5 +3,5 @@
 /** The primary path, with rework branching back into audit. */
 export const primaryMilestones = ['analysis', 'design', 'development', 'audit', 'acceptance', 'done'] as const
 
-/** Milestones that may start and advance without owner confirmation. */
+/** Milestones that may start automatically. Audit waits for owner confirmation after running. */
 export const automaticMilestones = ['analysis', 'development', 'audit', 'rework'] as const

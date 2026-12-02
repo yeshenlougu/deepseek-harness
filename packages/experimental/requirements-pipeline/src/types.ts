@@ -1,6 +1,19 @@
 /** Workflow records shared by the Host and Web Client. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type {} from '@deepseek-ai/dsh-typert-protocol'
 import type { automaticMilestones } from './milestones.ts'
+
+/** Stable reasons a pipeline operation can be refused, for choosing a recovery action. */
+export type PipelineRefusalReason =
+  | 'invalid' | 'missing' | 'running' | 'blocked' | 'criteria' | 'result' | 'repositoryRequired'
+  | 'checkout' | 'dirty' | 'upstream' | 'scan' | 'storage'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    'requirementsPipeline/refused': { reason: PipelineRefusalReason }
+    'requirementsPipeline/owner-only': Record<string, never>
+  }
+}
 
 /** Stable requirement identifier. */
 export type RequirementId = Branded<'PipelineRequirementId'>
@@ -12,7 +25,7 @@ export type RunId = Branded<'PipelineRunId'>
 export type Stage = 'analysis' | 'design' | 'development' | 'audit' | 'acceptance' | 'done' | 'rework'
 /** Stages with an executable role. */
 export type ActiveStage = Exclude<Stage, 'done'>
-/** A stage that may execute and advance automatically. */
+/** A stage eligible for automatic execution. Audit still requires confirmation. */
 export type AutomaticMilestone = typeof automaticMilestones[number]
 /** Invocation points for a role. */
 export type Trigger = 'run' | 'chat' | 'finalize'
@@ -28,12 +41,21 @@ export interface Role { calls: Partial<Record<Trigger, Binding>> }
 export interface Template { id: string; versions: { version: number; prompt: string }[] }
 /** A subtask and its observable acceptance criterion. */
 export interface Criterion { title: string; criteria: string }
+/** Relative dispatch priority. Higher levels preempt waiting work, not active runs. */
+export type Priority = 'low' | 'normal' | 'high' | 'urgent'
 /** Requirement and current visit to its stage. */
 export interface Requirement {
   id: RequirementId
   title: string
   description: string
-  repo: RepositoryId
+  /** Primary checkout for every invocation, or null until one is selected. */
+  repo: RepositoryId | null
+  /** Additional checkouts for reference only. Absent when none are associated. */
+  relatedRepos?: RepositoryId[]
+  /** Dispatch priority; absent records have normal priority. */
+  priority?: Priority
+  /** Whether to skip automatic starts and advancement. Absent is false. */
+  autoExcluded?: boolean
   tasks: Criterion[]
   /** Enabled stages for this requirement, including future visits during rework. */
   automaticMilestones: AutomaticMilestone[]
@@ -63,6 +85,8 @@ export interface Run extends Binding {
 export interface PipelineState {
   version: 1
   revision: number
+  /** Stages enabled for every non-excluded requirement. Absent means all lane switches are off. */
+  stageAutomation?: AutomaticMilestone[]
   requirements: Requirement[]
   repositories: Repository[]
   runs: Run[]

@@ -80,6 +80,59 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async create(title: string, description: string, repo: RepositoryId): Promise<void>
 
+/** Save a requirement and its initial acceptance criteria together in technical analysis.
+ * @param title - Requirement title.
+ * @param description - Requirement description; blank text is saved as an empty description.
+ * @param repo - Primary checkout.
+ * @param tasks - Up to 50 subtasks with acceptance criteria. An empty list prevents invocation until a criterion is added.
+ * @returns The committed requirement ID.
+ * @throws If any input is invalid, no requirement is committed.
+ */
+@Remote async createPrepared(title: string, description: string, repo: RepositoryId, tasks: Criterion[]): Promise<RequirementId>
+
+/** Save a requirement, its repository associations, and initial acceptance criteria together.
+ * @param title - Requirement title.
+ * @param description - Requirement description; blank text is saved as an empty description.
+ * @param repo - Primary checkout, or null to leave the requirement unable to run.
+ * @param relatedRepos - Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.
+ * @param tasks - Up to 50 subtasks with acceptance criteria. At least one is required before invocation.
+ * @returns The committed requirement ID.
+ * @throws If any input is invalid, no requirement is committed.
+ */
+@Remote async createWithRepositories( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], ): Promise<RequirementId>
+
+/** Create a milestone with its repository associations, criteria, and dispatch priority in one revision.
+ * @param title - Milestone title.
+ * @param description - Milestone description. Blank text becomes empty.
+ * @param repo - Primary checkout, or null until one is selected.
+ * @param relatedRepos - Distinct registered checkouts for reference only, excluding the primary.
+ * @param tasks - Up to 50 subtasks with acceptance criteria. At least one is required before invocation.
+ * @param priority - Relative dispatch priority when an automatic stage chooses its next run.
+ * @returns The committed milestone ID.
+ * @throws If any input is invalid, no milestone is committed.
+ */
+@Remote async createMilestone( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority, ): Promise<RequirementId>
+
+/** Change a requirement's place in the automatic queue without interrupting active runs.
+ * @param id - An unfinished requirement.
+ * @param priority - Relative priority to use at the next reservation.
+ */
+@Remote async setPriority(id: RequirementId, priority: Priority): Promise<void>
+
+/** Exclude a requirement from automatic starts and advancement without cancelling its current invocation.
+ * @param id - An unfinished requirement.
+ * @param excluded - True to leave new runs and stage advancement to the owner, false to restore stage policy.
+ */
+@Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void>
+
+/** Replace the repository associations before the first invocation pins the primary checkout.
+ * @param id - Requirement with no invocation history.
+ * @param repo - Primary checkout, or null to clear the association and prevent dispatch.
+ * @param relatedRepos - Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.
+ * @throws If the selection is invalid or an invocation already exists, no associations change.
+ */
+@Remote async setRepositories(id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[]): Promise<void>
+
 /** Add a subtask and its acceptance criterion.
  * @param id - Requirement to update.
  * @param title - Subtask title.
@@ -110,10 +163,16 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async saveTemplate(template: string, prompt: string): Promise<void>
 
-/** Set automatic execution and advancement for one requirement milestone.
+/** Set an automatic stage for every non-excluded requirement on the board.
+ * @param stage - Stage eligible for automatic execution.
+ * @param enabled - Whether to enable the lane. An individual requirement can also enable this stage.
+ */
+@Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>
+
+/** Set automatic execution for one requirement milestone. Audit still requires confirmation.
  * @param id - Requirement to update.
  * @param stage - Milestone to configure, including future visits.
- * @param enabled - Whether to start an unattempted milestone and advance after a successful run.
+ * @param enabled - Whether this requirement enables the stage independently of its lane.
  */
 @Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void>
 

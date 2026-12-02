@@ -7,20 +7,13 @@ import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git
 import { executeRole } from './execute.ts'
 import { automaticMilestones } from './milestones.ts'
 import { stateSchema } from './storage.ts'
-import { advance, editable, initialState, PipelineError, requireCondition, reserve } from './workflow.ts'
-import type { ActiveStage, AutomaticMilestone, Binding, PipelineState, Repository, RepositoryId, RepositoryStatus, RequirementId, Run, RunId, Trigger } from './types.ts'
+import { advance, automaticEnabled, editable, initialState, nextAutomatic, PipelineError, requireCondition, requirementAt, reserve } from './workflow.ts'
+import type { ActiveStage, AutomaticMilestone, Binding, Criterion, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, Run, RunId, Trigger } from './types.ts'
 
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { requirementsPipeline: RequirementsPipeline }
-}
-
-declare module '@deepseek-ai/dsh-typert-protocol' {
-  interface RemoteErrorDetailsMap {
-    'requirementsPipeline/refused': { reason: PipelineError['reason'] }
-    'requirementsPipeline/owner-only': Record<string, never>
-  }
 }
 
 function text(value: string, limit: number, empty = false): string {
@@ -32,6 +25,50 @@ function repositoryAt(state: PipelineState, id: RepositoryId): Repository {
   const repository = state.repositories.find(entry => entry.id === id)
   requireCondition(repository, 'missing', 'The registered checkout could not be found.')
   return repository
+}
+
+const MAX_SUBTASKS = 50
+
+function repositoryAssociation(
+  state: PipelineState, repo: RepositoryId | null, relatedRepos: RepositoryId[],
+): Pick<Requirement, 'repo' | 'relatedRepos'> {
+  requireCondition(repo !== null || relatedRepos.length === 0, 'repositoryRequired', 'Select a primary repository before adding related repositories.')
+  if (repo !== null) repositoryAt(state, repo)
+  const seen = new Set(repo === null ? [] : [repo])
+  for (const id of relatedRepos) {
+    requireCondition(!seen.has(id), 'invalid', 'Select each repository only once.')
+    repositoryAt(state, id)
+    seen.add(id)
+  }
+  return relatedRepos.length ? { repo, relatedRepos: [...relatedRepos] } : { repo }
+}
+
+function prepareRequirement(
+  title: string, description: string, association: Pick<Requirement, 'repo' | 'relatedRepos'>,
+  tasks: Criterion[], priority?: Priority,
+): Requirement {
+  requireCondition(tasks.length <= MAX_SUBTASKS, 'invalid', 'A requirement can have up to 50 subtasks.')
+  return {
+    id: randomUUID() as RequirementId, title: text(title, 200), description: text(description, 16_000, true),
+    ...association, ...(priority === undefined ? {} : { priority }),
+    tasks: tasks.map(task => ({ title: text(task.title, 200), criteria: text(task.criteria, 2_000) })),
+    automaticMilestones: [], stage: 'analysis', visit: 1, block: '', feedback: '',
+  }
+}
+
+type Invocation = {
+  item: Requirement
+  run: Run
+  prompt: string
+  repository: Repository
+  history: Run[]
+}
+
+function reserveInvocation(state: PipelineState, item: Requirement, trigger: Trigger, input: string, retryOf: RunId | null): Invocation {
+  const reserved = reserve(state, item, trigger, input, retryOf)
+  return {
+    item, ...reserved, repository: repositoryAt(state, reserved.run.repo), history: state.runs.filter(run => run.item === item.id),
+  }
 }
 
 /** Persists workflow mutations before publishing state or dispatching agent work. */
@@ -92,11 +129,12 @@ export default class RequirementsPipeline extends TypertRemoteService {
     this.lifetime.signal.throwIfAborted()
   }
 
-  private transact<T>(change: (draft: PipelineState) => T | Promise<T>): Promise<T> {
+  private transact<T>(change: (draft: PipelineState) => T | Promise<T>, shouldCommit: (value: T) => boolean = () => true): Promise<T> {
     const operation = this.pending.then(async () => {
       await this.available()
       const draft = structuredClone(this.state)
       const value = await change(draft)
+      if (!shouldCommit(value)) return value
       draft.revision++
       try {
         await (await this.opened).setGlobal(draft)
@@ -125,10 +163,11 @@ export default class RequirementsPipeline extends TypertRemoteService {
     }
   }
 
-  private edit(operation: (state: PipelineState) => void): Promise<void> {
+  private edit<T>(operation: (state: PipelineState) => T): Promise<T> {
     return this.owner(async () => {
-      await this.transact(operation)
+      const value = await this.transact(operation)
       this.pump()
+      return value
     })
   }
 
@@ -251,8 +290,97 @@ export default class RequirementsPipeline extends TypertRemoteService {
    */
   @Remote async create(title: string, description: string, repo: RepositoryId): Promise<void> {
     await this.edit((state) => {
-      repositoryAt(state, repo)
-      state.requirements.push({ id: randomUUID() as RequirementId, title: text(title, 200), description: text(description, 16_000, true), repo, tasks: [], automaticMilestones: [], stage: 'analysis', visit: 1, block: '', feedback: '' })
+      state.requirements.push(prepareRequirement(title, description, repositoryAssociation(state, repo, []), []))
+    })
+  }
+
+  /** Save a requirement and its initial acceptance criteria together in technical analysis.
+   * @param title - Requirement title.
+   * @param description - Requirement description; blank text is saved as an empty description.
+   * @param repo - Primary checkout.
+   * @param tasks - Up to 50 subtasks with acceptance criteria. An empty list prevents invocation until a criterion is added.
+   * @returns The committed requirement ID.
+   * @throws If any input is invalid, no requirement is committed.
+   */
+  @Remote async createPrepared(title: string, description: string, repo: RepositoryId, tasks: Criterion[]): Promise<RequirementId> {
+    return this.edit((state) => {
+      const requirement = prepareRequirement(title, description, repositoryAssociation(state, repo, []), tasks)
+      state.requirements.push(requirement)
+      return requirement.id
+    })
+  }
+
+  /** Save a requirement, its repository associations, and initial acceptance criteria together.
+   * @param title - Requirement title.
+   * @param description - Requirement description; blank text is saved as an empty description.
+   * @param repo - Primary checkout, or null to leave the requirement unable to run.
+   * @param relatedRepos - Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.
+   * @param tasks - Up to 50 subtasks with acceptance criteria. At least one is required before invocation.
+   * @returns The committed requirement ID.
+   * @throws If any input is invalid, no requirement is committed.
+   */
+  @Remote async createWithRepositories(
+    title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[],
+  ): Promise<RequirementId> {
+    return this.edit((state) => {
+      const association = repositoryAssociation(state, repo, relatedRepos)
+      const requirement = prepareRequirement(title, description, association, tasks)
+      state.requirements.push(requirement)
+      return requirement.id
+    })
+  }
+
+  /** Create a milestone with its repository associations, criteria, and dispatch priority in one revision.
+   * @param title - Milestone title.
+   * @param description - Milestone description. Blank text becomes empty.
+   * @param repo - Primary checkout, or null until one is selected.
+   * @param relatedRepos - Distinct registered checkouts for reference only, excluding the primary.
+   * @param tasks - Up to 50 subtasks with acceptance criteria. At least one is required before invocation.
+   * @param priority - Relative dispatch priority when an automatic stage chooses its next run.
+   * @returns The committed milestone ID.
+   * @throws If any input is invalid, no milestone is committed.
+   */
+  @Remote async createMilestone(
+    title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority,
+  ): Promise<RequirementId> {
+    return this.edit((state) => {
+      const association = repositoryAssociation(state, repo, relatedRepos)
+      const requirement = prepareRequirement(title, description, association, tasks, priority)
+      state.requirements.push(requirement)
+      return requirement.id
+    })
+  }
+
+  /** Change a requirement's place in the automatic queue without interrupting active runs.
+   * @param id - An unfinished requirement.
+   * @param priority - Relative priority to use at the next reservation.
+   */
+  @Remote async setPriority(id: RequirementId, priority: Priority): Promise<void> {
+    await this.edit((state) => { requirementAt(state, id).priority = priority })
+  }
+
+  /** Exclude a requirement from automatic starts and advancement without cancelling its current invocation.
+   * @param id - An unfinished requirement.
+   * @param excluded - True to leave new runs and stage advancement to the owner, false to restore stage policy.
+   */
+  @Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void> {
+    await this.edit((state) => { requirementAt(state, id).autoExcluded = excluded })
+  }
+
+  /** Replace the repository associations before the first invocation pins the primary checkout.
+   * @param id - Requirement with no invocation history.
+   * @param repo - Primary checkout, or null to clear the association and prevent dispatch.
+   * @param relatedRepos - Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.
+   * @throws If the selection is invalid or an invocation already exists, no associations change.
+   */
+  @Remote async setRepositories(id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[]): Promise<void> {
+    await this.edit((state) => {
+      const item = editable(state, id)
+      requireCondition(!state.runs.some(run => run.item === id), 'invalid', 'Repository associations cannot change after the first invocation.')
+      const association = repositoryAssociation(state, repo, relatedRepos)
+      item.repo = association.repo
+      if (association.relatedRepos === undefined) delete item.relatedRepos
+      else item.relatedRepos = association.relatedRepos
     })
   }
 
@@ -264,7 +392,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async addCriterion(id: RequirementId, title: string, criteria: string): Promise<void> {
     await this.edit((state) => {
       const item = editable(state, id)
-      requireCondition(item.tasks.length < 50, 'invalid', 'A requirement can have up to 50 subtasks.')
+      requireCondition(item.tasks.length < MAX_SUBTASKS, 'invalid', 'A requirement can have up to 50 subtasks.')
       item.tasks.push({ title: text(title, 200), criteria: text(criteria, 2_000) })
       item.visit++
     })
@@ -313,15 +441,27 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
-  /** Set automatic execution and advancement for one requirement milestone.
+  /** Set an automatic stage for every non-excluded requirement on the board.
+   * @param stage - Stage eligible for automatic execution.
+   * @param enabled - Whether to enable the lane. An individual requirement can also enable this stage.
+   */
+  @Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void> {
+    await this.edit((state) => {
+      requireCondition(automaticMilestones.includes(stage), 'invalid', 'This stage does not support automatic execution.')
+      state.stageAutomation = automaticMilestones.filter(entry =>
+        entry === stage ? enabled : state.stageAutomation?.includes(entry) === true,
+      )
+    })
+  }
+
+  /** Set automatic execution for one requirement milestone. Audit still requires confirmation.
    * @param id - Requirement to update.
    * @param stage - Milestone to configure, including future visits.
-   * @param enabled - Whether to start an unattempted milestone and advance after a successful run.
+   * @param enabled - Whether this requirement enables the stage independently of its lane.
    */
   @Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void> {
     await this.edit((state) => {
-      const item = state.requirements.find(entry => entry.id === id)
-      requireCondition(item && item.stage !== 'done', 'missing', 'No editable requirement matches this ID.')
+      const item = requirementAt(state, id)
       requireCondition(automaticMilestones.includes(stage), 'invalid', 'This milestone requires manual confirmation.')
       item.automaticMilestones = automaticMilestones.filter(entry => entry === stage ? enabled : item.automaticMilestones.includes(entry))
     })
@@ -348,19 +488,14 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param retryOf - Previous unsuccessful invocation, or null for a new run.
    */
   @Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void> {
-    await this.owner(() => this.start(id, trigger, text(input, 16_000, true), retryOf))
+    await this.owner(async () => {
+      const supplied = text(input, 16_000, true)
+      const invocation = await this.transact(state => reserveInvocation(state, editable(state, id), trigger, supplied, retryOf))
+      this.launch(invocation)
+    })
   }
 
-  private async start(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null, expectedVisit?: number): Promise<void> {
-    const { item, run, prompt, repository, history } = await this.transact((state) => {
-      const item = editable(state, id)
-      if (expectedVisit !== undefined) {
-        requireCondition(item.visit === expectedVisit && item.automaticMilestones.some(stage => stage === item.stage) &&
-          !state.runs.some(run => run.item === item.id && run.visit === item.visit), 'invalid', 'Automatic dispatch is no longer applicable.')
-      }
-      const repository = repositoryAt(state, item.repo)
-      return { item, repository, ...reserve(state, item, trigger, input, retryOf), history: state.runs.filter(run => run.item === id) }
-    })
+  private launch({ item, run, prompt, repository, history }: Invocation): void {
     const task = this.complete(repository, item, run, prompt, history)
     this.tasks.add(task)
     void task.then(() => { this.tasks.delete(task); this.pump() }, (error) => {
@@ -382,9 +517,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const saved = state.runs.find(entry => entry.id === run.id)
       requireCondition(saved, 'missing', 'The reserved invocation record is missing.')
       Object.assign(saved, result, { ended: Date.now() })
-      if (result.status === 'success' && run.trigger === 'run') {
+      if (result.status === 'success' && run.trigger === 'run' && run.stage !== 'audit') {
         const current = editable(state, item.id)
-        if (current.automaticMilestones.some(stage => stage === run.stage)) advance(state, current)
+        if (automaticEnabled(state, current)) advance(state, current)
       }
     })
   }
@@ -413,14 +548,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
   }
 
   private async dispatchAutomatic(): Promise<void> {
-    const candidates = this.state.requirements.filter(item => item.automaticMilestones.some(stage => stage === item.stage) &&
-      !item.block && item.tasks.length && !this.state.runs.some(run => (run.item === item.id && run.visit === item.visit) ||
-        (run.repo === item.repo && run.status === 'running')))
-    for (const item of candidates) {
-      try { await this.start(item.id, 'run', '', null, item.visit) }
-      catch (error) {
-        if (!(error instanceof PipelineError) || !['invalid', 'running', 'blocked', 'missing'].includes(error.reason)) throw error
-      }
+    for (;;) {
+      const invocation = await this.transact((state) => {
+        const item = nextAutomatic(state)
+        return item === undefined ? undefined : reserveInvocation(state, item, 'run', '', null)
+      }, value => value !== undefined)
+      if (invocation === undefined) return
+      this.launch(invocation)
     }
   }
 }

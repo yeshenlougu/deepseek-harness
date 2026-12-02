@@ -2,13 +2,16 @@
 // managed scaffold profile: installed bundles, their rows, and bundle enablement. Zero
 // model calls: everything is client state, seeded Session state, profile files, and the settings
 // document, so there is no fixture and a stray stream would fail loud on the open llm seam.
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { FiberState } from '@deepseek-ai/cordis'
 import { readProfileManifest } from '@deepseek-ai/dsh-app-boot'
+import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { HIDDEN_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished, vi } from 'vitest'
 import { join } from 'node:path'
@@ -35,6 +38,22 @@ const MODE = webSnapshotMode()
 /** The profile manifest's bundles as the scaffold initializes them. */
 const SCAFFOLD_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', SCAFFOLD_DEFAULTS_BUNDLE]
 const REQUIREMENTS_PIPELINE = '@deepseek-ai/dsh-requirements-pipeline'
+
+class MilestoneAdapter extends LlmAdapter {
+  readonly inputs: string[] = []
+
+  override async *stream({ messages }: GenerateOptions): AsyncIterable<StreamChunk> {
+    for (const message of messages) {
+      if (message.role !== 'user') continue
+      for (const block of message.content) if (block.type === 'text') this.inputs.push(block.text)
+    }
+    const text = 'The quarterly report can be implemented as a CSV export.'
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
 
 describe('web e2e: plugin manager', () => {
   let scaffold: WebScaffold
@@ -1673,7 +1692,7 @@ describe('web e2e: plugin manager', () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'manager.expected.md', 'terminal.expected.md', 'live-enabled.expected.md', 'missing-bundle.expected.md', 'exports.expected.md', 'exports-en.expected.md', 'icons.expected.md', 'loading.expected.md', 'refresh.expected.md',
       'ime-enter.expected.md', 'header-responsive.expected.md', 'header-natural-motion.expected.md', 'preview.expected.md',
-      'touch-tooltips.expected.md', 'forge-preview.expected.md', 'timeline-tracking.expected.md',
+      'touch-tooltips.expected.md', 'forge-preview.expected.md', 'timeline-tracking.expected.md', 'requirements-detail.expected.md',
     ])
   })
 })
@@ -1738,7 +1757,129 @@ it('opens the requirements pipeline from Experimental plugins and unloads the bo
   expect(manifest().dependencies).toEqual(initialProfile.dependencies)
   await entry.click()
   await board.waitFor()
-  await pipeline.getByText('Register a repository first.', { exact: true }).waitFor()
+  const newRequirement = pipeline.getByRole('button', { name: 'New requirement', exact: true })
+  const create = pipeline.getByRole('dialog', { name: 'New requirement', exact: true })
+  const detail = pipeline.getByRole('region', { name: 'Requirement details', exact: true })
+  await newRequirement.click()
+  await create.getByText('No registered repositories', { exact: true }).waitFor()
+  await create.getByLabel('Requirement title', { exact: true }).fill('Collect reporting ideas')
+  await create.getByRole('button', { name: 'Add subtask', exact: true }).click()
+  await create.getByLabel('Subtask', { exact: true }).fill('List reporting requests')
+  await create.getByLabel('Acceptance criterion', { exact: true }).fill('Each request has a clear audience.')
+  await create.getByRole('button', { name: 'Create requirement', exact: true }).click()
+  await detail.getByRole('heading', { name: 'Collect reporting ideas', exact: true }).waitFor()
+  await detail.getByText('Choose a primary repository before running.', { exact: true }).waitFor()
+  expect(await detail.getByRole('button', { name: 'Run', exact: true }).count()).toBe(0)
+  await detail.getByRole('button', { name: 'Back to board', exact: true }).click()
+
+  const webCheckout = join(scaffold.workspaceCwd, 'web-app')
+  const apiCheckout = join(scaffold.workspaceCwd, 'service-api')
+  const exec = promisify(execFile)
+  for (const checkout of [apiCheckout, webCheckout]) {
+    await mkdir(checkout)
+    await exec('git', ['init', '--quiet', '--initial-branch=main'], { cwd: checkout })
+  }
+  await pipeline.getByRole('tab', { name: 'Repositories', exact: true }).click()
+  await pipeline.getByLabel('Absolute path on the host', { exact: true }).fill(scaffold.workspaceCwd)
+  await pipeline.getByRole('button', { name: 'Scan for repositories', exact: true }).click()
+  const register = pipeline.getByRole('button', { name: 'Register', exact: true })
+  await register.first().click()
+  await expect.poll(() => register.count()).toBe(1)
+  await register.click()
+  await expect.poll(() => register.count()).toBe(0)
+  await pipeline.getByRole('tab', { name: 'Requirements milestones', exact: true }).click()
+
+  await pipeline.getByRole('button', { name: /^Collect reporting ideas/u }).click()
+  await detail.getByRole('button', { name: 'Edit repositories', exact: true }).click()
+  const edit = pipeline.getByRole('dialog', { name: 'Edit repositories', exact: true })
+  await edit.getByRole('checkbox', { name: apiCheckout, exact: true }).check()
+  await edit.getByRole('button', { name: 'Save repositories', exact: true }).click()
+  await detail.getByText(apiCheckout, { exact: true }).waitFor()
+  await detail.getByRole('button', { name: 'Run', exact: true }).waitFor()
+  await detail.getByRole('button', { name: 'Back to board', exact: true }).click()
+
+  await newRequirement.click()
+  await create.getByLabel('Requirement title', { exact: true }).fill('Export quarterly reports')
+  await create.getByLabel('Description', { exact: true }).fill('Operations needs a downloadable report.')
+  const repositories = create.getByRole('group', { name: 'Associated repositories', exact: true })
+  await repositories.getByRole('checkbox', { name: apiCheckout, exact: true }).check()
+  await repositories.getByRole('checkbox', { name: webCheckout, exact: true }).check()
+  const primary = repositories.getByRole('combobox', { name: 'Primary repository', exact: true })
+  await primary.selectOption({ label: webCheckout })
+  await create.getByRole('button', { name: 'Add subtask', exact: true }).click()
+  await create.getByLabel('Subtask', { exact: true }).fill('Export a CSV')
+  await create.getByLabel('Acceptance criterion', { exact: true }).fill('The report includes a header and one row per order.')
+  await create.getByRole('button', { name: 'Create requirement', exact: true }).click()
+  const detailTitle = pipeline.getByRole('heading', { name: 'Export quarterly reports', exact: true })
+  await detailTitle.waitFor()
+  await detail.getByText(webCheckout, { exact: true }).waitFor()
+  await detail.getByText(apiCheckout, { exact: true }).waitFor()
+  await pipeline.getByText('The report includes a header and one row per order.', { exact: true }).waitFor()
+  await pipeline.getByRole('button', { name: 'Run', exact: true }).waitFor()
+  expect(await pipeline.getByRole('button', { name: 'Confirm and advance', exact: true }).count()).toBe(0)
+  await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'requirements-detail.expected.md'),
+    await captureStableAria(pipeline, '[aria-label="Requirement details"]', scaffold.workspaceCwd), MODE)
+
+  const screenshotDir = process.env.DSH_REQUIREMENTS_PIPELINE_SCREENSHOTS
+  if (screenshotDir) {
+    await mkdir(screenshotDir, { recursive: true })
+    await pipeline.screenshot({ path: join(screenshotDir, 'requirements-desktop.png'), animations: 'disabled' })
+  }
+  await pipeline.emulateMedia({ colorScheme: 'dark' })
+  await pipeline.setViewportSize({ width: 390, height: 844 })
+  await detailTitle.waitFor()
+  expect(await pipeline.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  if (screenshotDir) await pipeline.screenshot({ path: join(screenshotDir, 'requirements-narrow-dark.png'), animations: 'disabled' })
+  await pipeline.getByRole('button', { name: 'Back to board', exact: true }).click()
+  const search = pipeline.getByRole('searchbox', { name: 'Search requirements', exact: true })
+  const requirement = pipeline.getByRole('button', { name: /^Export quarterly reports/u })
+  await requirement.waitFor()
+  await search.fill('not a matching requirement')
+  await requirement.waitFor({ state: 'hidden' })
+  await search.fill('quarterly')
+  await requirement.waitFor()
+  const stage = pipeline.getByRole('combobox', { name: 'Stage', exact: true })
+  await stage.selectOption('design')
+  await requirement.waitFor({ state: 'hidden' })
+  await stage.selectOption('analysis')
+  await requirement.click()
+  await detailTitle.waitFor()
+  await detail.locator('summary').filter({ hasText: /^Milestone settings/u }).click()
+  await detail.getByRole('switch', { name: 'Run Technical analysis automatically for this requirement', exact: true }).waitFor()
+  await pipeline.getByRole('button', { name: 'Back to board', exact: true }).click()
+  expect(await search.inputValue()).toBe('quarterly')
+  await pipeline.setViewportSize({ width: 1440, height: 900 })
+
+  const adapter = new MilestoneAdapter()
+  scaffold.ctx.effect(() => scaffold.ctx.llm.registerAdapter(['milestone-test'], adapter))
+  await scaffold.ctx.agentDefaultModel.saveSelection({ provider: 'milestone-test', model: 'milestone' })
+  await pipeline.getByRole('tab', { name: 'Roles and templates', exact: true }).click()
+  expect(await pipeline.getByRole('switch', { name: /automatically/u }).count()).toBe(0)
+  await pipeline.getByRole('tab', { name: 'Requirements milestones', exact: true }).click()
+  const actions = pipeline.getByRole('button', { name: 'Actions for Export quarterly reports', exact: true })
+  const chooseAction = async (name: string) => {
+    await actions.click()
+    await pipeline.getByRole('menuitem', { name, exact: true }).click()
+  }
+  await chooseAction('Exclude from automatic runs')
+  await pipeline.getByText('Excluded from automatic runs', { exact: true }).waitFor()
+  await chooseAction('Set priority to Urgent')
+  await expect.poll(async () => (await requirement.innerText()).includes('Urgent')).toBe(true)
+  const automation = pipeline.getByRole('switch', { name: 'Run Technical analysis automatically', exact: true })
+  expect(await automation.getAttribute('aria-checked')).toBe('false')
+  await automation.click()
+  await expect.poll(() => automation.getAttribute('aria-checked')).toBe('true')
+  await chooseAction('Run')
+  await expect.poll(() => adapter.inputs.some(input => input.includes('Export quarterly reports')
+    && input.includes('The report includes a header and one row per order.'))).toBe(true)
+  await expect.poll(async () => (await requirement.innerText()).includes('Awaiting review')).toBe(true)
+  await chooseAction('Open conversation')
+  await expect.poll(async () => ({ errors: pipelineConsole.pageErrors,
+    opened: (await pipeline.locator('body').innerText()).includes('The quarterly report can be implemented as a CSV export.'),
+  })).toEqual({ errors: [], opened: true })
+  await pipeline.getByText(/在需求的主仓库中工作/u).waitFor()
+  await entry.click()
+  await board.waitFor()
 
   await toggle.click()
   await toggle.and(plugins.locator('[aria-checked="false"]')).waitFor({ timeout: PLUGIN_TOGGLE_SETTLE_MS })
