@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>角色 · Pipeline Manager</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="secondary.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="index.html">Pipeline Manager</a>
+    <nav class="top-nav" aria-label="主导航">
+      <a href="dashboard.html">仪表盘</a>
+      <a href="index.html">看板</a>
+      <a href="repositories.html">仓库</a>
+      <span aria-disabled="true">终端</span>
+      <a class="active" href="roles.html" aria-current="page">角色</a>
+      <span aria-disabled="true">技能</span>
+      <span aria-disabled="true">定时任务</span>
+      <span aria-disabled="true">RAG</span>
+      <span aria-disabled="true">设置</span>
+    </nav>
+    <span class="account"><i aria-hidden="true"></i> 原型预览</span>
+  </header>
+
+  <main id="main" class="page secondary-page">
+    <div class="secondary-heading">
+      <div>
+        <h1>角色</h1>
+        <p class="muted">查看各阶段的角色绑定与提示词版本。</p>
+      </div>
+    </div>
+
+    <section class="surface secondary-panel" aria-labelledby="bindings-heading">
+      <div class="secondary-section-heading">
+        <h2 id="bindings-heading">阶段绑定</h2>
+        <p class="muted">展开查看示例提示词</p>
+      </div>
+      <div class="detail-list">
+        <details class="role-detail">
+          <summary class="binding-summary">
+            <span>待技术分析 · 执行</span><code>technical-analysis</code><span class="secondary-tag" data-tone="active">v2</span>
+          </summary>
+          <div class="detail-body">
+            <dl class="prompt-versions">
+              <div>
+                <dt>v2 · 已绑定</dt>
+                <dd>分析需求的可行性、影响范围、依赖和风险。逐条核对验收标准，列出需要所有者确认的问题。</dd>
+              </div>
+              <div>
+                <dt>v1 · 历史版本</dt>
+                <dd>列出受影响模块、外部依赖和可能的实现风险。</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+        <details class="role-detail">
+          <summary class="binding-summary">
+            <span>待设计 · 讨论</span><code>design-chat</code><span class="secondary-tag" data-tone="active">v1</span>
+          </summary>
+          <div class="detail-body"><p>回应设计问题，列出可行方案、取舍与待确认决策。</p></div>
+        </details>
+        <details class="role-detail">
+          <summary class="binding-summary">
+            <span>待设计 · 定稿</span><code>design-finalize</code><span class="secondary-tag" data-tone="active">v1</span>
+          </summary>
+          <div class="detail-body"><p>整理已确认的设计范围、关键决策和验收方法。</p></div>
+        </details>
+        <details class="role-detail">
+          <summary class="binding-summary">
+            <span>待开发 · 执行</span><code>development</code><span class="secondary-tag" data-tone="active">v1</span>
+          </summary>
+          <div class="detail-body"><p>按设计实现需求，记录每条验收标准的验证方式和结果。</p></div>
+        </details>
+        <details class="role-detail">
+          <summary class="binding-summary">
+            <span>开发返工 · 执行</span><code>rework</code><span class="secondary-tag" data-tone="active">v1</span>
+          </summary>
+          <div class="detail-body"><p>按退回原因修正问题，重新验证受影响的验收标准。</p></div>
+        </details>
+        <details class="role-detail">
+          <summary class="binding-summary">
+            <span>待审计 · 执行</span><code>audit</code><span class="secondary-tag" data-tone="active">v1</span>
+          </summary>
+          <div class="detail-body"><p>逐项核对设计与验收标准，列出验证证据、缺陷和审计结论。</p></div>
+        </details>
+        <details class="role-detail">
+          <summary class="binding-summary">
+            <span>待验收 · 讨论</span><code>acceptance-chat</code><span class="secondary-tag" data-tone="active">v1</span>
+          </summary>
+          <div class="detail-body"><p>回应验收反馈，记录已验证的结果和需要复测的项目。</p></div>
+        </details>
+        <details class="role-detail">
+          <summary class="binding-summary">
+            <span>待验收 · 定稿</span><code>acceptance-finalize</code><span class="secondary-tag" data-tone="active">v1</span>
+          </summary>
+          <div class="detail-body"><p>汇总验收证据、已处理问题和需要所有者确认的事项。</p></div>
+        </details>
+      </div>
+      <p class="secondary-footnote muted">保存新版本后，现有绑定继续使用原版本，直到更新绑定。历史调用保留登记时的版本。</p>
+    </section>
+  </main>
+</body>
+</html>

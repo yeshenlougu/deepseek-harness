@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>看板 · Pipeline Manager</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="board-icons.js"></script>
+  <script defer src="board.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="index.html">Pipeline Manager</a>
+    <nav class="top-nav" aria-label="主导航">
+      <a href="dashboard.html">仪表盘</a>
+      <a href="index.html" aria-current="page">看板</a>
+      <a href="repositories.html">仓库</a>
+      <span aria-disabled="true">终端</span>
+      <a href="roles.html">角色</a>
+      <span aria-disabled="true">技能</span>
+      <span aria-disabled="true">定时任务</span>
+      <span aria-disabled="true">RAG</span>
+      <span aria-disabled="true">设置</span>
+    </nav>
+    <span class="account"><i></i> 原型预览</span>
+  </header>
+  <main class="page board-page" aria-label="需求看板">
+    <section class="surface toolbar board-toolbar" aria-label="看板工具栏">
+      <div class="controls">
+        <select id="author" aria-label="按作者筛选"><option value="">按作者筛选</option></select>
+        <select id="limit" aria-label="每列显示条数" title="每列显示条数"><option value="30">30 条/列</option><option value="10">10 条/列</option><option value="-1">全部条数</option></select>
+        <label class="board-search"><input id="search" type="search" aria-label="搜索任务名或描述" placeholder="搜索任务名/描述"></label>
+        <select id="sort" aria-label="排序方式"><option value="manual">按执行顺序</option><option value="updated">按更新时间</option></select>
+        <button type="button" data-action="refresh">刷新</button>
+        <button type="button" class="button success" data-action="new">新建需求</button>
+        <button type="button" class="button outline" data-action="import">导入需求</button>
+      </div>
+      <div class="controls">
+        <button type="button" id="multi" aria-pressed="false" data-action="multi">多选</button>
+        <button type="button" id="grid-view" aria-pressed="true" data-action="grid">看板</button>
+        <button type="button" id="list-view" aria-pressed="false" data-action="list">列表</button>
+        <button type="button" id="failed" aria-pressed="false" data-action="failed">失败任务</button>
+        <button type="button" id="hidden-view" aria-pressed="false" data-action="hidden-view">已隐藏</button>
+      </div>
+    </section>
+    <nav class="surface phase-filters" id="phase-filters" aria-label="阶段筛选"></nav>
+    <section class="surface toolbar auto-toolbar" aria-labelledby="auto-title">
+      <div class="controls auto-scope">
+        <h1 id="auto-title" tabindex="-1">自动运行</h1>
+        <div class="controls auto-stages" id="auto-stages" role="group" aria-label="选择自动运行阶段"></div>
+      </div>
+      <div class="controls auto-commands">
+        <button type="button" id="schedule" data-action="schedule" disabled>定时</button>
+        <button type="button" id="select-all" data-action="select-all" aria-pressed="false" disabled>全选</button>
+        <button type="button" class="button primary" id="start" data-action="start" disabled>启动（0）</button>
+        <button type="button" class="button caution" id="stop-all" data-action="stop-all" hidden>停止读取新任务</button>
+        <button type="button" class="button danger" id="force-all" data-action="force-all" hidden>全部强制停止</button>
+      </div>
+    </section>
+    <section class="surface monitor" id="auto-monitor" aria-labelledby="monitor-title" hidden>
+      <h2 id="monitor-title"></h2>
+      <div class="run-grid" id="run-grid"></div>
+    </section>
+    <p class="surface board-hint" id="order-hint"><span aria-hidden="true">ⓘ</span> 拖拽任务卡片可调整列内执行顺序，位置靠上的合格任务优先取用。也可从卡片详情上移或下移。</p>
+    <section class="surface toolbar" id="bulk" aria-label="批量操作" hidden>
+      <span id="bulk-count">已选择 0 条</span>
+      <div class="controls"><button type="button" data-action="bulk-exclude">排除所选</button><button type="button" data-action="bulk-restore">恢复所选</button></div>
+    </section>
+    <section class="lanes" id="lanes" aria-label="需求阶段列" tabindex="0"></section>
+  </main>
+  <div class="toast" id="notice" role="status" hidden></div>
+  <div class="card-menu" id="card-menu" role="menu" aria-label="需求操作" popover="manual"></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>

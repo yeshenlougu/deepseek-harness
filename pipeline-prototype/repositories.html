@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>仓库 · Pipeline Manager</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="secondary.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="index.html">Pipeline Manager</a>
+    <nav class="top-nav" aria-label="主导航">
+      <a href="dashboard.html">仪表盘</a>
+      <a href="index.html">看板</a>
+      <a class="active" href="repositories.html" aria-current="page">仓库</a>
+      <span aria-disabled="true">终端</span>
+      <a href="roles.html">角色</a>
+      <span aria-disabled="true">技能</span>
+      <span aria-disabled="true">定时任务</span>
+      <span aria-disabled="true">RAG</span>
+      <span aria-disabled="true">设置</span>
+    </nav>
+    <span class="account"><i aria-hidden="true"></i> 原型预览</span>
+  </header>
+
+  <main id="main" class="page secondary-page">
+    <div class="secondary-heading">
+      <div>
+        <h1>仓库</h1>
+        <p class="muted">查看工作副本的当前分支、上游和本地变更。</p>
+      </div>
+    </div>
+
+    <section class="surface secondary-panel" aria-labelledby="repos-heading">
+      <div class="secondary-section-heading">
+        <h2 id="repos-heading">已注册工作副本</h2>
+        <p class="muted">3 个示例工作副本</p>
+      </div>
+
+      <div class="repository-grid">
+        <article class="repository-card">
+          <div class="repository-title">
+            <h3>service-api</h3>
+            <span class="secondary-tag" data-tone="active">审计中</span>
+          </div>
+          <p class="repository-path muted"><code>D:/workspace/service-api</code></p>
+          <dl class="secondary-meta">
+            <div><dt>当前分支</dt><dd><code>feature/batch-query</code></dd></div>
+            <div><dt>上游</dt><dd><code>origin/feature/batch-query</code></dd></div>
+            <div><dt>提交差异</dt><dd>领先 0 · 落后 0</dd></div>
+            <div><dt>工作树</dt><dd>干净</dd></div>
+          </dl>
+          <details class="repository-detail">
+            <summary>本地分支 <span class="muted">3 个</span></summary>
+            <ul class="branch-list">
+              <li><code>feature/batch-query</code> <span class="muted">当前</span></li>
+              <li><code>main</code></li>
+              <li><code>release/1.8</code></li>
+            </ul>
+          </details>
+        </article>
+
+        <article class="repository-card">
+          <div class="repository-title">
+            <h3>workbench-web</h3>
+            <span class="secondary-tag" data-tone="success">空闲</span>
+          </div>
+          <p class="repository-path muted"><code>D:/workspace/workbench-web</code></p>
+          <dl class="secondary-meta">
+            <div><dt>当前分支</dt><dd><code>main</code></dd></div>
+            <div><dt>上游</dt><dd><code>origin/main</code></dd></div>
+            <div><dt>提交差异</dt><dd>领先 0 · 落后 2</dd></div>
+            <div><dt>工作树</dt><dd>干净</dd></div>
+          </dl>
+          <details class="repository-detail">
+            <summary>本地分支 <span class="muted">2 个</span></summary>
+            <ul class="branch-list">
+              <li><code>main</code> <span class="muted">当前</span></li>
+              <li><code>feature/customer-tags</code></li>
+            </ul>
+          </details>
+        </article>
+
+        <article class="repository-card">
+          <div class="repository-title">
+            <h3>offline-worker</h3>
+            <span class="secondary-tag" data-tone="warning">有本地改动</span>
+          </div>
+          <p class="repository-path muted"><code>D:/workspace/offline-worker</code></p>
+          <dl class="secondary-meta">
+            <div><dt>当前分支</dt><dd><code>fix/sync-log</code></dd></div>
+            <div><dt>上游</dt><dd><code>origin/fix/sync-log</code></dd></div>
+            <div><dt>提交差异</dt><dd>领先 1 · 落后 0</dd></div>
+            <div><dt>工作树</dt><dd>2 个文件有变更</dd></div>
+          </dl>
+          <details class="repository-detail">
+            <summary>本地分支 <span class="muted">2 个</span></summary>
+            <ul class="branch-list">
+              <li><code>fix/sync-log</code> <span class="muted">当前</span></li>
+              <li><code>main</code></li>
+            </ul>
+          </details>
+          <details class="repository-detail">
+            <summary>本地变更 <span class="muted">2 项</span></summary>
+            <ul class="branch-list">
+              <li><code>src/sync/log.ts</code> <span class="muted">已修改</span></li>
+              <li><code>tests/sync-log.test.ts</code> <span class="muted">未跟踪</span></li>
+            </ul>
+          </details>
+        </article>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
