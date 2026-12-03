@@ -185,61 +185,6 @@ details[open] > .binding-summary::after {
 .secondary-meta dt { color: var(--muted); }
 .secondary-meta dd { margin: 0; overflow-wrap: anywhere; }
 
-.repository-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 8px;
-  align-items: start;
-}
-
-.repository-card {
-  min-width: 0;
-  padding: 12px;
-  border-radius: 7px;
-  background: var(--card);
-}
-
-.repository-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.repository-title h3 {
-  margin: 0;
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-
-.repository-path {
-  margin: 4px 0 12px;
-  overflow-wrap: anywhere;
-}
-
-.repository-detail {
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
-}
-
-.repository-detail summary {
-  min-height: 38px;
-  padding-block: 9px;
-}
-
-.repository-detail summary .muted,
-.branch-list .muted {
-  margin-inline-start: 4px;
-}
-
-.branch-list {
-  margin: 0 0 0 4px;
-  padding-inline-start: 16px;
-  overflow-wrap: anywhere;
-}
-
-.branch-list li + li { margin-top: 4px; }
 .prompt-versions { margin: 0; }
 .prompt-versions > div + div { margin-top: 8px; }
 .prompt-versions dt { color: var(--muted); }

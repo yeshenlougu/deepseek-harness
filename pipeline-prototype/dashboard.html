@@ -3,102 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="0; url=index.html#dashboard">
   <title>仪表盘 · Pipeline Manager</title>
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="secondary.css">
 </head>
 <body>
-  <header class="site-header">
-    <a class="brand" href="index.html">Pipeline Manager</a>
-    <nav class="top-nav" aria-label="主导航">
-      <a class="active" href="dashboard.html" aria-current="page">仪表盘</a>
-      <a href="index.html">看板</a>
-      <a href="repositories.html">仓库</a>
-      <span aria-disabled="true">终端</span>
-      <a href="roles.html">角色</a>
-      <span aria-disabled="true">技能</span>
-      <span aria-disabled="true">定时任务</span>
-      <span aria-disabled="true">RAG</span>
-      <span aria-disabled="true">设置</span>
-    </nav>
-    <span class="account"><i aria-hidden="true"></i> 原型预览</span>
-  </header>
-
-  <main id="main" class="page secondary-page">
-    <div class="secondary-heading">
-      <div>
-        <h1>仪表盘</h1>
-        <p class="muted">查看需求阶段分布和最近的 Agent 调用。</p>
-      </div>
-      <a class="button primary" href="index.html">打开看板</a>
-    </div>
-
-    <section class="surface secondary-panel" aria-labelledby="phase-heading">
-      <div class="secondary-section-heading">
-        <h2 id="phase-heading">阶段统计</h2>
-        <p class="muted">共 8 条需求</p>
-      </div>
-      <dl class="phase-totals">
-        <div class="phase-total phase-analysis"><dt>待技术分析</dt><dd>2</dd></div>
-        <div class="phase-total phase-design"><dt>待设计</dt><dd>0</dd></div>
-        <div class="phase-total phase-development"><dt>待开发</dt><dd>0</dd></div>
-        <div class="phase-total phase-rework"><dt>开发返工</dt><dd>0</dd></div>
-        <div class="phase-total phase-audit"><dt>待审计</dt><dd>1</dd></div>
-        <div class="phase-total phase-acceptance"><dt>待验收</dt><dd>2</dd></div>
-        <div class="phase-total phase-done"><dt>已完成</dt><dd>3</dd></div>
-      </dl>
-    </section>
-
-    <section class="surface secondary-panel" aria-labelledby="calls-heading">
-      <div class="secondary-section-heading">
-        <h2 id="calls-heading">最近调用</h2>
-        <p class="muted">示例记录 · 按开始时间倒序</p>
-      </div>
-      <div class="detail-list">
-        <details>
-          <summary class="record-summary">
-            <span class="record-title">优化服务参数批量查询<span class="record-subtitle">待审计 · 执行</span></span>
-            <span class="secondary-tag" data-tone="active">执行中</span>
-            <time class="muted" datetime="2026-05-14T10:24:00+08:00">05-14 10:24</time>
-          </summary>
-          <div class="detail-body">
-            <dl class="secondary-meta">
-              <div><dt>调用 ID</dt><dd><code>RUN-028</code></dd></div>
-              <div><dt>角色版本</dt><dd><code>audit</code> v1</dd></div>
-            </dl>
-            <p class="muted">Agent 正在核对批量查询的分页、空结果和错误反馈。</p>
-          </div>
-        </details>
-        <details>
-          <summary class="record-summary">
-            <span class="record-title">增加客户标签筛选条件<span class="record-subtitle">待验收 · 定稿</span></span>
-            <span class="secondary-tag" data-tone="success">成功</span>
-            <time class="muted" datetime="2026-05-14T09:10:00+08:00">05-14 09:10</time>
-          </summary>
-          <div class="detail-body">
-            <dl class="secondary-meta">
-              <div><dt>调用 ID</dt><dd><code>RUN-027</code></dd></div>
-              <div><dt>角色版本</dt><dd><code>acceptance-finalize</code> v1</dd></div>
-            </dl>
-            <p>已验证标签筛选、空结果和清空筛选。待所有者确认验收。</p>
-          </div>
-        </details>
-        <details>
-          <summary class="record-summary">
-            <span class="record-title">查看离线任务同步记录<span class="record-subtitle">待验收 · 定稿</span></span>
-            <span class="secondary-tag" data-tone="warning">已中断</span>
-            <time class="muted" datetime="2026-05-13T16:42:00+08:00">05-13 16:42</time>
-          </summary>
-          <div class="detail-body">
-            <dl class="secondary-meta">
-              <div><dt>调用 ID</dt><dd><code>RUN-026</code></dd></div>
-              <div><dt>角色版本</dt><dd><code>acceptance-finalize</code> v1</dd></div>
-            </dl>
-            <p>调用在同步结果复核前中断，未生成验收结论。</p>
-          </div>
-        </details>
-      </div>
-    </section>
-  </main>
+  <p><a href="index.html#dashboard">打开仪表盘</a></p>
 </body>
 </html>

@@ -33,8 +33,11 @@ const tasks = [
   sample(8, 'done', '优化任务列表的空状态', '为空列表增加说明和返回筛选入口，统一布局间距。', 0, '已完成', 1),
 ];
 const runners = Object.fromEntries(autoOrder.map(id => [id, {
-  state: 'stopped', started: null, processed: 0, planned: null,
+  state: 'stopped', started: null, processed: 0,
 }]));
+const scheduleRules = new Map();
+const scheduleKinds = { start: { label: '开启自动运行', at: '21:00' }, drain: { label: '定时排空', at: '06:00' } };
+let nextRuleId = 1;
 const active = new Map();
 const chosenStages = new Set(['analysis', 'dev', 'audit']);
 const selectedTasks = new Set();
@@ -53,7 +56,7 @@ const actionGlyphs = {
   refresh: 'refresh-outline', new: 'plus-outline', import: 'upload-outline', multi: 'checklist-outline',
   grid: 'layers-outline', list: 'flat-list-outline', failed: 'warning-triangle-outline', 'hidden-view': 'eye-off-outline',
   schedule: 'clock-outline', 'select-all': 'check-outline', start: 'play-outline', stop: 'pause-outline',
-  'stop-all': 'pause-outline', force: 'stop-fill', 'force-all': 'stop-fill', 'clear-schedule': 'close-outline',
+  'stop-all': 'pause-outline', force: 'stop-fill', 'force-all': 'stop-fill',
   advance: 'check-outline', rework: 'refresh-outline', retry: 'refresh-outline', 'move-up': 'chevron-up-outline',
   'move-down': 'chevron-down-outline', withdraw: 'chevron-left-outline', hide: 'eye-off-outline',
   unhide: 'eye-outline', delete: 'trash-outline', 'bulk-exclude': 'pause-outline', 'bulk-restore': 'play-outline',
@@ -119,27 +122,37 @@ function runnerControls(id, compact) {
   return [
     run.state === 'running' ? action(compact ? `停止取新（${count}）` : '停止读取新任务', 'stop', id, `${link} caution`) : '',
     run.state !== 'stopped' ? action('强制停止', 'force', id, `${link} danger`) : action('启动', 'start', id, `${link} ${compact ? 'primary' : ''}`),
-    compact ? action(run.planned ? '已定时' : '定时', 'schedule', id) : '',
   ].join('');
+}
+
+const rulesFor = id => [...scheduleRules.values()].filter(rule => rule.stage === id);
+
+function laneScheduleButton(id) {
+  const count = rulesFor(id).length;
+  const label = `${phaseName(id)}定时调度${count ? `（${count} 条规则）` : ''}`;
+  return action('', 'schedule', id, `lane-schedule${count ? ' has-rules' : ''}`, `aria-label="${label}" title="${label}" aria-haspopup="dialog"`);
 }
 
 function renderRunner(id) {
   const run = runners[id];
   const jobs = workIn(id);
+  const next = rulesFor(id).reduce((first, rule) => !first || rule.next < first.next ? rule : first, null);
   const phaseInfo = phases.find(item => item[0] === id);
   const age = run => Math.floor((Date.now() - run.started) / 1000);
   return `<article class="run-card"><div class="run-head">${dot(run.state === 'running' ? 'var(--green)' : 'var(--muted)')}<h3>${phaseName(id)}</h3><span class="tag ${run.state === 'running' ? 'running' : ''}">${runnerLabel[run.state]}</span></div>
     <div class="run-actions">${runnerControls(id, false)}</div>
     ${jobs.length ? jobs.map(([taskId, current]) => `<div class="live-task"><div class="task-line"><strong>正在处理 · ${escapeHtml(tasks.find(task => task.id === taskId).title)}</strong>${action('查看详情', 'detail', taskId, 'link-button')}</div><span class="run-note">处理工具结果 · 已用时 ${Math.floor(age(current) / 60)} 分 ${age(current) % 60} 秒</span><span class="run-note">0 秒前有输出</span></div>`).join('') : `<p class="run-note">${run.state === 'running' ? '扫描中…' : '当前没有活动自动调用'}</p>`}
-    ${run.planned ? `<p class="run-note">计划启动 · ${stamp(run.planned)}</p>` : ''}
+    ${next ? `<p class="run-note">${scheduleKinds[next.kind].label} · ${stamp(next.next)}</p>` : ''}
     <div class="run-stats"><span>已处理 ${run.processed} 个</span><span>并发 ${jobs.length}/${phaseInfo[3]}</span>${run.started ? `<time title="本次启动时间">${stamp(run.started)}</time>` : ''}</div></article>`;
 }
 
 function renderCard(task, label, canReorder) {
   const stateTag = task.excluded ? '<span class="tag alert">已排除</span>' : task.state === '待处理' || task.stage === 'done' ? '' : `<span class="tag ${task.state === '执行中' ? 'running' : 'alert'}">${task.state}</span>`;
+  const title = multi
+    ? action(escapeHtml(task.title), 'toggle-task', task.id, 'link-button', `aria-pressed="${selectedTasks.has(task.id)}"`)
+    : action(escapeHtml(task.title), 'detail', task.id, 'link-button');
   return `<article class="task-card" data-task="${task.id}" data-excluded="${task.excluded}" draggable="${canReorder}">
-    <div class="card-heading"><h3>${action(escapeHtml(task.title), 'detail', task.id, 'link-button')}</h3><span class="tag">${label}</span>${action(glyph('ellipsis-outline'), 'more', task.id, 'card-more', `aria-label="更多操作：${escapeHtml(task.title)}" aria-haspopup="menu" aria-expanded="false" aria-controls="card-menu"`)}</div>
-    ${multi ? `<label><input type="checkbox" data-task-select="${task.id}" ${selectedTasks.has(task.id) ? 'checked' : ''}>选中此需求</label>` : ''}
+    <div class="card-heading"><h3>${title}</h3><span class="tag">${label}</span>${action(glyph('ellipsis-outline'), 'more', task.id, 'card-more', `aria-label="更多操作：${escapeHtml(task.title)}" aria-haspopup="menu" aria-expanded="false" aria-controls="card-menu"`)}</div>
     <div>${stateTag}${task.reworked ? '<span class="tag alert">开发返工过</span>' : ''}</div>
     <p class="card-meta">${date(task.updated)} · ${escapeHtml(task.author)}${task.priority ? ` · ${escapeHtml(task.priority)}` : ''}</p>
     <p class="task-summary">${escapeHtml(task.summary) || '暂无需求说明'}</p>
@@ -191,6 +204,9 @@ document.addEventListener('pointerdown', event => {
   if (menuTrigger && !cardMenu.contains(event.target) && !event.target.closest('[data-action="more"]')) closeMenuOnLayoutChange();
 });
 window.addEventListener('resize', closeMenuOnLayoutChange);
+window.addEventListener('hashchange', () => {
+  if ($('view-board').hidden) closeCardMenu();
+});
 document.addEventListener('scroll', event => {
   if (event.target !== cardMenu) closeMenuOnLayoutChange();
 }, true);
@@ -234,16 +250,15 @@ function renderAutomation(focused) {
   }
   $('select-all').disabled = available.length === 0;
   $('select-all').setAttribute('aria-pressed', allSelected);
-  $('schedule').disabled = selected.length === 0;
   $('start').innerHTML = actionLabel(`启动（${selected.length}）`, 'start');
   $('start').disabled = selected.length === 0;
 
-  const monitored = autoOrder.filter(id => runners[id].state !== 'stopped' || runners[id].planned);
+  const monitored = autoOrder.filter(id => runners[id].state !== 'stopped' || rulesFor(id).length);
   const activeCount = monitored.filter(id => runners[id].state !== 'stopped').length;
   $('stop-all').hidden = !autoOrder.some(id => runners[id].state === 'running');
   $('force-all').hidden = monitored.length === 0;
   $('auto-monitor').hidden = monitored.length === 0;
-  $('monitor-title').innerHTML = activeCount ? `${dot('var(--green)')}自动运行（${activeCount}）` : '定时启动';
+  $('monitor-title').innerHTML = activeCount ? `${dot('var(--green)')}自动运行（${activeCount}）` : '定时调度';
   $('run-grid').innerHTML = monitored.map(renderRunner).join('');
 
   if (focused?.closest('.auto-toolbar') && (focused.hidden || focused.disabled)) {
@@ -252,11 +267,15 @@ function renderAutomation(focused) {
   }
 }
 
+function renderBulkCount() {
+  $('bulk-count').textContent = `已选择 ${selectedTasks.size} 条`;
+}
+
 function render() {
   closeMenuOnLayoutChange();
   const focused = document.activeElement;
   const focusWasInMonitor = focused?.closest('#run-grid');
-  const focusQuery = focused?.matches('[data-action]') ? `[data-action="${focused.dataset.action}"][data-id="${focused.dataset.id ?? ''}"]` : focused?.matches('[data-task-select]') ? `[data-task-select="${focused.dataset.taskSelect}"]` : '';
+  const focusQuery = focused?.matches('[data-action]') ? `[data-action="${focused.dataset.action}"][data-id="${focused.dataset.id ?? ''}"]` : '';
   const filtered = tasks.filter(displayMatch);
   $('phase-filters').innerHTML = [['', '全部', '#64748b'], ...phases].map(([id, label, color]) => `<button type="button" class="phase-pill" aria-pressed="${phase === id}" data-action="phase" data-id="${id}">${dot(color)}${label} ${id ? filtered.filter(task => task.stage === id).length : filtered.length}</button>`).join('');
   renderAutomation(focused);
@@ -266,7 +285,7 @@ function render() {
   $('grid-view').setAttribute('aria-pressed', view === 'grid');
   $('list-view').setAttribute('aria-pressed', view === 'list');
   $('bulk').hidden = !multi;
-  $('bulk-count').textContent = `已选择 ${selectedTasks.size} 条`;
+  renderBulkCount();
   $('lanes').classList.toggle('list-mode', view === 'list');
   const manual = $('sort').value === 'manual';
   $('order-hint').lastChild.textContent = manual ? ' 拖拽任务卡片可调整列内执行顺序，位置靠上的合格任务优先取用。也可从卡片详情上移或下移。' : ' 当前按更新时间查看。切回「按执行顺序」可拖拽调整自动运行的取用顺序。';
@@ -275,7 +294,7 @@ function render() {
     const cards = filtered.filter(task => task.stage === id);
     if (!manual) cards.sort((a, b) => b.updated - a.updated);
     const shown = limit < 0 ? cards : cards.slice(0, limit);
-    return `<section class="lane" style="--phase:${color}" aria-label="${label}"><header><h2 class="lane-title">${dot(color)}${label}<span class="lane-count">${cards.length}</span></h2>${max ? `<div class="lane-tools">${runnerControls(id, true)}</div>` : ''}</header><div class="card-stack">${shown.map(task => renderCard(task, label, manual && view === 'grid' && !multi)).join('') || '<p class="empty-lane">暂无匹配需求</p>'}${shown.length < cards.length ? `<p class="empty-lane">另有 ${cards.length - shown.length} 条</p>` : ''}</div></section>`;
+    return `<section class="lane" style="--phase:${color}" aria-label="${label}"><header><h2 class="lane-title">${dot(color)}${label}${laneScheduleButton(id)}<span class="lane-count">${cards.length}</span></h2>${max ? `<div class="lane-tools">${runnerControls(id, true)}</div>` : ''}</header><div class="card-stack">${shown.map(task => renderCard(task, label, manual && view === 'grid' && !multi)).join('') || '<p class="empty-lane">暂无匹配需求</p>'}${shown.length < cards.length ? `<p class="empty-lane">另有 ${cards.length - shown.length} 条</p>` : ''}</div></section>`;
   }).join('');
   if (focusQuery && !focused.isConnected && !dialog.open) {
     const replacement = document.querySelector(focusQuery);
@@ -319,11 +338,11 @@ function settle(id, forced) {
 
 function force(stages) {
   const count = stages.reduce((total, stage) => total + workIn(stage).length, 0);
-  const plans = stages.filter(stage => runners[stage].planned).length;
-  showDialog(form('确认强制停止', `<p>${stages.map(phaseName).join('、')}</p><p>将停止取新、取消 ${count} 个活动自动调用和 ${plans} 条定时计划。</p>`, '强制停止'), () => {
+  const plans = [...scheduleRules].filter(([, rule]) => stages.includes(rule.stage));
+  showDialog(form('确认强制停止', `<p>${stages.map(phaseName).join('、')}</p><p>将停止取新、取消 ${count} 个活动自动调用和 ${plans.length} 条定时规则。</p>`, '强制停止'), () => {
+    for (const [ruleId] of plans) scheduleRules.delete(ruleId);
     for (const id of stages) {
       runners[id].state = 'stopped';
-      runners[id].planned = null;
       for (const [taskId] of workIn(id)) settle(taskId, true);
     }
     closeAndRender();
@@ -331,23 +350,137 @@ function force(stages) {
   });
 }
 
-function schedule(stages) {
-  const current = stages.length === 1 ? runners[stages[0]].planned : null;
-  const time = current ? new Date(current - new Date(current).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : '';
-  showDialog(form('定时启动', `<p>${stages.map(phaseName).join('、')} · 使用本机时区</p><label>启动日期和时间<input required type="datetime-local" name="when" value="${time}"></label>${current ? action('取消本阶段计划', 'clear-schedule', stages[0], 'link-button danger') : ''}`, '保存计划'), values => {
-    const when = new Date(values.get('when')).getTime();
-    if (!(when > Date.now())) {
-      $('form-error').textContent = '请选择未来的时间';
-      $('form-error').hidden = false;
-      return;
-    }
-    for (const stage of stages) runners[stage].planned = when;
-    closeAndRender();
-    notify('已保存本次预览的定时计划');
-  });
+function localDay(time) {
+  const day = new Date(time);
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
 }
 
-const repositories = ['service-api', 'workbench-web', 'offline-worker'];
+function nextDaily(at, after) {
+  const [hours, minutes] = at.split(':').map(Number);
+  const day = new Date(after);
+  day.setHours(hours, minutes, 0, 0);
+  if (day.getTime() <= after) {
+    day.setDate(day.getDate() + 1);
+    day.setHours(hours, minutes, 0, 0);
+  }
+  return day.getTime();
+}
+
+function renderScheduleList() {
+  const filter = $('schedule-filter');
+  const list = $('schedule-rules');
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.rule : null;
+  const rules = [...scheduleRules].filter(([, rule]) => !filter.value || rule.stage === filter.value);
+  list.innerHTML = rules.length ? `<ul>${rules.map(([id, rule]) => `<li>
+      <div><strong>${phaseName(rule.stage)} · ${scheduleKinds[rule.kind].label}</strong><span class="muted">${rule.repeat === 'daily' ? `每天 ${rule.at}` : `单次 ${localDay(rule.next)} ${rule.at}`}</span></div>
+      <button type="button" class="link-button danger" data-rule="${id}" aria-label="移除${phaseName(rule.stage)}${scheduleKinds[rule.kind].label}规则 ${rule.at}">移除</button>
+    </li>`).join('')}</ul>` : `<div class="schedule-empty"><strong>${filter.value ? '该列暂无定时规则' : '暂无定时规则'}</strong><p>可从看板列头的时钟按钮按列配置，或在下方直接新增。</p></div>`;
+  if (focused) (list.querySelector(`[data-rule="${focused}"]`) ?? filter).focus({ preventScroll: true });
+}
+
+const scheduleSegments = (group, label, options) => `<div class="schedule-segments" role="group" aria-label="${label}">${options.map(([key, text], index) => `<button type="button" data-${group}="${key}" aria-pressed="${index === 0}">${text}</button>`).join('')}</div>`;
+
+function schedule(stage) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const options = phases.map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+  const trigger = stage ? `.lane-schedule[data-id="${stage}"]` : '#schedule';
+  let kind = 'start';
+  let repeat = 'daily';
+  const times = Object.fromEntries(Object.entries(scheduleKinds).map(([id, info]) => [id, info.at]));
+  showDialog(`<header class="schedule-header"><h2 id="dialog-title">定时调度</h2>${action(glyph('close-outline'), 'close', '', 'schedule-close', 'aria-label="关闭定时调度" title="关闭"')}</header>
+    <select id="schedule-filter" aria-label="筛选列" autofocus><option value="">筛选列</option>${options}</select>
+    <div id="schedule-rules"></div>
+    <section class="schedule-editor" aria-labelledby="schedule-heading">
+      <header class="schedule-header"><h3 id="schedule-heading">新增规则</h3><button type="button" id="schedule-toggle" class="link-button" aria-expanded="true" aria-controls="schedule-form">收起</button></header>
+      <form id="schedule-form">
+        <div class="schedule-row">
+          <div class="schedule-field"><label for="schedule-stage">列</label><select id="schedule-stage" name="stage">${options}</select></div>
+          <div class="schedule-field"><span>动作</span>${scheduleSegments('kind', '动作', Object.entries(scheduleKinds).map(([id, { label }]) => [id, label]))}</div>
+        </div>
+        <div class="schedule-row schedule-time-row">
+          <div class="schedule-field"><span>时间</span>${scheduleSegments('repeat', '执行频率', [['daily', '每天'], ['once', '单次']])}</div>
+          <div class="schedule-field"><input id="schedule-day" name="day" type="date" aria-label="执行日期" hidden disabled required><input id="schedule-at" name="at" type="time" step="60" aria-label="执行时间" title="使用浏览器时区：${escapeHtml(zone)}" required></div>
+        </div>
+        <p id="schedule-drain-note" class="muted" hidden>排空 = 到点不再取新任务，进行中的任务跑完自然结束</p>
+        <p id="schedule-unavailable" class="muted" hidden>此列不支持自动运行，不能添加调度规则。</p>
+        <p id="schedule-error" role="alert" hidden></p>
+        <footer class="schedule-footer"><span id="schedule-status" class="muted" role="status"></span><button type="submit" id="schedule-add" class="button primary">添加规则</button></footer>
+      </form>
+    </section>`, values => {
+    const stage = values.get('stage');
+    const at = values.get('at');
+    const now = Date.now();
+    const next = repeat === 'daily' ? nextDaily(at, now) : new Date(`${values.get('day')}T${at}`).getTime();
+    let error = '';
+    if (!runners[stage]) error = '此列不支持自动运行，请选择其他列。';
+    else if (!(next > now)) error = '请选择未来的日期和时间。';
+    else if (rulesFor(stage).some(rule => rule.kind === kind && rule.repeat === repeat && (repeat === 'daily' ? rule.at === at : rule.next === next))) error = '该列已存在相同的规则。';
+    $('schedule-error').textContent = error;
+    $('schedule-error').hidden = !error;
+    $('schedule-status').textContent = '';
+    if (error) return;
+    scheduleRules.set(nextRuleId++, { stage, kind, repeat, at, next });
+    if ($('schedule-filter').value) $('schedule-filter').value = stage;
+    renderScheduleList();
+    render();
+    $('schedule-status').textContent = '已添加规则';
+  }, 'schedule-dialog');
+
+  const stageInput = $('schedule-stage');
+  const dateInput = $('schedule-day');
+  const timeInput = $('schedule-at');
+  const form = $('schedule-form');
+  const refreshEditor = () => {
+    const unavailable = !runners[stageInput.value];
+    const once = repeat === 'once';
+    $('schedule-heading').textContent = `新增规则 · ${phaseName(stageInput.value)}`;
+    $('schedule-drain-note').hidden = kind !== 'drain';
+    $('schedule-unavailable').hidden = !unavailable;
+    $('schedule-add').disabled = unavailable;
+    dateInput.hidden = dateInput.disabled = !once;
+    $('schedule-error').hidden = true;
+    $('schedule-status').textContent = '';
+  };
+  stageInput.value = stage || phases[0][0];
+  $('schedule-filter').value = stage;
+  dateInput.value = dateInput.min = localDay(Date.now());
+  timeInput.value = times[kind];
+  refreshEditor();
+  renderScheduleList();
+
+  $('schedule-filter').addEventListener('change', renderScheduleList);
+  $('schedule-rules').addEventListener('click', event => {
+    const button = event.target.closest('[data-rule]');
+    if (!button || !scheduleRules.delete(Number(button.dataset.rule))) return;
+    renderScheduleList();
+    render();
+    $('schedule-status').textContent = '已移除规则';
+  });
+  $('schedule-toggle').addEventListener('click', event => {
+    form.hidden = !form.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!form.hidden));
+    event.currentTarget.textContent = form.hidden ? '展开' : '收起';
+  });
+  form.addEventListener('input', refreshEditor);
+  form.addEventListener('click', event => {
+    const button = event.target.closest('[data-kind], [data-repeat]');
+    if (!button || button.getAttribute('aria-pressed') === 'true') return;
+    button.parentElement.querySelector('[aria-pressed="true"]').setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-pressed', 'true');
+    if (button.dataset.kind) {
+      times[kind] = timeInput.value;
+      kind = button.dataset.kind;
+      timeInput.value = times[kind];
+    } else repeat = button.dataset.repeat;
+    refreshEditor();
+  });
+  dialog.onclose = () => {
+    if (!dialog.open && !$('view-board').hidden) {
+      (document.querySelector(trigger) ?? $('schedule')).focus({ preventScroll: true });
+    }
+  };
+}
+
 const priorities = ['低', '普通', '高', '紧急'];
 
 function appendNewTasks(items) {
@@ -392,7 +525,7 @@ function newRequirement() {
       </div></div>
       <div class="requirement-row"><label for="req-priority">优先级</label><select id="req-priority" name="priority">${priorities.map(label => `<option${label === '普通' ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
       <div class="requirement-row" role="group" aria-labelledby="req-repo-label"><span id="req-repo-label">关联仓库</span><div class="requirement-repos">
-        <div class="controls requirement-options">${repositories.map(repo => `<label><input type="checkbox" name="repositories" value="${repo}">${repo}</label>`).join('')}</div>
+        <div class="controls requirement-options">${repositoryRegistry.names().map(repo => `<label><input type="checkbox" name="repositories" value="${escapeHtml(repo)}">${escapeHtml(repo)}</label>`).join('')}</div>
         <p class="muted" id="req-repo-hint">可多选，未绑定时等待手动配置</p>
         <div class="requirement-primary" id="req-primary-row" hidden><label for="req-primary">主仓库</label><select id="req-primary" name="primary" disabled></select></div>
       </div></div>
@@ -553,7 +686,8 @@ function deleteTask(task) {
 }
 
 document.addEventListener('click', event => {
-  const button = event.target.closest('[data-action]');
+  const button = event.target.closest('[data-action]')
+    ?? event.target.closest('.task-card')?.querySelector('[data-action="toggle-task"]');
   if (!button) {
     if (event.target === dialog) dialog.close();
     return;
@@ -585,6 +719,13 @@ document.addEventListener('click', event => {
     }
     case 'close': dialog.close(); return;
     case 'detail': detail(task); return;
+    case 'toggle-task': {
+      const selected = !selectedTasks.delete(task.id);
+      if (selected) selectedTasks.add(task.id);
+      button.setAttribute('aria-pressed', String(selected));
+      renderBulkCount();
+      return;
+    }
     case 'new': newRequirement(); return;
     case 'import': importTasks(); return;
     case 'refresh': notify('已刷新本页的示例数据'); break;
@@ -614,8 +755,7 @@ document.addEventListener('click', event => {
     case 'start': (id ? [id] : selectedStages()).forEach(start); break;
     case 'stop': case 'stop-all': (id ? [id] : autoOrder).forEach(stop); break;
     case 'force': case 'force-all': force(id ? [id] : autoOrder); return;
-    case 'schedule': schedule(id ? [id] : selectedStages()); return;
-    case 'clear-schedule': runners[id].planned = null; closeAndRender(); notify('已取消计划'); return;
+    case 'schedule': schedule(id); return;
     case 'exclude': task.excluded = !task.excluded; break;
     case 'move-up': case 'move-down': {
       const siblings = tasks.filter(item => item.stage === task.stage);
@@ -661,12 +801,7 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('change', event => {
-  const key = Number(event.target.dataset.taskSelect);
-  if (key) {
-    if (event.target.checked) selectedTasks.add(key);
-    else selectedTasks.delete(key);
-  }
-  if (key || ['author', 'limit', 'sort'].includes(event.target.id)) render();
+  if (['author', 'limit', 'sort'].includes(event.target.id)) render();
 });
 $('search').addEventListener('input', render);
 $('lanes').addEventListener('dragstart', event => {
@@ -713,13 +848,19 @@ function tick() {
   for (const [id, current] of active) {
     if (current.ends <= time) { settle(id, false); changed = true; }
   }
+  const due = [...scheduleRules].filter(([, rule]) => rule.next <= time)
+    .sort(([, a], [, b]) => a.next - b.next || Number(a.kind === 'drain') - Number(b.kind === 'drain'));
+  for (const [id, rule] of due) {
+    if (rule.kind === 'start') start(rule.stage);
+    else stop(rule.stage);
+    if (rule.repeat === 'daily') rule.next = nextDaily(rule.at, time);
+    else scheduleRules.delete(id);
+    changed = true;
+  }
+  if (due.length && dialog.open && dialog.classList.contains('schedule-dialog')) renderScheduleList();
   for (const [id, , , cap] of phases) {
     const runner = runners[id];
-    if (!runner) continue;
-    if (runner.planned && runner.planned <= time) {
-      runner.planned = null; start(id); changed = true;
-    }
-    if (runner.state !== 'running') continue;
+    if (!runner || runner.state !== 'running') continue;
     let available = cap - workIn(id).length;
     for (const task of tasks) {
       if (!available) break;
