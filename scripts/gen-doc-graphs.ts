@@ -138,6 +138,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Serves the owner-only upload route that imports each conversation of a DeepSeek chat export as a Session, and the upload limits the browser checks first.',
   },
   {
+    key: 'mediaGeneration',
+    pkg: 'media-generation',
+    title: 'Workspace media generation',
+    mode: 'service',
+    note: 'Owns durable generation and asset reads for the media tools, Web routes, and optional canvas.',
+  },
+  {
     key: 'headlessStartup',
     pkg: 'headless',
     title: 'Headless invocation options',

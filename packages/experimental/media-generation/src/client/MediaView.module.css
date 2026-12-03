@@ -1,0 +1,155 @@
+.taskRow[data-disclosure-row] {
+  height: auto;
+  min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+}
+
+.taskHeading {
+  flex-wrap: wrap;
+  column-gap: 8px;
+  align-items: baseline;
+}
+
+.taskStatus {
+  overflow-wrap: anywhere;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 20px;
+}
+
+.taskBody,
+.settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+}
+
+.taskBody {
+  padding: 8px 0 8px calc(22px + var(--dsh-content-font-delta, 0px));
+}
+
+.hint,
+.warning {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.warning {
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.raw {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.assets,
+.modelList,
+.operations {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.asset {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.preview {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  min-width: 0;
+  border-radius: var(--dsw-radius-sm);
+  object-fit: contain;
+}
+
+.download {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 28px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.settingsHeader {
+  display: grid;
+  gap: 4px;
+}
+
+.settingsTitle,
+.modelTitle {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.model {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.modelTitle {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.operations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.operation,
+.options {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.options {
+  display: grid;
+  gap: 4px;
+}
+
+.option {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.optionLabel {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.optionValues {
+  margin: 0;
+}

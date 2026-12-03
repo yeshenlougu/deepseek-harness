@@ -234,6 +234,81 @@ Host service backing the generated `ctx.remote.directoryPicker` namespace. The s
 
 Source: [`packages/api/workspace-controller/src/directory-picker.ts`](../../packages/api/workspace-controller/src/directory-picker.ts)
 
+<a id="ctxmediageneration--mediageneration"></a>
+
+### `ctx.mediaGeneration` — `MediaGeneration`
+
+Media execution and artifact authority for one Host composition.
+
+```ts cordis-catalog
+/**
+ * List configured model capabilities without credentials or connection URLs.
+ * @param scope - authenticated Workspace owner.
+ * @param operation - optional operation filter.
+ * @returns admitted model configuration entries and operation defaults.
+ */
+listModels(scope: MediaScope, operation?: MediaOperation): { models: Omit<Model, 'connectionId'>[]; defaults: Record<string, string> }
+
+/**
+ * Resolve a request against configured model capabilities and asset access.
+ * @param scope - authenticated Workspace owner.
+ * @param request - generation request.
+ * @returns the frozen provider request.
+ */
+resolve(scope: MediaScope, request: MediaRequest): MediaSpec
+
+/**
+ * Reserve the paid operation before its asynchronous execution.
+ * @param scope - authenticated Workspace owner.
+ * @param operationId - consumer-owned stable ID for one deliberate submission.
+ * @param spec - frozen resolved request.
+ * @returns the durable task; duplicates with the same specification return the same task.
+ */
+submit(scope: MediaScope, operationId: string, spec: MediaSpec): MediaTask
+
+/**
+ * Get an authorized task without acquiring or resubmitting it.
+ * @param scope - authenticated Workspace owner.
+ * @param id - task identifier.
+ * @returns current task and published assets.
+ */
+getTask(scope: MediaScope, id: string): MediaTask
+
+/**
+ * List visible tasks in newest-first order.
+ * @param scope - authenticated Workspace owner.
+ * @param before - preceding page's last task key, if any.
+ * @returns up to 50 authorized task views.
+ */
+listTasks(scope: MediaScope, before?: { id: string; updatedAt: number }): MediaTask[]
+
+/**
+ * Cancel a queued task or record a supported remote cancellation request.
+ * @param scope - authenticated Workspace owner.
+ * @param id - task identifier.
+ * @returns the cancellation disposition, which says nothing about refunds.
+ */
+cancel(scope: MediaScope, id: string): 'cancelled' | 'pending' | 'unavailable' | 'settled'
+
+/**
+ * Retry a previously failed result download without creating a generation.
+ * @param scope - authenticated Workspace owner.
+ * @param id - task identifier.
+ * @returns the updated task.
+ */
+retryFetch(scope: MediaScope, id: string): MediaTask
+
+/**
+ * Authorize an immutable published asset and open bounded segment reads.
+ * @param scope - authenticated Workspace owner.
+ * @param id - asset identifier.
+ * @returns metadata and a reader for a validated byte segment.
+ */
+openAsset(scope: MediaScope, id: string): MediaAsset & { read(offset: number, length: number): Uint8Array }
+```
+
+Source: [`packages/experimental/media-generation/src/index.ts`](../../packages/experimental/media-generation/src/index.ts)
+
 <a id="ctxterminalcontroller--terminalcontroller"></a>
 
 ### `ctx.terminalController` — `TerminalController`

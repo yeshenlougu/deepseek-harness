@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-03-durable-media-operations.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-03-durable-media-operations.md
+/agent-note-durable-media-operations:
+  en: 72cc86edeadaa786
+  zh: 31b10efc0815a9cd
+/agent-note-durable-media-operations/problem:
+  en: 88833c4e774cb850
+  zh: bd81f489b2905c47
+/agent-note-durable-media-operations/decision:
+  en: c7324add91a1f3d9
+  zh: e64d40c436f0e24f
+/agent-note-durable-media-operations/alternatives-considered:
+  en: 2a8451436e0bafab
+  zh: 62adb780e3cd6b64
+/agent-note-durable-media-operations/consequences:
+  en: 9de5b59b832c91aa
+  zh: 77788a81a1f6022f

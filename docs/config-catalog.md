@@ -2892,6 +2892,46 @@ export interface McpManagedServerEntry {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-manager -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-media-generation -->
+<a id="deepseek-aidsh-media-generation"></a>
+
+## `@deepseek-ai/dsh-media-generation`
+
+- `inject`: `credentials` · `workspaceRegistry`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/experimental/media-generation/src/index.ts:49`](../packages/experimental/media-generation/src/index.ts)
+
+```ts config-catalog
+/** The profile-owned connection and model roster and execution limits. */
+export interface Config extends MediaSharedConfig {
+  /** Absolute directory for the private task and asset databases. */
+  readonly directory: string
+  /** Configured provider connections. Change version when replacing a provider account. */
+  readonly connections: readonly ReturnType<typeof connectionSchema>[]
+  /** Model capabilities confirmed for the configured connections. */
+  readonly models: readonly ReturnType<typeof modelSchema>[]
+  /** Default model config ID by operation; absent entries require explicit selection. */
+  readonly defaults: Readonly<Record<string, string>>
+  /** Maximum UTF-8 prompt bytes. */
+  readonly maxPromptBytes: number
+  /** Maximum bytes per output or input. */
+  readonly maxAssetBytes: number
+  /** Initial interval between provider reads, in milliseconds. */
+  readonly pollIntervalMs: number
+  /** Individual provider request deadline, in milliseconds. */
+  readonly requestTimeoutMs: number
+  /** Maximum provider reads in one stage. */
+  readonly maxReadAttempts: number
+}
+
+/** Configuration synchronized to the browser. */
+export interface MediaSharedConfig {
+  /** Enable the optional durable Workspace canvas. */
+  readonly enableCanvas: Volatile<boolean>
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-media-generation -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-message-feedback -->
 <a id="deepseek-aidsh-message-feedback"></a>
 

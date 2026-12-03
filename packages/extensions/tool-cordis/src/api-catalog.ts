@@ -2717,6 +2717,61 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'mediaGeneration',
+    summary: 'Media execution and artifact authority for one Host composition.',
+    description: 'Media execution and artifact authority for one Host composition.',
+    methods: [
+      {
+        signature: 'listModels(scope: MediaScope, operation?: MediaOperation): { models: Omit<Model, \'connectionId\'>[]; defaults: Record<string, string> }',
+        description: 'List configured model capabilities without credentials or connection URLs.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'operation', description: 'optional operation filter.' }],
+        returns: 'admitted model configuration entries and operation defaults.',
+      },
+      {
+        signature: 'resolve(scope: MediaScope, request: MediaRequest): MediaSpec',
+        description: 'Resolve a request against configured model capabilities and asset access.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'request', description: 'generation request.' }],
+        returns: 'the frozen provider request.',
+      },
+      {
+        signature: 'submit(scope: MediaScope, operationId: string, spec: MediaSpec): MediaTask',
+        description: 'Reserve the paid operation before its asynchronous execution.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'operationId', description: 'consumer-owned stable ID for one deliberate submission.' }, { name: 'spec', description: 'frozen resolved request.' }],
+        returns: 'the durable task; duplicates with the same specification return the same task.',
+      },
+      {
+        signature: 'getTask(scope: MediaScope, id: string): MediaTask',
+        description: 'Get an authorized task without acquiring or resubmitting it.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'id', description: 'task identifier.' }],
+        returns: 'current task and published assets.',
+      },
+      {
+        signature: 'listTasks(scope: MediaScope, before?: { id: string; updatedAt: number }): MediaTask[]',
+        description: 'List visible tasks in newest-first order.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'before', description: 'preceding page\'s last task key, if any.' }],
+        returns: 'up to 50 authorized task views.',
+      },
+      {
+        signature: 'cancel(scope: MediaScope, id: string): \'cancelled\' | \'pending\' | \'unavailable\' | \'settled\'',
+        description: 'Cancel a queued task or record a supported remote cancellation request.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'id', description: 'task identifier.' }],
+        returns: 'the cancellation disposition, which says nothing about refunds.',
+      },
+      {
+        signature: 'retryFetch(scope: MediaScope, id: string): MediaTask',
+        description: 'Retry a previously failed result download without creating a generation.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'id', description: 'task identifier.' }],
+        returns: 'the updated task.',
+      },
+      {
+        signature: 'openAsset(scope: MediaScope, id: string): MediaAsset & { read(offset: number, length: number): Uint8Array }',
+        description: 'Authorize an immutable published asset and open bounded segment reads.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'id', description: 'asset identifier.' }],
+        returns: 'metadata and a reader for a validated byte segment.',
+      },
+    ],
+  },
+  {
     key: 'messageFeedback',
     summary: 'Session-log service; cold operations never construct a Session or Agent.',
     description: 'Session-log service; cold operations never construct a Session or Agent.',
@@ -8733,6 +8788,50 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type McpServerTransport = \'streamable-http\' | \'stdio\' | \'sse\' | \'unknown\';',
   },
   {
+    name: 'MediaAsset',
+    declaration: 'export interface MediaAsset {\n    readonly id: MediaAssetId;\n    readonly mime: string;\n    readonly size: number;\n}',
+  },
+  {
+    name: 'MediaAssetId',
+    declaration: 'export type MediaAssetId = Branded<\'MediaAssetId\'>;',
+  },
+  {
+    name: 'MediaFailure',
+    declaration: 'export interface MediaFailure {\n    readonly code: string;\n    readonly stage: MediaTaskState;\n    readonly action: \'check_provider\' | \'retry_fetch\' | \'review_configuration\' | \'none\';\n}',
+  },
+  {
+    name: 'MediaOperation',
+    declaration: 'export type MediaOperation = \'image.generate\' | \'image.edit\' | \'video.generate\' | \'video.from_image\';',
+  },
+  {
+    name: 'MediaOptions',
+    declaration: 'export interface MediaOptions {\n    readonly size?: string | undefined;\n    readonly format?: \'png\' | \'jpeg\' | \'webp\' | undefined;\n    readonly seconds?: number | undefined;\n    readonly ratio?: string | undefined;\n    readonly resolution?: string | undefined;\n}',
+  },
+  {
+    name: 'MediaRequest',
+    declaration: 'export interface MediaRequest {\n    readonly operation: MediaOperation;\n    readonly modelConfigId?: string;\n    readonly prompt: string;\n    readonly options?: MediaOptions;\n    readonly input?: string;\n}',
+  },
+  {
+    name: 'MediaScope',
+    declaration: 'export interface MediaScope {\n    readonly workspaceId: string;\n    readonly actorId: string;\n}',
+  },
+  {
+    name: 'MediaSpec',
+    declaration: 'export interface MediaSpec {\n    readonly operation: MediaOperation;\n    readonly model: string;\n    readonly connectionId: string;\n    readonly connectionVersion: string;\n    readonly prompt: string;\n    readonly options: MediaOptions;\n    readonly input?: string | undefined;\n}',
+  },
+  {
+    name: 'MediaTask',
+    declaration: 'export interface MediaTask {\n    readonly id: MediaTaskId;\n    readonly operation: MediaOperation;\n    readonly state: MediaTaskState;\n    readonly assets: readonly MediaAsset[];\n    readonly failure?: MediaFailure;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'MediaTaskId',
+    declaration: 'export type MediaTaskId = Branded<\'MediaTaskId\'>;',
+  },
+  {
+    name: 'MediaTaskState',
+    declaration: 'export type MediaTaskState = \'queued\' | \'submitting\' | \'submission_unknown\' | \'remote_running\' | \'fetching\' | \'succeeded\' | \'failed\' | \'cancelling\' | \'cancelled\';',
+  },
+  {
     name: 'Mergeability',
     declaration: 'export type Mergeability = \'mergeable\' | \'conflicting\' | \'unknown\';',
   },
@@ -8839,6 +8938,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModDefinition',
     declaration: 'export interface ModDefinition {\n    readonly name: string;\n    readonly version?: string;\n    readonly root?: string;\n    readonly options?: PluginOptions;\n    readonly register: ModRegister;\n}',
+  },
+  {
+    name: 'Model',
+    declaration: 'export interface Model {\n    current(): Readonly<ModelSelection> | undefined;\n    select(selection: Readonly<ModelSelection>): void;\n}',
   },
   {
     name: 'ModelCatalog',
