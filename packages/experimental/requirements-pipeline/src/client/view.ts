@@ -15,13 +15,13 @@ export const triggers: readonly Trigger[] = ['run', 'chat', 'finalize']
 export type Commands = Pick<Context['remote']['requirementsPipeline'],
   'createMilestone' | 'setRepositories' | 'addCriterion' | 'block' | 'confirm' | 'sendBack' | 'saveTemplate' | 'bindRole' | 'invoke'
   | 'setStageAutomatic' | 'setMilestoneAutomation' | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
-  & { openSession: (sessionId: string) => Promise<void> }
+  & { openSession: (sessionId: string) => Promise<void>; pickDirectory?: () => Promise<string | null> }
 /** Page labels supplied through the standard locale seat. */
 export type T = (key: Key, params?: Record<string, string | number>) => string
 /** Run one mutating command; callbacks run only on a successful reply. */
 export type Action = <Value>(call: () => Promise<RemoteResult<Value>>, succeeded?: (value: Value) => void) => void
 /** Shared inputs for a view operating on the committed pipeline snapshot. */
-export type View = { state: PipelineState; t: T; commands: Commands; action: Action; busy: boolean }
+export type View = { state: PipelineState; t: T; commands: Commands; action: Action; busy: boolean; refresh: () => void }
 
 const refusalLabels = {
   invalid: 'invalidRequest', missing: 'missingRecord', running: 'repositoryBusy', blocked: 'requestBlocked',

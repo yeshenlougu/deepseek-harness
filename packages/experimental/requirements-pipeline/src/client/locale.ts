@@ -1,7 +1,18 @@
+import { boardEn, boardZh } from './board-locale.ts'
+import { repositoryEn, repositoryZh } from './repositories-locale.ts'
+import { roleEn, roleZh } from './roles-locale.ts'
+
 /** Locale namespace for the requirements pipeline Client. */
 export const NS = 'requirementsPipeline'
 /** Chinese pipeline labels. */
 export const zh = {
+  ...boardZh, ...repositoryZh, ...roleZh,
+  pipelineBrand: 'Pipeline Manager', pipelineOwner: '配置所有者', pipelineExit: '退出需求管道',
+  navBoard: '看板', navRepositories: '仓库', navRoles: '角色', navSettings: '设置',
+  pipelineStale: '连接已断开，当前显示上次同步的状态', pipelineReconnect: '重新连接',
+  dashboardCaption: '查看需求阶段分布和最近的 Agent 调用。', dashboardOpenBoard: '打开看板',
+  dashboardStages: '阶段统计', dashboardTotal: '共 {count} 条需求', dashboardRecentCalls: '最近调用',
+  dashboardRecentOrder: '按开始时间倒序', historyUnknownTitle: '需求 {id}',
   board: '需求里程碑', roles: '角色与模板', repositories: '仓库管理', dashboard: '仪表盘', panel: '需求管道',
   priority: '优先级', low: '低', normal: '普通', high: '高', urgent: '紧急',
   priorityValue: '优先级：{priority}', setPriority: '将优先级设为{priority}',
@@ -54,6 +65,13 @@ export const zh = {
 export type Key = keyof typeof zh
 /** English pipeline labels. */
 export const en: Record<Key, string> = {
+  ...boardEn, ...repositoryEn, ...roleEn,
+  pipelineBrand: 'Pipeline Manager', pipelineOwner: 'Profile owner', pipelineExit: 'Exit requirements pipeline',
+  navBoard: 'Board', navRepositories: 'Repositories', navRoles: 'Roles', navSettings: 'Settings',
+  pipelineStale: 'Connection lost. Showing the last synchronized state.', pipelineReconnect: 'Reconnect',
+  dashboardCaption: 'See requirements by stage and recent agent runs.', dashboardOpenBoard: 'Open board',
+  dashboardStages: 'Stage totals', dashboardTotal: '{count} requirements', dashboardRecentCalls: 'Recent runs',
+  dashboardRecentOrder: 'Most recent first', historyUnknownTitle: 'Requirement {id}',
   board: 'Requirements milestones', roles: 'Roles and templates', repositories: 'Repositories', dashboard: 'Dashboard', panel: 'Requirements pipeline',
   priority: 'Priority', low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent',
   priorityValue: 'Priority: {priority}', setPriority: 'Set priority to {priority}',

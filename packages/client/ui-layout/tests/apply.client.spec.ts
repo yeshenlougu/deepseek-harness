@@ -148,6 +148,34 @@ describe('ui-layout client apply', () => {
     expect(pending.aborted).toBe(true)
   })
 
+  it('unwinds wide presentation with its registering fiber without deselecting a live panel', async () => {
+    const { ctx, slots } = await bench()
+    await ctx.plugin({ inject: [...inject], apply }).await()
+    const layout = ctx.get('layout') as LayoutController
+    const handle = slots.entries('root')[0]!.store as ReturnType<typeof createLayoutStore>
+    const state = handle.create()
+    const panelId = 'wide-panel' as MainPanelId
+    const contributor = ctx.plugin({
+      inject: ['layout'],
+      apply(scope: Context) {
+        scope.effect(() => scope.layout.registerWidePanel(panelId))
+      },
+    })
+    await contributor.await()
+    const disposePanel = slots.register({ name: 'main', key: panelId }, () => null)
+    layout.selectPanel(panelId)
+    const overlapping = layout.registerWidePanel(panelId)
+    overlapping()
+    overlapping()
+    expect(state.getSnapshot().widePanelIds).toEqual([panelId])
+
+    await contributor.dispose()
+    expect(state.getSnapshot().widePanelIds).toEqual([])
+    expect(layout.panelInfo.getSnapshot().activePanelId).toBe(panelId)
+    disposePanel()
+    await vi.waitFor(() => { expect(layout.panelInfo.getSnapshot().activePanelId).toBeNull() })
+  })
+
   it('theme presenter applies the initial snapshot, follows theme/change, and unwinds on dispose', async () => {
     const { ctx } = await bench()
     const fiber = ctx.plugin({ inject: [...inject], apply })

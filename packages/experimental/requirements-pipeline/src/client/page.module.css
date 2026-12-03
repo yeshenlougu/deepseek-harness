@@ -208,7 +208,11 @@
 .addCriteria form, .historyBody { padding-block-start: 8px; }
 .historyItem { padding-block: 6px; border-block-end: 0.5px solid var(--dsw-alias-border-l1); }
 .historyBody > button, .stageFields > button { justify-self: start; }
-.output { max-height: 14rem; margin: 0; padding: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--dsw-alias-card-fill); border-radius: var(--dsw-radius-sm); }
+.output {
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  max-height: 14rem; margin: 0; padding: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--dsw-alias-card-fill); border-radius: var(--dsw-radius-sm);
+}
 .notice { color: var(--dsw-alias-state-error-primary); font: var(--dsw-font-xs-13); }
 
 .stageFields, .formFields, .criterionDraft, .repositoryFields, .supportingView fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }

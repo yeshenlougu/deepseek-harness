@@ -18,7 +18,18 @@ type LayoutState = {
     /** Null selects the Conversation; global panels keep the current Session intact. */
     activePanelId: MainPanelId | null
   }
+  widePanelIds: MainPanelId[]
   layoutInfo: LayoutInfo
+}
+
+/**
+ * Read the selected panel's registered presentation.
+ * @param state - Root layout state.
+ * @returns Whether the selected panel occupies the full frame width.
+ */
+export function isWidePanel(state: LayoutState): boolean {
+  const { activePanelId } = state.panelInfo
+  return activePanelId !== null && state.widePanelIds.includes(activePanelId)
 }
 
 type LayoutInfo = {
@@ -57,6 +68,7 @@ type LayoutInfo = {
  */
 type LayoutActions = {
   selectPanel: (draft: LayoutState, panelId: MainPanelId | null) => void
+  setWidePanel: (draft: LayoutState, panelId: MainPanelId, registered: boolean) => void
   retainMainPanels: (draft: LayoutState, panelIds: readonly string[]) => void
   setSidebar: (draft: LayoutState, px: number) => void
   toggleSidebar: (draft: LayoutState) => void
@@ -79,6 +91,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
   const handle = defineStore({
     init: (): LayoutState => ({
       panelInfo: { activePanelId: null },
+      widePanelIds: [],
       layoutInfo: {
         sidebar: SIDEBAR_DEFAULT,
         viewportWidth: window.innerWidth,
@@ -92,8 +105,16 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
     }),
     actions: {
       selectPanel: (d, panelId: MainPanelId | null) => {
+        const wasWide = isWidePanel(d)
         d.panelInfo.activePanelId = panelId
-        if (d.layoutInfo.viewportWidth < SIDEBAR_DRAWER_BREAKPOINT) d.layoutInfo.narrowExpanded = false
+        if (d.layoutInfo.viewportWidth < SIDEBAR_DRAWER_BREAKPOINT && !wasWide && !isWidePanel(d)) {
+          d.layoutInfo.narrowExpanded = false
+        }
+      },
+      setWidePanel: (d, panelId: MainPanelId, registered: boolean) => {
+        // Each effect owns one registration, even when two effects overlap for the same key.
+        if (registered) d.widePanelIds.push(panelId)
+        else d.widePanelIds.splice(d.widePanelIds.indexOf(panelId), 1)
       },
       retainMainPanels: (d, panelIds: readonly string[]) => {
         if (d.panelInfo.activePanelId !== null && !panelIds.includes(d.panelInfo.activePanelId)) {
@@ -107,6 +128,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       // Narrow toggles flip only the override: the width preference survives
       // untouched, so re-widening restores the pre-squeeze layout.
       toggleSidebar: (d) => {
+        if (isWidePanel(d)) return
         d.layoutInfo.rightbarInstant = false
         if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
         else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : 0

@@ -1,17 +1,23 @@
-/** Main requirements pipeline panel and its profile-level supporting views. */
-import { useId, useState } from 'react'
-import { SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives'
+/** Navigation and dashboard for the profile's requirements pipeline. */
+import { useId, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
+import { Button, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ActiveStage, RepositoryStatus } from '../types.ts'
 import type { NS } from './locale.ts'
 import { Board } from './board.tsx'
+import { Repositories } from './repositories.tsx'
+import { Roles, Settings } from './roles.tsx'
 import { RunHistory } from './run-history.tsx'
-import { field, stages, submit, triggers, usePipelineAction } from './view.ts'
+import { stages, usePipelineAction } from './view.ts'
 import type { Commands, View } from './view.ts'
-import styles from './page.module.css'
+import css from './pipeline-page.module.css'
 
-const supportingViewIds = ['repositories', 'roles', 'dashboard'] as const
-type Tab = 'board' | typeof supportingViewIds[number]
+const tabOrder = ['dashboard', 'board', 'repositories', 'roles', 'settingsTab'] as const
+type Tab = typeof tabOrder[number]
+
+const tabLabels = {
+  dashboard: 'dashboard', board: 'navBoard', repositories: 'navRepositories', roles: 'navRoles', settingsTab: 'navSettings',
+} as const
 
 /** Render the pipeline symbol at the current sidebar size.
  * @param props - sidebar icon dimensions.
@@ -23,121 +29,109 @@ export function PipelineIcon({ size }: PropsRuntime<'sidebar.panellist'>) {
   </svg>
 }
 
-function Roles({ state, t, commands, action, busy }: View) {
-  const [template, setTemplate] = useState('')
-  const [prompt, setPrompt] = useState('')
-  return <>
-    <form className={styles.card} onSubmit={(event) =>{  submit(event, () =>{  action(() => commands.saveTemplate(template, prompt), () => { setTemplate(''); setPrompt('') }) }) }}>
-      <fieldset disabled={busy} className={styles.stack}>
-        <label>{t('template')}<input value={template} onChange={(event) =>{  setTemplate(event.target.value) }} required /></label>
-        <label>{t('prompt')}<textarea value={prompt} onChange={(event) =>{  setPrompt(event.target.value) }} required rows={4} /></label>
-        <button>{t('saveVersion')}</button>
-      </fieldset>
-    </form>
-    <section className={styles.grid}>{stages.filter((stage): stage is ActiveStage => stage !== 'done').map(stage => <section className={styles.card} key={stage}>
-      <h2>{t(stage)}</h2>
-      {triggers.map((trigger) => {
-        const role = state.roles[stage]
-        const binding = role.calls[trigger]
-        if (!binding) return null
-        return <form key={`${trigger}:${binding.template}:${binding.version}`} onSubmit={(event) =>{  submit(event, (data) => {
-          const selected = state.templates.flatMap(entry => entry.versions.map(version => ({ template: entry.id, version: version.version }))).find(value => JSON.stringify(value) === field(data, 'binding'))
-          if (selected) action(() => commands.bindRole(stage, trigger, selected))
-        }) }}>
-          <fieldset disabled={busy} className={styles.stack}>
-            <label>{t(trigger)}<select name="binding" defaultValue={JSON.stringify(binding)}>{state.templates.flatMap(entry => entry.versions.map((version) => {
-              const option = JSON.stringify({ template: entry.id, version: version.version })
-              return <option value={option} key={option}>{t('templateVersion', { template: entry.id, version: version.version })}</option>
-            }))}</select></label>
-            <button>{t('bind')}</button>
-          </fieldset>
-        </form>
-      })}
-    </section>)}</section>
-    <h2>{t('versions')}</h2>
-    <div className={styles.grid}>{state.templates.map(entry => <details className={styles.card} key={entry.id}>
-      <summary>{entry.id}</summary>
-      {entry.versions.slice().reverse().map(version => <div key={version.version}>
-        <button type="button" onClick={() => { setTemplate(entry.id); setPrompt(version.prompt) }}>{t('templateVersion', { template: entry.id, version: version.version })}</button>
-        <pre className={styles.output}>{version.prompt}</pre>
-      </div>)}
-    </details>)}</div>
-  </>
+function Dashboard({ state, t, commands, onBoard }: View & { onBoard: () => void }) {
+  const id = useId()
+  const counts = new Map(stages.map(stage => [stage, 0]))
+  for (const item of state.requirements) counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1)
+  const titles = new Map<string, string>(state.requirements.map(item => [item.id, item.title]))
+  return <div className={css.dashboard}>
+    <header className={css.dashboardHeading}>
+      <div>
+        <h2>{t('dashboard')}</h2>
+        <p>{t('dashboardCaption')}</p>
+      </div>
+      <Button variant="primary" size="sm" onClick={onBoard}>{t('dashboardOpenBoard')}</Button>
+    </header>
+    <section className={css.dashboardPanel} aria-labelledby={`${id}-stages`}>
+      <header className={css.dashboardSection}>
+        <h3 id={`${id}-stages`}>{t('dashboardStages')}</h3>
+        <p>{t('dashboardTotal', { count: state.requirements.length })}</p>
+      </header>
+      <dl className={css.stageTotals}>
+        {stages.map(stage => <div key={stage} data-stage={stage} className={css.stageTotal}>
+          <dt>{t(stage)}</dt><dd>{counts.get(stage)}</dd>
+        </div>)}
+      </dl>
+    </section>
+    <section className={css.dashboardPanel} aria-labelledby={`${id}-calls`}>
+      <header className={css.dashboardSection}>
+        <h3 id={`${id}-calls`}>{t('dashboardRecentCalls')}</h3>
+        <p>{t('dashboardRecentOrder')}</p>
+      </header>
+      <RunHistory runs={state.runs} t={t} openSession={commands.openSession} titles={titles} />
+    </section>
+  </div>
 }
 
-function Repositories({ state, t, commands, action, busy }: View) {
-  const [found, setFound] = useState<string[]>()
-  const [statuses, setStatuses] = useState<Record<string, RepositoryStatus>>({})
-  return <>
-    <form className={styles.card} onSubmit={(event) =>{  submit(event, (data) =>{  action(() => commands.discover(field(data, 'path')), setFound) }) }}>
-      <fieldset disabled={busy} className={styles.row}><label>{t('path')}<input name="path" required /></label><button>{t('scan')}</button></fieldset>
-    </form>
-    {found && <div className={styles.stack}>{found.length ? found.map(path => <div key={path} className={styles.row}>
-      <code>{path}</code><button disabled={busy || state.repositories.some(repo => repo.path === path)} onClick={() =>{  action(() => commands.register(path), () =>{  setFound(paths => paths?.filter(entry => entry !== path)) }) }}>{t('register')}</button>
-    </div>) : <p>{t('noScan')}</p>}</div>}
-    {state.repositories.map((repo) => {
-      const current = statuses[repo.id]
-      const capture = (value: RepositoryStatus) =>{  setStatuses(values => ({ ...values, [repo.id]: value })) }
-      return <section className={styles.card} key={repo.id}>
-        <h2>{repo.path}</h2>
-        <div className={styles.row}>
-          <button disabled={busy} onClick={() =>{  action(() => commands.inspect(repo.id), capture) }}>{t('inspect')}</button>
-          <button disabled={busy} onClick={() =>{  action(() => commands.fetch(repo.id), capture) }}>{t('fetch')}</button>
-          <button disabled={busy || !current?.upstream || !!current.changes.length} onClick={() =>{  action(() => commands.change(repo.id, null), capture) }}>{t('update')}</button>
-        </div>
-        {current && <>
-          <p>{current.branch} · {current.upstream || t('noUpstream')} · {t('divergence', { ahead: current.ahead, behind: current.behind })}</p>
-          {current.changes.length ? <pre className={styles.output}>{current.changes.join('\n')}</pre> : <p>{t('clean')}</p>}
-          <form onSubmit={(event) =>{  submit(event, (data) =>{  action(() => commands.change(repo.id, field(data, 'branch')), capture) }) }}>
-            <fieldset disabled={busy || !!current.changes.length} className={styles.row}>
-              <label>{t('switch')}<select name="branch" defaultValue="" required><option value="">{t('select')}</option>{current.branches.filter(branch => branch !== current.branch).map(branch => <option key={branch}>{branch}</option>)}</select></label>
-              <button>{t('switch')}</button>
-            </fieldset>
-          </form>
-        </>}
-      </section>
-    })}
-  </>
-}
-
-/** Render the board and its supporting views from one profile snapshot.
- * @param props - injected resource hook, locale, and pipeline commands.
- * @returns the currently selected pipeline view.
+/** Render the pipeline's five views with one authoritative profile resource.
+ * @param props - injected resource hook, pipeline commands, and panel navigation.
+ * @returns the pipeline page, retaining its tab views while open.
  */
-export function PipelinePage({ t, useResource, commands }: PropsRuntime<'main'> & PropsLocale<typeof NS> & { commands: Commands }) {
+export function PipelinePage({ t, useResource, commands, refresh, onExit }: PropsRuntime<'main'> & PropsLocale<typeof NS> & {
+  commands: Commands
+  refresh: () => void
+  onExit: () => void
+}) {
   const id = useId()
   const [tab, setTab] = useState<Tab>('board')
+  const tabButtons = useRef(new Map<Tab, HTMLButtonElement>())
   const { action, busy, failure, clearFailure } = usePipelineAction(t)
   const snapshot = useResource<'requirements-pipeline'>('dsh-resource://requirements-pipeline/profile')
   const state = snapshot.value
   const stale = snapshot.status === 'failed'
-  const view = state && { state, t, commands, action, busy: busy || stale }
-  const tabItem = (value: Tab) => ({ value, label: t(value), id: `${id}-${value}`, panelId: `${id}-${value}-view` })
-  const selectTab = (next: Tab) => { clearFailure(); setTab(next) }
-  return <main className={styles.page}>
-    <header className={styles.pageHeader}>
-      <h1>{t('panel')}</h1>
-      <SegmentedTabs className={styles.tabs} size="sm" items={[tabItem('board'), ...supportingViewIds.map(tabItem)]}
-        label={t('panel')} value={tab} onChange={selectTab} />
+  const view = state && { state, t, commands, action, busy: busy || stale, refresh }
+  const selectTab = (next: Tab) => {
+    clearFailure()
+    setTab(next)
+  }
+  const focusTab = (next: Tab) => {
+    selectTab(next)
+    tabButtons.current.get(next)?.focus()
+  }
+  const navigateTabs = (event: KeyboardEvent<HTMLButtonElement>, current: Tab) => {
+    const index = tabOrder.indexOf(current)
+    let next: Tab | undefined
+    switch (event.key) {
+      case 'ArrowRight': next = tabOrder[(index + 1) % tabOrder.length]; break
+      case 'ArrowLeft': next = tabOrder[(index - 1 + tabOrder.length) % tabOrder.length]; break
+      case 'Home': next = tabOrder[0]; break
+      case 'End': next = tabOrder[tabOrder.length - 1]; break
+      default: return
+    }
+    event.preventDefault()
+    if (next) focusTab(next)
+  }
+  return <main className={css.pipeline}>
+    <header className={css.header}>
+      <h1 className={css.brand}><button type="button" onClick={() => { focusTab('board') }}>{t('pipelineBrand')}</button></h1>
+      <div className={css.nav} role="tablist" aria-label={t('panel')}>
+        {tabOrder.map(name => <button key={name} type="button" role="tab" id={`${id}-${name}`} aria-selected={tab === name}
+          tabIndex={tab === name ? 0 : -1} aria-controls={`${id}-${name}-view`}
+          ref={(element) => {
+            if (element === null) tabButtons.current.delete(name)
+            else tabButtons.current.set(name, element)
+          }} onClick={() => { selectTab(name) }} onKeyDown={(event) => { navigateTabs(event, name) }}>{t(tabLabels[name])}</button>)}
+      </div>
+      <div className={css.account}>
+        <span className={css.accountDot} aria-hidden="true" />
+        <span>{t('pipelineOwner')}</span>
+        <Tooltip label={t('pipelineExit')}><Button variant="ghost" size="sm" className={css.exit} aria-label={t('pipelineExit')} onClick={onExit}>
+          <IconCloseOutlineRegular size={16} />
+        </Button></Tooltip>
+      </div>
     </header>
-    {(stale || failure) && <p className={styles.notice} role="alert">{stale ? t('snapshotFailed') : failure}</p>}
-    {!view && !stale && <p role="status">{t('loading')}</p>}
-    <section className={styles.tabPanel} hidden={tab !== 'board'} id={tabItem('board').panelId} aria-labelledby={tabItem('board').id} role="tabpanel">
-      {state && <Board state={state} t={t} commands={commands} readOnly={stale} />}
-    </section>
-    {supportingViewIds.map(name => <section key={name} className={styles.supportingView} hidden={tab !== name}
-      id={tabItem(name).panelId} aria-labelledby={tabItem(name).id} role="tabpanel">
-      {view && name === tab && name === 'roles' && <Roles {...view} />}
-      {view && name === tab && name === 'repositories' && <Repositories {...view} />}
-      {state && name === tab && name === 'dashboard' && <>
-        <div className={styles.grid}>
-          {stages.map(stage => <section className={styles.card} key={stage}>
-            <h2>{t(stage)}</h2>
-            <strong>{state.requirements.filter(item => item.stage === stage).length}</strong>
-          </section>)}
-        </div>
-        <h2>{t('history')}</h2><RunHistory runs={state.runs} t={t} openSession={commands.openSession} />
-      </>}
+    {stale && <div className={css.pageNotice} role="alert">
+      <span>{t('pipelineStale')}</span><Button variant="outline" size="sm" onClick={refresh}>{t('pipelineReconnect')}</Button>
+    </div>}
+    {failure && !stale && <p className={css.pageNotice} role="alert">{failure}</p>}
+    {!view && !stale && <p className={css.pageNotice} role="status">{t('loading')}</p>}
+    {tabOrder.map(name => <section className={css.tabPanel} key={name} hidden={tab !== name} id={`${id}-${name}-view`}
+      aria-labelledby={`${id}-${name}`} role="tabpanel" tabIndex={0}>
+      {view && name === 'board' && <Board state={view.state} t={t} commands={commands} readOnly={stale} onRefresh={refresh} />}
+      {view && name === 'dashboard' && <Dashboard {...view} onBoard={() => { focusTab('board') }} />}
+      {view && name === 'repositories' && <Repositories {...view} />}
+      {view && name === 'roles' && <Roles {...view} active={tab === name} />}
+      {view && name === 'settingsTab' && <Settings {...view} />}
     </section>)}
   </main>
 }

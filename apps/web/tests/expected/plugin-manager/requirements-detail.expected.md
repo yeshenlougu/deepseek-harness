@@ -1,8 +1,7 @@
-- region "Requirement details":
-  - button "Back to board"
-  - text: Technical analysis Ready
+- dialog "Export quarterly reports":
   - heading "Export quarterly reports" [level=2]
-  - text: "Priority: Normal"
+  - button "Close"
+  - banner: "Technical analysis Ready Priority: Normal"
   - heading "Next action" [level=3]
   - paragraph: Run the current stage
   - group:
@@ -25,3 +24,6 @@
   - group: Milestone settings 0 of 6 complete
   - heading "Invocation history" [level=3]
   - paragraph: No invocations yet
+  - button "Move up" [disabled]
+  - button "Move down" [disabled]
+  - button "Close"

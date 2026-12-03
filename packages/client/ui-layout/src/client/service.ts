@@ -35,11 +35,18 @@ export interface ILayout {
    */
   selectPanel(panelId: MainPanelId | null): void
   /**
+   * Present a keyed main panel without the side columns while it is selected.
+   * The registering panel supplies a keyboard-accessible way back to ordinary navigation.
+   * @param panelId - The same id used by the panel's `main` registration, in either registration order.
+   * @returns A disposer for this registration; it does not change the selected panel.
+   */
+  registerWidePanel(panelId: MainPanelId): () => void
+  /**
    * Start an asynchronous navigation, superseding any earlier pending navigation.
    * @returns a signal aborted by the next navigation or layout disposal; check it before committing UI state.
    */
   beginNavigation(): AbortSignal
-  /** Toggle the sidebar panel (closed ⟷ contract default width). */
+  /** Toggle the sidebar (closed ⟷ contract default width); no effect while a wide panel is selected. */
   toggleSidebar(): void
   /**
    * Report the right panel's presentation without changing its expanded state.
@@ -77,6 +84,17 @@ export class LayoutController implements ILayout {
     this.panels.selectPanel(panelId)
   }
 
+  /** Register a full-width presentation for a keyed main panel. */
+  registerWidePanel(panelId: MainPanelId): () => void {
+    this.panels.setWidePanel(panelId, true)
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      this.panels.setWidePanel(panelId, false)
+    }
+  }
+
   /** @returns the new pending navigation's cancellation signal. */
   beginNavigation(): AbortSignal {
     this.navigation.abort()
@@ -89,7 +107,7 @@ export class LayoutController implements ILayout {
     this.navigation.abort()
   }
 
-  /** Toggle the sidebar panel (closed ⟷ contract default width). */
+  /** Toggle the sidebar (closed ⟷ contract default width); no effect while a wide panel is selected. */
   toggleSidebar(): void {
     this.panels.toggleSidebar()
   }
