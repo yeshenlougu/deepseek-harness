@@ -1,11 +1,10 @@
 /** Stage order, transition rules, and starter role functions. */
 import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { ActiveStage, PipelineRefusalReason, PipelineState, Priority, Requirement, RequirementId, Run, RunId, Stage, Trigger } from './types.ts'
+import { advanceMilestones, defaultPipelineConcurrency, defaultPipelineDefaults } from './milestones.ts'
+import type { ActiveStage, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, Run, RunId, Trigger } from './types.ts'
 
 const priorityRank: Record<Priority, number> = { low: 0, normal: 1, high: 2, urgent: 3 }
-
-const next: Record<ActiveStage, Stage> = { analysis: 'design', design: 'development', development: 'audit', rework: 'audit', audit: 'acceptance', acceptance: 'done' }
 
 /** Expected pipeline and checkout failures. */
 export class PipelineError extends HarnessError {
@@ -30,6 +29,7 @@ export function requireCondition(condition: unknown, reason: PipelineError['reas
 export function initialState(): PipelineState {
   return {
     version: 1, revision: 0, requirements: [], repositories: [], runs: [],
+    defaults: { ...defaultPipelineDefaults }, concurrency: { ...defaultPipelineConcurrency },
     roles: {
       analysis: { calls: { run: { template: 'technical-analysis', version: 1 } } },
       design: { calls: { chat: { template: 'design-chat', version: 1 }, finalize: { template: 'design-finalize', version: 1 } } },
@@ -73,17 +73,71 @@ export function editable(state: PipelineState, id: RequirementId): Requirement {
   return item
 }
 
-/** Whether the current stage may dispatch or advance automatically under the latest settings.
+/** Check eligibility to advance under the current requirement and lane settings, including while the stage drains.
  * @param state - Current transaction snapshot.
  * @param item - Requirement whose current stage is being evaluated.
  * @returns True when the lane or the requirement enables the stage and the requirement is not excluded.
  */
 export function automaticEnabled(state: PipelineState, item: Requirement): boolean {
-  return item.autoExcluded !== true && (item.automaticMilestones.some(stage => stage === item.stage)
-    || state.stageAutomation?.some(stage => stage === item.stage) === true)
+  return item.autoExcluded !== true && (item.stage !== 'audit' || item.flow?.audit !== false)
+    && (item.automaticMilestones.some(stage => stage === item.stage) || state.stageAutomation?.some(stage => stage === item.stage) === true)
 }
 
-/** Find the highest-priority requirement eligible for its current automatic milestone.
+/** Test a repository against all active reservations, including analysis of related checkouts.
+ * @param state - Current transaction snapshot.
+ * @param id - Repository to check.
+ * @returns Whether the repository is in use by an invocation.
+ */
+export function repositoryBusy(state: PipelineState, id: RepositoryId): boolean {
+  return state.runs.some(run => run.status === 'running' && (run.repo === id || run.repositories?.includes(id)))
+}
+
+function hasCapacity(state: PipelineState, stage: ActiveStage): boolean {
+  const active = state.runs.filter(run => run.status === 'running')
+  const limits = state.concurrency ?? defaultPipelineConcurrency
+  if (active.length >= limits.global) return false
+  if (stage === 'acceptance') return true
+  if (stage === 'development' || stage === 'rework') {
+    return !active.some(run => run.stage === 'development' || run.stage === 'rework')
+  }
+  return active.filter(run => run.stage === stage).length < limits[stage]
+}
+
+function associatedRepositories(item: Requirement): RepositoryId[] {
+  if (item.repo === null) return []
+  return item.stage === 'analysis' ? [item.repo, ...item.relatedRepos ?? []] : [item.repo]
+}
+
+function retryTarget(state: PipelineState, item: Requirement, trigger: Trigger, retryOf: RunId): Run {
+  const earlier = state.runs.find(run =>
+    run.id === retryOf && run.item === item.id && run.visit === item.visit && run.stage === item.stage && run.trigger === trigger,
+  )
+  requireCondition(earlier && earlier.status !== 'running' && earlier.status !== 'success', 'invalid', 'Only an unsuccessful invocation from this stage visit can be retried.')
+  return earlier
+}
+
+function reservedRepositories(item: Requirement, earlier?: Run): RepositoryId[] {
+  if (!earlier?.initialAnalysis) return associatedRepositories(item)
+  return earlier.repositories ?? (earlier.repo === null ? [] : [earlier.repo])
+}
+
+/** Persist an explicit retry request for dispatch under the initial analysis queue limits.
+ * @param state - Current transaction snapshot.
+ * @param item - Requirement with a completed analysis attempt.
+ * @param trigger - Trigger from the original invocation.
+ * @param retryOf - Unsuccessful attempt to repeat.
+ */
+export function queueInitialAnalysisRetry(state: PipelineState, item: Requirement, trigger: Trigger, retryOf: RunId): void {
+  const prior = retryTarget(state, item, trigger, retryOf)
+  const analysis = item.analysis
+  requireCondition(prior.initialAnalysis && analysis && item.stage === 'analysis', 'invalid', 'Only an initial analysis attempt can be queued here.')
+  requireCondition(analysis.status !== 'queued' && analysis.status !== 'preparing' && analysis.status !== 'running', 'running', 'The technical analysis already has a pending attempt.')
+  requireCondition(!item.block, 'blocked', 'Unblock the requirement before retrying technical analysis.')
+  analysis.status = 'queued'
+  analysis.retryOf = retryOf
+}
+
+/** Find the highest-priority requirement eligible to claim an automatic invocation.
  * @param state - Current committed workflow snapshot.
  * @returns Next eligible requirement, or undefined when every milestone waits.
  */
@@ -91,10 +145,15 @@ export function nextAutomatic(state: PipelineState): Requirement | undefined {
   let selected: Requirement | undefined
   let selectedRank = -1
   for (const item of state.requirements) {
-    if (item.repo === null || !automaticEnabled(state, item) || item.block || !item.tasks.length) continue
+    if (item.stage === 'done' || item.block || !hasCapacity(state, item.stage)) continue
     const rank = priorityRank[item.priority ?? 'normal']
-    if (rank <= selectedRank || state.runs.some(run => (run.item === item.id && run.visit === item.visit)
-      || (run.status === 'running' && (run.repo === item.repo || run.item === item.id)))) continue
+    if (rank <= selectedRank || state.runs.some(run => run.item === item.id && run.status === 'running')) continue
+    const initial = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
+    if (!initial?.retryOf && (item.autoExcluded || state.drainedStages?.some(stage => stage === item.stage))) continue
+    const earlier = initial?.retryOf ? retryTarget(state, item, 'run', initial.retryOf) : undefined
+    if (!initial && (item.repo === null || !automaticEnabled(state, item) || !item.tasks.length
+      || state.runs.some(run => run.item === item.id && run.visit === item.visit))) continue
+    if (reservedRepositories(item, earlier).some(id => repositoryBusy(state, id))) continue
     selected = item
     selectedRank = rank
   }
@@ -110,43 +169,54 @@ export function advance(state: PipelineState, item: Requirement): void {
   const run = state.runs.findLast(run => run.item === item.id && run.visit === item.visit)
   const terminal = state.roles[item.stage].calls.finalize ? 'finalize' : 'run'
   requireCondition(run?.trigger === terminal && run.status === 'success', 'result', 'Complete the current stage invocation before confirming.')
-  item.stage = next[item.stage]
+  item.stage = advanceMilestones[item.stage]
   item.visit++
 }
 
-/** Reserve the repository and pin a prompt before invoking the agent.
+/** Reserve capacity and repositories, and pin a prompt before invoking the agent.
  * @param state - Current transaction snapshot.
  * @param item - Requirement to run.
  * @param trigger - Role trigger to invoke.
  * @param input - Input for the invocation.
  * @param retryOf - Previous unsuccessful run whose input and version to reuse.
+ * @param fromQueue - Whether the dispatcher owns the initial-analysis claim.
  * @returns Record to commit and exact prompt text.
  */
 export function reserve(
-  state: PipelineState, item: Requirement, trigger: Trigger, input: string, retryOf: RunId | null,
+  state: PipelineState, item: Requirement, trigger: Trigger, input: string, retryOf: RunId | null, fromQueue = false,
 ): { run: Run; prompt: string } {
   requireCondition(item.stage !== 'done' && !item.block, 'blocked', 'The requirement is blocked.')
-  requireCondition(item.tasks.length > 0, 'criteria', 'Add at least one subtask with an acceptance criterion.')
-  const repo = item.repo
-  requireCondition(repo !== null, 'repositoryRequired', 'Select a primary repository before running this requirement.')
-  requireCondition(!state.runs.some(run => run.repo === repo && run.status === 'running'), 'running', 'The repository has an active invocation.')
-  let binding = state.roles[item.stage].calls[trigger]
-  requireCondition(binding, 'invalid', 'This trigger is unavailable in the current stage.')
-  if (retryOf) {
-    const earlier = state.runs.find(run =>
-      run.id === retryOf && run.item === item.id && run.visit === item.visit && run.trigger === trigger,
-    )
-    requireCondition(earlier && earlier.status !== 'running' && earlier.status !== 'success', 'invalid', 'Only an unsuccessful invocation from this stage visit can be retried.')
-    binding = earlier
-    input = earlier.input
+  requireCondition(!state.runs.some(run => run.item === item.id && run.status === 'running'), 'running', 'The requirement has an active invocation.')
+  const queued = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
+  const manualClaim = state.drainedStages?.includes('analysis') && trigger === 'run' && retryOf === null && queued?.retryOf === undefined
+  requireCondition(!queued || fromQueue || manualClaim, 'running', 'The first technical analysis is already queued.')
+  const earlier = retryOf === null ? undefined : retryTarget(state, item, trigger, retryOf)
+  if (!queued) {
+    requireCondition(!earlier?.initialAnalysis, 'invalid', 'Retry the initial analysis through its queue.')
+    requireCondition(!state.runs.some(run => run.item === item.id && run.visit === item.visit && run.initialAnalysis), 'invalid', 'Retry or confirm the technical analysis already recorded for this stage.')
+    requireCondition(item.tasks.length > 0, 'criteria', 'Add at least one subtask with an acceptance criterion.')
+    requireCondition(item.repo !== null, 'repositoryRequired', 'Select a primary repository before running this requirement.')
   }
+  const repositories = reservedRepositories(item, earlier)
+  requireCondition(!repositories.some(id => repositoryBusy(state, id)), 'running', 'A repository has an active invocation.')
+  requireCondition(hasCapacity(state, item.stage), 'running', 'Wait for an active invocation to finish before running this stage.')
+  const currentBinding = state.roles[item.stage].calls[trigger]
+  requireCondition(currentBinding, 'invalid', 'This trigger is unavailable in the current stage.')
+  const binding = earlier ?? currentBinding
   const template = state.templates.find(entry => entry.id === binding.template)
   const version = template?.versions.find(entry => entry.version === binding.version)
   requireCondition(version, 'invalid', 'The bound role function version is unavailable.')
+  const repo = earlier?.initialAnalysis ? earlier.repo : item.repo
   const run: Run = {
-    id: randomUUID() as RunId, sessionId: `session-${randomUUID()}`, item: item.id, repo, stage: item.stage,
-    visit: item.visit, trigger, input, template: binding.template, version: binding.version,
+    id: randomUUID() as RunId, sessionId: queued?.sessionId ?? `session-${randomUUID()}`, item: item.id, repo,
+    ...(repositories.length > 1 ? { repositories } : {}), ...(queued ? { initialAnalysis: true } : {}),
+    stage: item.stage, visit: item.visit, trigger, input: earlier?.input ?? input, template: binding.template, version: binding.version,
     started: Date.now(), ended: null, status: 'running', outcome: '', result: '', retryOf,
+  }
+  if (queued) {
+    queued.status = 'preparing'
+    queued.sessionId = run.sessionId
+    delete queued.retryOf
   }
   state.runs.push(run)
   return { run, prompt: version.prompt }

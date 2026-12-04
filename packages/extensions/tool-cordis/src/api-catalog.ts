@@ -3321,6 +3321,46 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['If any input is invalid, no milestone is committed.'],
       },
       {
+        signature: '@Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>',
+        description: 'Preview the workspace for a repository selection without reserving it.',
+        parameters: [{ name: 'repo', description: 'Primary checkout, or null to preview the default workspace.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts excluding the primary.' }, { name: 'directoryName', description: 'Managed directory segment. If absent, a multi-parent preview returns its root and links without a final path.' }, { name: 'editing', description: 'Requirement whose existing reservation should be ignored. Omit for a new requirement.' }, { name: 'signal', description: 'Preview cancellation.' }],
+        returns: 'The resolved selection and managed links, if any.',
+      },
+      {
+        signature: '@Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId>',
+        description: 'Save a requirement and its queued technical analysis in one revision.',
+        parameters: [{ name: 'request', description: 'Requirement, repository and workflow choices. Disabling analysis starts at design without a workspace reservation.' }, { name: 'signal', description: 'Request cancellation before the requirement is committed.' }],
+        returns: 'ID of the committed requirement.',
+      },
+      {
+        signature: '@Remote async setDefaults(defaults: PipelineDefaults): Promise<void>',
+        description: 'Save defaults for newly created requirements.',
+        parameters: [{ name: 'defaults', description: 'Default analysis, design and audit choices.' }],
+      },
+      {
+        signature: '@Remote async setConcurrency(concurrency: PipelineConcurrency): Promise<void>',
+        description: 'Save scheduler limits without interrupting work already reserved.',
+        parameters: [{ name: 'concurrency', description: 'Global and stage limits.' }],
+      },
+      {
+        signature: '@Remote async addSchedule(request: PipelineScheduleRequest): Promise<void>',
+        description: 'Save a daily rule or a one-time action on an automatic stage for the profile owner.',
+        parameters: [{ name: 'request', description: 'Action, frequency and time in an explicit named time zone. One-time actions require a future local date.' }],
+        throws: ['Invalid, duplicate or out-of-range schedules are refused without a write.'],
+      },
+      {
+        signature: '@Remote async removeSchedule(id: string): Promise<void>',
+        description: 'Remove a schedule for the profile owner without changing the stage\'s live setting.',
+        parameters: [{ name: 'id', description: 'A saved rule ID, including a missed one-time rule.' }],
+        throws: ['An already consumed one-time rule or a removed rule is reported as missing.'],
+      },
+      {
+        signature: '@Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void>',
+        description: 'Save the Settings diagram independently of requirement routing and dispatch.',
+        parameters: [{ name: 'diagram', description: 'Named milestones, layout and routes to save for the profile owner.' }],
+        returns: 'Resolves after the revision is committed. An invalid diagram is refused without a write.',
+      },
+      {
         signature: '@Remote async setPriority(id: RequirementId, priority: Priority): Promise<void>',
         description: 'Change a requirement\'s place in the automatic queue without interrupting active runs.',
         parameters: [{ name: 'id', description: 'An unfinished requirement.' }, { name: 'priority', description: 'Relative priority to use at the next reservation.' }],
@@ -3331,10 +3371,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'An unfinished requirement.' }, { name: 'excluded', description: 'True to leave new runs and stage advancement to the owner, false to restore stage policy.' }],
       },
       {
-        signature: '@Remote async setRepositories(id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[]): Promise<void>',
-        description: 'Replace the repository associations before the first invocation pins the primary checkout.',
-        parameters: [{ name: 'id', description: 'Requirement with no invocation history.' }, { name: 'repo', description: 'Primary checkout, or null to clear the association and prevent dispatch.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.' }],
-        throws: ['If the selection is invalid or an invocation already exists, no associations change.'],
+        signature: '@Remote async setRepositories( id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, ): Promise<void>',
+        description: 'Replace repository associations before the first claim, or bind a checkout after a repository-free analysis.',
+        parameters: [{ name: 'id', description: 'Unfinished requirement.' }, { name: 'repo', description: 'Primary checkout, or null to clear the selection before a claim.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts excluding the primary.' }, { name: 'directoryName', description: 'Directory segment for a managed workspace. Omit it to retain the previous segment if applicable.' }],
       },
       {
         signature: '@Remote async addCriterion(id: RequirementId, title: string, criteria: string): Promise<void>',
@@ -3364,7 +3403,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>',
         description: 'Set an automatic stage for every non-excluded requirement on the board.',
-        parameters: [{ name: 'stage', description: 'Stage eligible for automatic execution.' }, { name: 'enabled', description: 'Whether to enable the lane. An individual requirement can also enable this stage.' }],
+        parameters: [{ name: 'stage', description: 'Stage eligible for automatic execution.' }, { name: 'enabled', description: 'Enabling resumes a drained lane. An individual requirement can also enable an undrained stage.' }],
       },
       {
         signature: '@Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void>',
@@ -6712,6 +6751,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AllowedModelRoute {\n    readonly provider: string;\n    readonly model: string;\n}',
   },
   {
+    name: 'AnalysisWorkspaceLink',
+    declaration: 'export interface AnalysisWorkspaceLink {\n    name: string;\n    target: string;\n}',
+  },
+  {
+    name: 'AnalysisWorkspacePlan',
+    declaration: 'export type AnalysisWorkspacePlan = ({\n    kind: \'default\' | \'repository\' | \'common-parent\';\n    path: string;\n} | {\n    kind: \'symlink\';\n    path: string;\n    analysisRoot: string;\n    links: AnalysisWorkspaceLink[];\n}) & {\n    repositories: string[];\n};',
+  },
+  {
+    name: 'AnalysisWorkspacePreview',
+    declaration: 'export type AnalysisWorkspacePreview = {\n    kind: \'default\' | \'repository\' | \'common-parent\';\n    path: string;\n} | {\n    kind: \'symlink\';\n    path: string | null;\n    analysisRoot: string;\n    links: AnalysisWorkspaceLink[];\n};',
+  },
+  {
     name: 'AnalyticsPreset',
     declaration: 'export type AnalyticsPreset = \'creator\' | \'ptc\' | \'minimal\' | \'standard\';',
   },
@@ -7454,6 +7505,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CreateTeamTaskRequest',
     declaration: 'export interface CreateTeamTaskRequest {\n    readonly subject: string;\n    readonly description: string;\n    readonly blockedBy?: readonly TeamTaskId[];\n    readonly writeScopes?: readonly string[];\n}',
+  },
+  {
+    name: 'CreateWithAnalysisRequest',
+    declaration: 'export interface CreateWithAnalysisRequest {\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos: RepositoryId[];\n    tasks: Criterion[];\n    priority: Priority;\n    flow: PipelineDefaults;\n    directoryName?: string;\n}',
   },
   {
     name: 'CreateWorktreePhase',
@@ -8326,6 +8381,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'IndexInjectionPlacement',
     declaration: 'export type IndexInjectionPlacement = \'head\' | \'body\';',
+  },
+  {
+    name: 'InitialAnalysis',
+    declaration: 'export interface InitialAnalysis {\n    workspace: AnalysisWorkspacePlan;\n    status: \'queued\' | \'preparing\' | \'running\' | \'success\' | \'failed\' | \'blocked\' | \'interrupted\';\n    directoryName?: string;\n    sessionId?: string;\n    sessionAvailable?: true;\n    retryOf?: RunId;\n    failure?: \'workspace\' | \'execution\';\n    error?: string;\n}',
   },
   {
     name: 'InspectOptions',
@@ -9268,8 +9327,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PiAiRequestHeaderContext extends Readonly<Pick<GenerateOptions<string>, \'provider\' | \'model\' | \'sessionId\' | \'purpose\'>> {\n    readonly baseURL: string;\n}',
   },
   {
+    name: 'PipelineConcurrency',
+    declaration: 'export interface PipelineConcurrency {\n    global: number;\n    analysis: number;\n    design: number;\n    development: number;\n    rework: number;\n    audit: number;\n}',
+  },
+  {
+    name: 'PipelineDefaults',
+    declaration: 'export interface PipelineDefaults {\n    analysis: boolean;\n    design: \'interactive\' | \'automatic\';\n    audit: boolean;\n}',
+  },
+  {
+    name: 'PipelineScheduleRequest',
+    declaration: 'export interface PipelineScheduleRequest {\n    stage: AutomaticMilestone;\n    action: \'start\' | \'drain\';\n    frequency: \'daily\' | \'once\';\n    time: string;\n    date?: string;\n    timeZone: string;\n}',
+  },
+  {
+    name: 'PipelineScheduleRule',
+    declaration: 'export interface PipelineScheduleRule extends PipelineScheduleRequest {\n    id: string;\n    nextAt: number | null;\n    status?: \'missed\';\n}',
+  },
+  {
     name: 'PipelineState',
-    declaration: 'export interface PipelineState {\n    version: 1;\n    revision: number;\n    stageAutomation?: AutomaticMilestone[];\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
+    declaration: 'export interface PipelineState {\n    version: 1;\n    revision: number;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
   },
   {
     name: 'PlatformSession',
@@ -9801,7 +9876,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Requirement',
-    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    block: string;\n    feedback: string;\n}',
+    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    block: string;\n    feedback: string;\n}',
   },
   {
     name: 'RequirementId',
@@ -9877,7 +9952,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Run',
-    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId;\n    stage: ActiveStage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n}',
+    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: ActiveStage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n}',
   },
   {
     name: 'RunId',
@@ -12098,6 +12173,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowAgentOutcome',
     declaration: 'export type WorkflowAgentOutcome = \'completed\' | \'failed\' | \'cancelled\';',
+  },
+  {
+    name: 'WorkflowDiagram',
+    declaration: 'export interface WorkflowDiagram {\n    nodes: WorkflowDiagramNode[];\n    start: string;\n    end: string;\n    routes: WorkflowDiagramRoute[];\n}',
+  },
+  {
+    name: 'WorkflowDiagramNode',
+    declaration: 'export interface WorkflowDiagramNode {\n    id: string;\n    name: string;\n    roleStages: ActiveStage[];\n    x: number;\n    y: number;\n}',
+  },
+  {
+    name: 'WorkflowDiagramRoute',
+    declaration: 'export interface WorkflowDiagramRoute {\n    source: string;\n    target: string;\n    outcome: \'pass\' | \'return\';\n}',
   },
   {
     name: 'WorkflowErrorCode',

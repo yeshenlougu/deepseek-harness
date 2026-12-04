@@ -113,6 +113,51 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async createMilestone( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority, ): Promise<RequirementId>
 
+/** Preview the workspace for a repository selection without reserving it.
+ * @param repo - Primary checkout, or null to preview the default workspace.
+ * @param relatedRepos - Distinct registered checkouts excluding the primary.
+ * @param directoryName - Managed directory segment. If absent, a multi-parent preview returns its root and links without a final path.
+ * @param editing - Requirement whose existing reservation should be ignored. Omit for a new requirement.
+ * @param signal - Preview cancellation.
+ * @returns The resolved selection and managed links, if any.
+ */
+@Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>
+
+/** Save a requirement and its queued technical analysis in one revision.
+ * @param request - Requirement, repository and workflow choices. Disabling analysis starts at design without a workspace reservation.
+ * @param signal - Request cancellation before the requirement is committed.
+ * @returns ID of the committed requirement.
+ */
+@Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId>
+
+/** Save defaults for newly created requirements.
+ * @param defaults - Default analysis, design and audit choices.
+ */
+@Remote async setDefaults(defaults: PipelineDefaults): Promise<void>
+
+/** Save scheduler limits without interrupting work already reserved.
+ * @param concurrency - Global and stage limits.
+ */
+@Remote async setConcurrency(concurrency: PipelineConcurrency): Promise<void>
+
+/** Save a daily rule or a one-time action on an automatic stage for the profile owner.
+ * @param request - Action, frequency and time in an explicit named time zone. One-time actions require a future local date.
+ * @throws Invalid, duplicate or out-of-range schedules are refused without a write.
+ */
+@Remote async addSchedule(request: PipelineScheduleRequest): Promise<void>
+
+/** Remove a schedule for the profile owner without changing the stage's live setting.
+ * @param id - A saved rule ID, including a missed one-time rule.
+ * @throws An already consumed one-time rule or a removed rule is reported as missing.
+ */
+@Remote async removeSchedule(id: string): Promise<void>
+
+/** Save the Settings diagram independently of requirement routing and dispatch.
+ * @param diagram - Named milestones, layout and routes to save for the profile owner.
+ * @returns Resolves after the revision is committed. An invalid diagram is refused without a write.
+ */
+@Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void>
+
 /** Change a requirement's place in the automatic queue without interrupting active runs.
  * @param id - An unfinished requirement.
  * @param priority - Relative priority to use at the next reservation.
@@ -125,13 +170,13 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void>
 
-/** Replace the repository associations before the first invocation pins the primary checkout.
- * @param id - Requirement with no invocation history.
- * @param repo - Primary checkout, or null to clear the association and prevent dispatch.
- * @param relatedRepos - Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.
- * @throws If the selection is invalid or an invocation already exists, no associations change.
+/** Replace repository associations before the first claim, or bind a checkout after a repository-free analysis.
+ * @param id - Unfinished requirement.
+ * @param repo - Primary checkout, or null to clear the selection before a claim.
+ * @param relatedRepos - Distinct registered checkouts excluding the primary.
+ * @param directoryName - Directory segment for a managed workspace. Omit it to retain the previous segment if applicable.
  */
-@Remote async setRepositories(id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[]): Promise<void>
+@Remote async setRepositories( id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, ): Promise<void>
 
 /** Add a subtask and its acceptance criterion.
  * @param id - Requirement to update.
@@ -165,7 +210,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 
 /** Set an automatic stage for every non-excluded requirement on the board.
  * @param stage - Stage eligible for automatic execution.
- * @param enabled - Whether to enable the lane. An individual requirement can also enable this stage.
+ * @param enabled - Enabling resumes a drained lane. An individual requirement can also enable an undrained stage.
  */
 @Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>
 

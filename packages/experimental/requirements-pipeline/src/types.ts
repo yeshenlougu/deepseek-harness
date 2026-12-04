@@ -6,7 +6,7 @@ import type { automaticMilestones } from './milestones.ts'
 /** Stable reasons a pipeline operation can be refused, for choosing a recovery action. */
 export type PipelineRefusalReason =
   | 'invalid' | 'missing' | 'running' | 'blocked' | 'criteria' | 'result' | 'repositoryRequired'
-  | 'checkout' | 'dirty' | 'upstream' | 'scan' | 'storage'
+  | 'checkout' | 'dirty' | 'upstream' | 'scan' | 'storage' | 'workspace'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -43,6 +43,54 @@ export interface Template { id: string; versions: { version: number; prompt: str
 export interface Criterion { title: string; criteria: string }
 /** Relative dispatch priority. Higher levels preempt waiting work, not active runs. */
 export type Priority = 'low' | 'normal' | 'high' | 'urgent'
+/** Workflow choices copied to a new requirement. */
+export interface PipelineDefaults { analysis: boolean; design: 'interactive' | 'automatic'; audit: boolean }
+/** Maximum active invocations, including workspace preparation. Development and rework share one slot. */
+export interface PipelineConcurrency {
+  global: number
+  analysis: number
+  design: number
+  development: number
+  rework: number
+  audit: number
+}
+/** A managed link from the analysis workspace to a registered repository. */
+export interface AnalysisWorkspaceLink { name: string; target: string }
+/** Workspace path preview. A symlink workspace without its directory name has no resolved path. */
+export type AnalysisWorkspacePreview =
+  | { kind: 'default' | 'repository' | 'common-parent'; path: string }
+  | { kind: 'symlink'; path: string | null; analysisRoot: string; links: AnalysisWorkspaceLink[] }
+/** Resolved workspace reservation committed before the first analysis is eligible. */
+export type AnalysisWorkspacePlan = (
+  | { kind: 'default' | 'repository' | 'common-parent'; path: string }
+  | { kind: 'symlink'; path: string; analysisRoot: string; links: AnalysisWorkspaceLink[] }
+) & { repositories: string[] }
+/** Analysis state, retained after the requirement advances. */
+export interface InitialAnalysis {
+  workspace: AnalysisWorkspacePlan
+  status: 'queued' | 'preparing' | 'running' | 'success' | 'failed' | 'blocked' | 'interrupted'
+  /** Directory segment for a managed workspace. */
+  directoryName?: string
+  /** Assigned when the first preparation attempt is reserved and reused on retry. */
+  sessionId?: string
+  /** Whether the Host opened a Session for this identity after workspace preparation. */
+  sessionAvailable?: true
+  /** Prior invocation requested by a queued retry. */
+  retryOf?: RunId
+  failure?: 'workspace' | 'execution'
+  error?: string
+}
+/** New requirement and its initial analysis workspace selection. */
+export interface CreateWithAnalysisRequest {
+  title: string
+  description: string
+  repo: RepositoryId | null
+  relatedRepos: RepositoryId[]
+  tasks: Criterion[]
+  priority: Priority
+  flow: PipelineDefaults
+  directoryName?: string
+}
 /** Requirement and current visit to its stage. */
 export interface Requirement {
   id: RequirementId
@@ -50,12 +98,16 @@ export interface Requirement {
   description: string
   /** Primary checkout for every invocation, or null until one is selected. */
   repo: RepositoryId | null
-  /** Additional checkouts for reference only. Absent when none are associated. */
+  /** Additional checkouts held during analysis. Absent when none are associated. */
   relatedRepos?: RepositoryId[]
   /** Dispatch priority; absent records have normal priority. */
   priority?: Priority
   /** Whether to skip automatic starts and advancement. Absent is false. */
   autoExcluded?: boolean
+  /** Flow choices for requirements created through the analysis-aware form. */
+  flow?: PipelineDefaults
+  /** Reserved workspace and status of the automatic first analysis. */
+  analysis?: InitialAnalysis
   tasks: Criterion[]
   /** Enabled stages for this requirement, including future visits during rework. */
   automaticMilestones: AutomaticMilestone[]
@@ -69,7 +121,11 @@ export interface Run extends Binding {
   id: RunId
   sessionId: string
   item: RequirementId
-  repo: RepositoryId
+  repo: RepositoryId | null
+  /** Complete repository reservation when analysis uses more than the primary checkout. */
+  repositories?: RepositoryId[]
+  /** Whether this is an attempt at the requirement's initial analysis. */
+  initialAnalysis?: true
   stage: ActiveStage
   visit: number
   trigger: Trigger
@@ -81,12 +137,47 @@ export interface Run extends Binding {
   result: string
   retryOf: RunId | null
 }
+/** Editable milestone with role references and a position in canvas coordinates. */
+export interface WorkflowDiagramNode { id: string; name: string; roleStages: ActiveStage[]; x: number; y: number }
+/** Directed connection from a milestone's pass or return port. */
+export interface WorkflowDiagramRoute { source: string; target: string; outcome: 'pass' | 'return' }
+/** Profile diagram with distinct start and terminal milestone IDs. */
+export interface WorkflowDiagram { nodes: WorkflowDiagramNode[]; start: string; end: string; routes: WorkflowDiagramRoute[] }
+/** Owner-selected action and wall-clock time for an automatic pipeline stage. */
+export interface PipelineScheduleRequest {
+  stage: AutomaticMilestone
+  action: 'start' | 'drain'
+  frequency: 'daily' | 'once'
+  /** Local time in 24-hour HH:mm format. */
+  time: string
+  /** Local date in YYYY-MM-DD format. Required for once and omitted for daily. */
+  date?: string
+  /** Named IANA time zone, including UTC. */
+  timeZone: string
+}
+/** Saved rule with its next execution or a missed one-time occurrence. */
+export interface PipelineScheduleRule extends PipelineScheduleRequest {
+  id: string
+  /** Epoch milliseconds of the next execution, or null when missed. */
+  nextAt: number | null
+  status?: 'missed'
+}
 /** Profile-owned workflow snapshot. */
 export interface PipelineState {
   version: 1
   revision: number
   /** Stages enabled for every non-excluded requirement. Absent means all lane switches are off. */
   stageAutomation?: AutomaticMilestone[]
+  /** Stages that refuse new automatic reservations until started again. Absent means no stage is drained. */
+  drainedStages?: AutomaticMilestone[]
+  /** Saved rules. Absent means no rules have been configured. */
+  schedules?: PipelineScheduleRule[]
+  /** New requirement choices. Absent uses the starter defaults. */
+  defaults?: PipelineDefaults
+  /** Dispatch limits. Absent uses the starter limits. */
+  concurrency?: PipelineConcurrency
+  /** Saved diagram for Settings. Absent uses a starter diagram derived from the production routes. */
+  workflowDiagram?: WorkflowDiagram
   requirements: Requirement[]
   repositories: Repository[]
   runs: Run[]

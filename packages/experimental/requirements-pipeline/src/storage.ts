@@ -1,7 +1,9 @@
 /** Validation for profile data loaded from local storage. */
 import { z } from 'zod'
-import { automaticMilestones } from './milestones.ts'
+import { automaticMilestones, isValidPipelineConcurrency } from './milestones.ts'
+import { schedulesSchema } from './schedule.ts'
 import type { PipelineState, RepositoryId, RequirementId, RunId } from './types.ts'
+import { validateWorkflowDiagram, workflowDiagramLimits } from './workflow-diagram.ts'
 
 const requirementId = z.uuid().transform(id => id as RequirementId)
 const repositoryId = z.uuid().transform(id => id as RepositoryId)
@@ -13,14 +15,53 @@ const binding = z.object({ template: z.string(), version })
 const role = z.object({ auto: z.boolean().optional(), calls: z.partialRecord(trigger, binding) })
 const enabledMilestones = z.array(z.enum(automaticMilestones))
 
+/** Flow preferences shared by the saved defaults and individual requirements. */
+export const defaultsSchema = z.object({ analysis: z.boolean(), design: z.enum(['interactive', 'automatic']), audit: z.boolean() })
+/** Profile limits validated against the supported scheduling policy. */
+export const concurrencySchema = z.object({
+  global: z.int(), analysis: z.int(), design: z.int(), development: z.int(), rework: z.int(), audit: z.int(),
+}).refine(isValidPipelineConcurrency)
+
+/** Validated diagram inputs shared by the owner command and saved profile records. */
+export const workflowDiagramSchema = z.object({
+  nodes: z.array(z.object({
+    id: z.string().max(workflowDiagramLimits.maxIdLength), name: z.string().max(workflowDiagramLimits.maxNameLength),
+    roleStages: z.array(active).max(active.options.length), x: z.number(), y: z.number(),
+  })).min(2).max(workflowDiagramLimits.maxNodes),
+  start: z.string().max(workflowDiagramLimits.maxIdLength), end: z.string().max(workflowDiagramLimits.maxIdLength),
+  routes: z.array(z.object({
+    source: z.string().max(workflowDiagramLimits.maxIdLength), target: z.string().max(workflowDiagramLimits.maxIdLength),
+    outcome: z.enum(['pass', 'return']),
+  })).max(workflowDiagramLimits.maxRoutes),
+}).refine(diagram => validateWorkflowDiagram(diagram) === undefined, 'Invalid milestone or connection in the workflow diagram.')
+  .transform(diagram => ({ ...diagram, nodes: diagram.nodes.map(node => ({ ...node, name: node.name.trim() })) }))
+
+const workspace = z.discriminatedUnion('kind', [
+  z.object({ kind: z.enum(['default', 'repository', 'common-parent']), path: z.string(), repositories: z.array(z.string()) }),
+  z.object({
+    kind: z.literal('symlink'), path: z.string(), analysisRoot: z.string(), repositories: z.array(z.string()),
+    links: z.array(z.object({ name: z.string(), target: z.string() })),
+  }),
+])
+const analysis = z.object({
+  workspace, directoryName: z.string().optional(), sessionId: z.string().optional(),
+  sessionAvailable: z.literal(true).optional(), retryOf: runId.optional(),
+  status: z.enum(['queued', 'preparing', 'running', 'success', 'failed', 'blocked', 'interrupted']),
+  failure: z.enum(['workspace', 'execution']).optional(), error: z.string().optional(),
+}).refine(entry => ((entry.status === 'queued' && !entry.sessionAvailable) || entry.sessionId !== undefined)
+  && (entry.retryOf === undefined || (entry.status === 'queued' && entry.sessionId !== undefined)))
+
 /** Durable version-one workflow records. */
 export const stateSchema: z.ZodType<PipelineState> = z.object({
   version: z.literal(1), revision: z.int().nonnegative(),
   stageAutomation: enabledMilestones.optional(),
+  drainedStages: enabledMilestones.max(automaticMilestones.length).refine(stages => new Set(stages).size === stages.length).optional(),
+  schedules: schedulesSchema.optional(),
+  defaults: defaultsSchema.optional(), concurrency: concurrencySchema.optional(), workflowDiagram: workflowDiagramSchema.optional(),
   requirements: z.array(z.object({
     id: requirementId, title: z.string(), description: z.string(), repo: repositoryId.nullable(),
     relatedRepos: z.array(repositoryId).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
-    autoExcluded: z.boolean().optional(),
+    autoExcluded: z.boolean().optional(), flow: defaultsSchema.optional(), analysis: analysis.optional(),
     tasks: z.array(z.object({ title: z.string(), criteria: z.string() })), stage: active.or(z.literal('done')),
     visit: version, block: z.string(), feedback: z.string(), automaticMilestones: enabledMilestones.optional(),
   }).refine(({ repo, relatedRepos }) => !relatedRepos?.length || (repo !== null
@@ -29,22 +70,47 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
   })),
   repositories: z.array(z.object({ id: repositoryId, path: z.string() })),
   runs: z.array(binding.extend({
-    id: runId, sessionId: z.string(), item: requirementId, repo: repositoryId, stage: active, visit: version, trigger,
+    id: runId, sessionId: z.string(), item: requirementId, repo: repositoryId.nullable(), stage: active, visit: version, trigger,
+    repositories: z.array(repositoryId).optional(), initialAnalysis: z.literal(true).optional(),
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
   })),
   roles: z.record(active, role),
   templates: z.array(z.object({ id: z.string(), versions: z.array(z.object({ version, prompt: z.string() })) })),
-}).transform(({ requirements, roles, stageAutomation, ...state }): PipelineState => {
+}).transform(({
+  requirements, runs, roles, stageAutomation, drainedStages, schedules, defaults, concurrency, workflowDiagram, ...state
+}): PipelineState => {
   const inherited = automaticMilestones.filter(stage => roles[stage].auto === true)
   return {
     ...state,
     ...(stageAutomation === undefined ? {} : { stageAutomation }),
-    requirements: requirements.map(({ relatedRepos, priority, autoExcluded, automaticMilestones: milestones, ...item }) => ({
+    ...(drainedStages === undefined ? {} : { drainedStages }),
+    ...(schedules === undefined ? {} : { schedules }),
+    ...(defaults === undefined ? {} : { defaults }),
+    ...(concurrency === undefined ? {} : { concurrency }),
+    ...(workflowDiagram === undefined ? {} : { workflowDiagram }),
+    runs: runs.map(({ initialAnalysis, repositories, ...run }) => ({
+      ...run,
+      ...(initialAnalysis === undefined ? {} : { initialAnalysis }),
+      ...(repositories === undefined ? {} : { repositories }),
+    })),
+    requirements: requirements.map(({
+      relatedRepos, priority, autoExcluded, flow, analysis: initial, automaticMilestones: milestones, ...item
+    }) => ({
       ...item,
       ...(relatedRepos?.length ? { relatedRepos } : {}),
       ...(priority === undefined ? {} : { priority }),
       ...(autoExcluded === undefined ? {} : { autoExcluded }),
+      ...(flow === undefined ? {} : { flow }),
+      ...(initial === undefined ? {} : { analysis: {
+        workspace: initial.workspace, status: initial.status,
+        ...(initial.directoryName === undefined ? {} : { directoryName: initial.directoryName }),
+        ...(initial.sessionId === undefined ? {} : { sessionId: initial.sessionId }),
+        ...(initial.sessionAvailable === undefined ? {} : { sessionAvailable: initial.sessionAvailable }),
+        ...(initial.retryOf === undefined ? {} : { retryOf: initial.retryOf }),
+        ...(initial.failure === undefined ? {} : { failure: initial.failure }),
+        ...(initial.error === undefined ? {} : { error: initial.error }),
+      } }),
       automaticMilestones: milestones ?? [...inherited],
     })),
     roles: {

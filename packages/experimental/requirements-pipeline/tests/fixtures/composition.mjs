@@ -47,6 +47,9 @@ const workspace = await mkdtemp(join(process.argv[2] ?? tmpdir(), 'dsh-pipeline-
 try {
   process.env.DSH_PIPELINE_TEST_STORAGE = join(workspace, 'storage')
   const checkout = join(workspace, 'checkout')
+  process.env.DSH_PIPELINE_TEST_DEFAULT_WORKSPACE = checkout
+  process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT = join(workspace, 'analysis')
+  await mkdir(process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT)
   await mkdir(checkout)
   execFileSync('git', ['init', '--initial-branch=main'], { cwd: checkout, stdio: 'pipe', timeout: 10_000 })
   const dirtyFile = join(checkout, 'local.txt')
@@ -75,12 +78,28 @@ try {
     assert.equal(edited.revision, 1)
     assert.deepEqual(edited.templates.at(-1), { id: 'review-checkout', versions: [{ version: 1, prompt: 'Report the audit findings.' }] })
 
+    const invalid = { code: 'requirementsPipeline/refused', details: { reason: 'invalid' } }
+    const diagram = {
+      start: 'analysis', end: 'done',
+      nodes: [
+        { id: 'analysis', name: ' Alternate review ', roleStages: ['analysis'], x: 15, y: 30 },
+        { id: 'done', name: 'Complete', roleStages: [], x: 250, y: 30 },
+      ],
+      routes: [{ source: 'analysis', target: 'done', outcome: 'pass' }],
+    }
+    assert.equal(Object.hasOwn(edited, 'workflowDiagram'), false)
+    await assert.rejects(rpc('setWorkflowDiagram', { diagram: { ...diagram, routes: [] } }), invalid)
+    assert.deepEqual(await rpc('snapshot'), edited)
+    await rpc('setWorkflowDiagram', { diagram })
+    const diagramRevision = (await iterator.next()).value
+    const savedDiagram = { ...diagram, nodes: [{ ...diagram.nodes[0], name: 'Alternate review' }, diagram.nodes[1]] }
+    assert.deepEqual(diagramRevision, { ...edited, revision: edited.revision + 1, workflowDiagram: savedDiagram })
+
     await rpc('register', { path: checkout })
     const beforeCreate = (await iterator.next()).value
     const [{ id: repo }] = beforeCreate.repositories
     const criterion = { title: ' Verify checkout ', criteria: ' Local changes remain untouched. ' }
     const form = { title: ' Prepared requirement ', description: ' Keep the checkout intact. ', repo }
-    const invalid = { code: 'requirementsPipeline/refused', details: { reason: 'invalid' } }
     await assert.rejects(rpc('createPrepared', { ...form, tasks: [criterion, { title: 'Incomplete', criteria: ' ' }] }), invalid)
     await assert.rejects(rpc('createPrepared', { ...form, tasks: Array.from({ length: 51 }, () => criterion) }), invalid)
     await assert.rejects(rpc('createPrepared', { ...form, description: 'a'.repeat(16_001), tasks: [] }), invalid)
@@ -238,7 +257,44 @@ try {
     const finalized = await waitForRun('design', 2, failedMilestone)
     assert.equal(finalized.state.requirements.find(item => item.id === failedMilestone).stage, 'design')
 
+    const defaults = { analysis: false, design: 'automatic', audit: false }
+    const concurrency = { global: 8, analysis: 2, design: 2, development: 1, rework: 1, audit: 2 }
+    await assert.rejects(rpc('setConcurrency', { concurrency: { ...concurrency, global: 7 } }), invalid)
+    await rpc('setConcurrency', { concurrency })
+    await rpc('setDefaults', { defaults })
+    const analysisForm = { description: '', repo: null, relatedRepos: [], tasks: [], priority: 'normal' }
+    const skipped = await rpc('createWithAnalysis', { request: { ...analysisForm, title: 'Skip analysis', flow: defaults } })
+    let upgraded = await rpc('snapshot')
+    assert.deepEqual(upgraded.defaults, defaults)
+    assert.deepEqual(upgraded.concurrency, concurrency)
+    const skippedItem = upgraded.requirements.find(item => item.id === skipped)
+    assert.equal(skippedItem.stage, 'design')
+    assert.equal(skippedItem.analysis, undefined)
+    assert.deepEqual(await rpc('previewAnalysis', { repo: null, relatedRepos: [] }), { kind: 'default', path: checkout })
+    const firstAnalysis = await rpc('createWithAnalysis', { request: {
+      ...analysisForm, title: 'Automatically analyze a repository-free requirement', flow: { ...defaults, analysis: true },
+    } })
+    assert.ok(firstAnalysis)
+    const completed = await waitForRun('analysis', 1, firstAnalysis)
+    const analyzed = completed.state.requirements.find(item => item.id === firstAnalysis)
+    assert.equal(analyzed.stage, 'design')
+    assert.equal(analyzed.analysis.status, 'success')
+    assert.equal(analyzed.analysis.workspace.path, checkout)
+    assert.equal(completed.record.initialAnalysis, true)
+    assert.equal(completed.record.sessionId, analyzed.analysis.sessionId)
+    assert.equal(completed.record.repo, null)
+
     await setAutomatic('audit', true)
+    const schedule = { stage: 'audit', action: 'drain', frequency: 'daily', time: '06:00', timeZone: 'Asia/Shanghai' }
+    await rpc('addSchedule', { request: schedule })
+    const savedSchedule = (await rpc('snapshot')).schedules[0]
+    assert.match(savedSchedule.id, /^[\da-f-]+$/u)
+    assert.equal(savedSchedule.frequency, 'daily')
+    assert.ok(savedSchedule.nextAt > Date.now())
+    await assert.rejects(rpc('addSchedule', { request: schedule }), { code: 'requirementsPipeline/refused' })
+    await rpc('removeSchedule', { id: savedSchedule.id })
+    assert.deepEqual((await rpc('snapshot')).schedules, [])
+    await rpc('addSchedule', { request: schedule })
     committed = await rpc('snapshot')
     assert.deepEqual(committed.stageAutomation, ['audit'])
     assert.deepEqual(committed.requirements.find(item => item.id === failedMilestone).automaticMilestones, ['analysis', 'development'])
@@ -253,6 +309,7 @@ try {
 
     const guest = { ...peer(ctx, { kind: 'fixture-guest' }), signal: AbortSignal.timeout(5_000) }
     await assert.rejects(ctx.typertGateway.invoke({ ...request('snapshot'), peer: guest }), { code: 'remote-access/denied' })
+    await assert.rejects(ctx.typertGateway.invoke({ ...request('setWorkflowDiagram', { diagram }), peer: guest }), { code: 'remote-access/denied' })
 
     const pipeline = [...ctx.loader.entries()].find(entry => entry.options.name === packageName)
     assert.ok(pipeline)

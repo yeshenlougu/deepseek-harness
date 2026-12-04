@@ -30,3 +30,6 @@
     plugins: []
 - id: requirements-pipeline
   name: '@deepseek-ai/dsh-requirements-pipeline'
+  config:
+    defaultWorkspace: !!js process.env.DSH_PIPELINE_TEST_DEFAULT_WORKSPACE
+    analysisRoot: !!js process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT

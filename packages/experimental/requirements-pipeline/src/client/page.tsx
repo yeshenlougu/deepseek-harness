@@ -6,8 +6,9 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type { NS } from './locale.ts'
 import { Board } from './board.tsx'
 import { Repositories } from './repositories.tsx'
-import { Roles, Settings } from './roles.tsx'
+import { Roles } from './roles.tsx'
 import { RunHistory } from './run-history.tsx'
+import { Settings } from './settings.tsx'
 import { stages, usePipelineAction } from './view.ts'
 import type { Commands, View } from './view.ts'
 import css from './pipeline-page.module.css'
@@ -34,6 +35,9 @@ function Dashboard({ state, t, commands, onBoard }: View & { onBoard: () => void
   const counts = new Map(stages.map(stage => [stage, 0]))
   for (const item of state.requirements) counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1)
   const titles = new Map<string, string>(state.requirements.map(item => [item.id, item.title]))
+  const availableAnalysisSessions = new Set(state.requirements.flatMap(({ analysis }) =>
+    analysis?.sessionAvailable && analysis.sessionId ? [analysis.sessionId] : [],
+  ))
   return <div className={css.dashboard}>
     <header className={css.dashboardHeading}>
       <div>
@@ -58,7 +62,8 @@ function Dashboard({ state, t, commands, onBoard }: View & { onBoard: () => void
         <h3 id={`${id}-calls`}>{t('dashboardRecentCalls')}</h3>
         <p>{t('dashboardRecentOrder')}</p>
       </header>
-      <RunHistory runs={state.runs} t={t} openSession={commands.openSession} titles={titles} />
+      <RunHistory runs={state.runs} t={t} openSession={commands.openSession} titles={titles}
+        canOpenSession={run => !run.initialAnalysis || availableAnalysisSessions.has(run.sessionId)} />
     </section>
   </div>
 }
@@ -125,13 +130,14 @@ export function PipelinePage({ t, useResource, commands, refresh, onExit }: Prop
     </div>}
     {failure && !stale && <p className={css.pageNotice} role="alert">{failure}</p>}
     {!view && !stale && <p className={css.pageNotice} role="status">{t('loading')}</p>}
-    {tabOrder.map(name => <section className={css.tabPanel} key={name} hidden={tab !== name} id={`${id}-${name}-view`}
+    {tabOrder.map(name => <section className={name === 'settingsTab' ? `${css.tabPanel} ${css.settingsPanel}` : css.tabPanel}
+      key={name} hidden={tab !== name} id={`${id}-${name}-view`}
       aria-labelledby={`${id}-${name}`} role="tabpanel" tabIndex={0}>
       {view && name === 'board' && <Board state={view.state} t={t} commands={commands} readOnly={stale} onRefresh={refresh} />}
       {view && name === 'dashboard' && <Dashboard {...view} onBoard={() => { focusTab('board') }} />}
       {view && name === 'repositories' && <Repositories {...view} />}
       {view && name === 'roles' && <Roles {...view} active={tab === name} />}
-      {view && name === 'settingsTab' && <Settings {...view} />}
+      {view && name === 'settingsTab' && <Settings state={view.state} t={t} commands={commands} readOnly={stale} active={tab === name} />}
     </section>)}
   </main>
 }

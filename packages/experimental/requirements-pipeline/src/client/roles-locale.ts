@@ -1,6 +1,6 @@
-/** Labels for the role catalog, prompt editor, and milestone settings. */
+/** Labels for the role catalog and prompt editor. */
 
-/** Chinese role and settings labels. */
+/** Chinese role labels. */
 export const roleZh = {
   roleManagement: '角色管理', roleProfileTemplates: '配置文件模板', roleRefresh: '刷新',
   roleNodesCount: '角色节点（{count}）', roleTemplatesCount: '角色（{count}）',
@@ -24,14 +24,12 @@ export const roleZh = {
   roleModelUnavailable: '当前管道不提供角色模型分级，各角色使用宿主选择的模型',
   roleModelHeavyExample: 'sonnet', roleModelLightExample: 'haiku',
   roleModelDefault: '宿主选定', roleModelTiers: '各角色模型档位', roleModelHeavy: '重档示例', roleModelLight: '轻档示例',
-  roleSettings: '管道设置', roleMilestoneNodesCount: '里程碑节点（{count}）', roleAddMilestone: '新增里程碑节点',
-  roleFixedMilestones: '里程碑和角色节点的对应关系由管道定义，不可修改', roleMilestoneBindingLabel: '角色节点：',
   roleAnalysisName: '技术分析师', roleDesignName: '设计师', roleDevelopmentName: '开发者', roleReworkName: '开发返工',
   roleAuditName: '自动审计员', roleAcceptanceName: '人工验收员', roleDesignChatName: '设计交互师',
   roleDesignFinalizeName: '设计定稿师', roleAcceptanceChatName: '验收快速修复师', roleAcceptanceFinalizeName: '修改记录定稿师',
 } as const
 
-/** English labels for the same role and settings controls. */
+/** English labels for the same role controls. */
 export const roleEn: Record<keyof typeof roleZh, string> = {
   roleManagement: 'Role management', roleProfileTemplates: 'Profile templates', roleRefresh: 'Refresh',
   roleNodesCount: 'Role nodes ({count})', roleTemplatesCount: 'Roles ({count})',
@@ -55,8 +53,6 @@ export const roleEn: Record<keyof typeof roleZh, string> = {
   roleModelHeavyExample: 'sonnet', roleModelLightExample: 'haiku',
   roleModelUnavailable: 'This pipeline does not support role-specific tiers. Roles use the model selected by the host.',
   roleModelDefault: 'Host-selected', roleModelTiers: 'Model tiers by role', roleModelHeavy: 'Heavy-tier example', roleModelLight: 'Light-tier example',
-  roleSettings: 'Pipeline settings', roleMilestoneNodesCount: 'Milestone nodes ({count})', roleAddMilestone: 'Add milestone node',
-  roleFixedMilestones: 'The pipeline defines which role nodes belong to each milestone. These mappings cannot be changed.', roleMilestoneBindingLabel: 'Role node:',
   roleAnalysisName: 'Technical analyst', roleDesignName: 'Designer', roleDevelopmentName: 'Developer', roleReworkName: 'Developer rework',
   roleAuditName: 'Automated auditor', roleAcceptanceName: 'Human reviewer', roleDesignChatName: 'Design partner',
   roleDesignFinalizeName: 'Design finalizer', roleAcceptanceChatName: 'Review fix specialist', roleAcceptanceFinalizeName: 'Review finalizer',

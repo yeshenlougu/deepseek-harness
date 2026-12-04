@@ -1,14 +1,19 @@
 /** Owner-only Host service for the requirements pipeline. */
 import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, realpath } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { KvUnit } from '@deepseek-ai/dsh-storage'
+import { z } from 'zod'
+import { isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, previewAnalysisWorkspace } from './analysis-workspace.ts'
 import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
 import { executeRole } from './execute.ts'
-import { automaticMilestones } from './milestones.ts'
-import { stateSchema } from './storage.ts'
-import { advance, automaticEnabled, editable, initialState, nextAutomatic, PipelineError, requireCondition, requirementAt, reserve } from './workflow.ts'
-import type { ActiveStage, AutomaticMilestone, Binding, Criterion, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, Run, RunId, Trigger } from './types.ts'
+import { advanceMilestones, automaticMilestones, returnMilestones } from './milestones.ts'
+import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
+import { concurrencySchema, defaultsSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
+import { advance, automaticEnabled, editable, initialState, nextAutomatic, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
+import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
 export type * from './types.ts'
 
@@ -28,6 +33,14 @@ function repositoryAt(state: PipelineState, id: RepositoryId): Repository {
 }
 
 const MAX_SUBTASKS = 50
+
+function repositoryEditable(state: PipelineState, id: RequirementId): { item: Requirement; hasHistory: boolean } {
+  const item = editable(state, id)
+  const runs = state.runs.filter(run => run.item === id)
+  const canBindAfterAnalysis = item.analysis && item.analysis.status !== 'queued' && runs.every(run => run.initialAnalysis && run.repo === null)
+  requireCondition(!runs.length || canBindAfterAnalysis, 'invalid', 'Repository associations are locked after the first invocation.')
+  return { item, hasHistory: runs.length > 0 }
+}
 
 function repositoryAssociation(
   state: PipelineState, repo: RepositoryId | null, relatedRepos: RepositoryId[],
@@ -60,20 +73,60 @@ type Invocation = {
   item: Requirement
   run: Run
   prompt: string
-  repository: Repository
+  repository: Repository | null
   history: Run[]
 }
 
-function reserveInvocation(state: PipelineState, item: Requirement, trigger: Trigger, input: string, retryOf: RunId | null): Invocation {
-  const reserved = reserve(state, item, trigger, input, retryOf)
+function reserveInvocation(
+  state: PipelineState, item: Requirement, trigger: Trigger, input: string, retryOf: RunId | null, fromQueue = false,
+): Invocation {
+  const reserved = reserve(state, item, trigger, input, retryOf, fromQueue)
+  const repo = reserved.run.repo
   return {
-    item, ...reserved, repository: repositoryAt(state, reserved.run.repo), history: state.runs.filter(run => run.item === item.id),
+    item, ...reserved, repository: repo === null ? null : repositoryAt(state, repo),
+    history: state.runs.filter(run => run.item === item.id),
   }
+}
+
+const absoluteDirectory = z.string().max(4_096).refine(isAbsolute, 'Enter an absolute Host directory.')
+/** Absolute Host directories used when preparing the first technical analysis. */
+interface Config {
+  /** Workspace for analysis without repository associations. */
+  defaultWorkspace?: string | undefined
+  /** Parent for managed workspaces spanning multiple repository parents. */
+  analysisRoot?: string | undefined
+}
+
+const configSchema = z.object({ defaultWorkspace: absoluteDirectory.optional(), analysisRoot: absoluteDirectory.optional() }).default({})
+
+async function privateDirectory(parent: string, name: string): Promise<string> {
+  const path = join(parent, name)
+  try {
+    await mkdir(path, { mode: 0o700 })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+  const info = await lstat(path)
+  const uid = process.getuid?.()
+  requireCondition(info.isDirectory() && (uid === undefined || (info.uid === uid && (info.mode & 0o022) === 0)),
+    'workspace', `The workspace directory ${path} must be controlled by the Host owner.`)
+  return path
+}
+
+function analysisReservations(state: PipelineState, except?: RequirementId): string[] {
+  return state.requirements.flatMap(item => item.id !== except && item.analysis?.workspace.kind === 'symlink' ? [item.analysis.workspace.path] : [])
+}
+
+function selectedRepositories(state: PipelineState, association: Pick<Requirement, 'repo' | 'relatedRepos'>): Repository[] {
+  return association.repo === null ? [] : [association.repo, ...association.relatedRepos ?? []].map(id => repositoryAt(state, id))
 }
 
 /** Persists workflow mutations before publishing state or dispatching agent work. */
 export default class RequirementsPipeline extends TypertRemoteService {
   static inject = ['typert', 'storage', 'storage.backend.json', 'agentLoop', 'agentDefaultModel', 'agentPresets']
+  static Config = configSchema
+
+  private readonly profileDirectory: string | undefined
 
   private readonly lifetime = new AbortController()
   private readonly tasks = new Set<Promise<void>>()
@@ -85,16 +138,22 @@ export default class RequirementsPipeline extends TypertRemoteService {
   private state = initialState()
   private storageFailure: PipelineError | undefined
   private pumping = false
+  private scheduleTimer: ReturnType<typeof setTimeout> | undefined
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly config: Config = {}) {
     super(ctx, 'requirementsPipeline')
+    const profile: unknown = ctx.get('profileContext')
+    if (typeof profile === 'object' && profile !== null && 'dir' in profile && typeof profile.dir === 'string') {
+      this.profileDirectory = profile.dir
+    }
     const backend = ctx.storage.backend.get('json')
-    if (!backend?.kv) throw new PipelineError('storage', 'The requirements pipeline requires JSON profile storage.')
+    if (!backend.kv) throw new PipelineError('storage', 'The requirements pipeline requires JSON profile storage.')
     this.opened = backend.kv.open({ name: 'requirements_pipeline', version: 1, tables: [], hasGlobal: true })
     this.ready = this.load()
-    void this.ready.then(() => this.pump(), (error) => { ctx.logger.error('requirements-pipeline: could not load profile data', error) })
+    void this.ready.then(() => { this.pump() }, (error: unknown) => { ctx.logger.error('requirements-pipeline: could not load profile data', error) })
     ctx.effect(() => async () => {
       this.lifetime.abort()
+      this.clearScheduleTimer()
       await this.ready.catch(() => undefined)
       await Promise.allSettled([...this.tasks])
       await this.pending
@@ -114,8 +173,11 @@ export default class RequirementsPipeline extends TypertRemoteService {
         run.status = 'interrupted'
         run.outcome = 'interrupted'
         run.ended = Date.now()
+        const analysis = run.initialAnalysis ? state.requirements.find(item => item.id === run.item)?.analysis : undefined
+        if (analysis) analysis.status = 'interrupted'
       }
-      if (interrupted.length) await unit.setGlobal({ ...state, revision: ++state.revision })
+      const rescheduled = skipMissedSchedules(state, Date.now())
+      if (interrupted.length || rescheduled) await unit.setGlobal({ ...state, revision: ++state.revision })
       this.state = state
     } catch (cause) {
       this.storageFailure = new PipelineError('storage', 'Pipeline data could not be loaded. Check the Host log before restarting the plugin.', { cause })
@@ -123,15 +185,17 @@ export default class RequirementsPipeline extends TypertRemoteService {
     }
   }
 
-  private async available(): Promise<void> {
+  private async available(settling = false): Promise<void> {
     await this.ready
     if (this.storageFailure) throw this.storageFailure
-    this.lifetime.signal.throwIfAborted()
+    if (!settling) this.lifetime.signal.throwIfAborted()
   }
 
-  private transact<T>(change: (draft: PipelineState) => T | Promise<T>, shouldCommit: (value: T) => boolean = () => true): Promise<T> {
+  private transact<T>(
+    change: (draft: PipelineState) => T | Promise<T>, shouldCommit: (value: T) => boolean = () => true, settling = false,
+  ): Promise<T> {
     const operation = this.pending.then(async () => {
-      await this.available()
+      await this.available(settling)
       const draft = structuredClone(this.state)
       const value = await change(draft)
       if (!shouldCommit(value)) return value
@@ -140,6 +204,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
         await (await this.opened).setGlobal(draft)
       } catch (cause) {
         this.storageFailure = new PipelineError('storage', 'Pipeline data could not be saved. Check the Host log before restarting the plugin.', { cause })
+        this.clearScheduleTimer()
         this.ctx.logger.error('requirements-pipeline: storage commit failed', this.storageFailure)
         for (const notify of this.changes) notify()
         throw this.storageFailure
@@ -163,7 +228,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     }
   }
 
-  private edit<T>(operation: (state: PipelineState) => T): Promise<T> {
+  private edit<T>(operation: (state: PipelineState) => T | Promise<T>): Promise<T> {
     return this.owner(async () => {
       const value = await this.transact(operation)
       this.pump()
@@ -188,13 +253,14 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote({ mode: 'stream' }) async *follow(signal: AbortSignal): AsyncIterable<PipelineState> {
     const active = AbortSignal.any([signal, this.lifetime.signal])
     let revision = -1
-    while (!active.aborted) {
+    const aborted = () => active.aborted
+    while (!aborted()) {
       const snapshot = await this.snapshot()
       if (snapshot.revision !== revision) {
         revision = snapshot.revision
         yield snapshot
       }
-      if (active.aborted) return
+      if (aborted()) return
       if (this.state.revision !== revision || this.storageFailure) continue
       await new Promise<void>((resolve) => {
         const notify = () => {
@@ -273,7 +339,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     return this.owner(async () => {
       const active = AbortSignal.any([signal, this.lifetime.signal])
       const result = await this.transact(async (state) => {
-        requireCondition(!state.runs.some(run => run.repo === id && run.status === 'running'), 'running', 'Wait for the active invocation before changing the checkout.')
+        requireCondition(!repositoryBusy(state, id), 'running', 'Wait for the active invocation before changing the checkout.')
         const path = repositoryAt(state, id).path
         await action(path, active)
         return status(path, active)
@@ -351,6 +417,129 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
+  private async analysisDirectories(count: number): Promise<{ defaultWorkspace: string; analysisRoot: string }> {
+    const { defaultWorkspace, analysisRoot } = this.config
+    const needed = count === 0 && defaultWorkspace === undefined ? 'workspace'
+      : count > 1 && analysisRoot === undefined ? 'analysis' : undefined
+    if (needed === undefined) return { defaultWorkspace: defaultWorkspace ?? '', analysisRoot: analysisRoot ?? '' }
+    requireCondition(this.profileDirectory, 'workspace', 'Set the analysis workspace directories in the Host configuration.')
+    try {
+      const root = await privateDirectory(await realpath(this.profileDirectory), '.requirements-pipeline')
+      const directory = await privateDirectory(root, needed)
+      return { defaultWorkspace: defaultWorkspace ?? (needed === 'workspace' ? directory : ''), analysisRoot: analysisRoot ?? (needed === 'analysis' ? directory : '') }
+    } catch (cause) {
+      if (cause instanceof PipelineError) throw cause
+      throw new PipelineError('workspace', 'Check the profile directory permissions or configure an absolute analysis workspace directory.', { cause })
+    }
+  }
+
+  private async planAnalysis(
+    state: PipelineState, item: Requirement, directoryName: string | undefined, signal: AbortSignal,
+  ): Promise<InitialAnalysis> {
+    const repositories = selectedRepositories(state, item)
+    const roots = await this.analysisDirectories(repositories.length)
+    const workspace = await planAnalysisWorkspace(roots, repositories, directoryName, analysisReservations(state, item.id), signal)
+    return { workspace, status: 'queued', ...(workspace.kind === 'symlink' && directoryName !== undefined ? { directoryName } : {}) }
+  }
+
+  /** Preview the workspace for a repository selection without reserving it.
+   * @param repo - Primary checkout, or null to preview the default workspace.
+   * @param relatedRepos - Distinct registered checkouts excluding the primary.
+   * @param directoryName - Managed directory segment. If absent, a multi-parent preview returns its root and links without a final path.
+   * @param editing - Requirement whose existing reservation should be ignored. Omit for a new requirement.
+   * @param signal - Preview cancellation.
+   * @returns The resolved selection and managed links, if any.
+   */
+  @Remote async previewAnalysis(
+    repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal,
+  ): Promise<AnalysisWorkspacePreview> {
+    return this.owner(async () => {
+      await this.available()
+      const state = this.state
+      const repositories = selectedRepositories(state, repositoryAssociation(state, repo, relatedRepos))
+      if (editing !== undefined) {
+        const { item } = repositoryEditable(state, editing)
+        directoryName ??= item.analysis?.directoryName
+      }
+      const roots = await this.analysisDirectories(repositories.length)
+      const active = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
+      return previewAnalysisWorkspace(roots, repositories, directoryName, analysisReservations(state, editing), active)
+    })
+  }
+
+  /** Save a requirement and its queued technical analysis in one revision.
+   * @param request - Requirement, repository and workflow choices. Disabling analysis starts at design without a workspace reservation.
+   * @param signal - Request cancellation before the requirement is committed.
+   * @returns ID of the committed requirement.
+   */
+  @Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId> {
+    return this.edit(async (state) => {
+      const active = AbortSignal.any([signal, this.lifetime.signal])
+      const { title, description, repo, relatedRepos, tasks, priority, directoryName } = request
+      const association = repositoryAssociation(state, repo, relatedRepos)
+      const item = prepareRequirement(title, description, association, tasks, priority)
+      requireCondition(isSafePathSegment(item.title, 200), 'invalid', 'Use a requirement name that is valid as a directory name.')
+      const flow = defaultsSchema.safeParse(request.flow)
+      requireCondition(flow.success, 'invalid', 'Select valid workflow settings.')
+      item.flow = flow.data
+      if (item.flow.analysis) item.analysis = await this.planAnalysis(state, item, directoryName, active)
+      else item.stage = advanceMilestones.analysis
+      active.throwIfAborted()
+      state.requirements.push(item)
+      return item.id
+    })
+  }
+
+  /** Save defaults for newly created requirements.
+   * @param defaults - Default analysis, design and audit choices.
+   */
+  @Remote async setDefaults(defaults: PipelineDefaults): Promise<void> {
+    await this.edit((state) => {
+      const parsed = defaultsSchema.safeParse(defaults)
+      requireCondition(parsed.success, 'invalid', 'Select valid workflow defaults.')
+      state.defaults = parsed.data
+    })
+  }
+
+  /** Save scheduler limits without interrupting work already reserved.
+   * @param concurrency - Global and stage limits.
+   */
+  @Remote async setConcurrency(concurrency: PipelineConcurrency): Promise<void> {
+    await this.edit((state) => {
+      const parsed = concurrencySchema.safeParse(concurrency)
+      requireCondition(parsed.success, 'invalid', 'Set whole-number limits within capacity and keep development and rework at one slot.')
+      state.concurrency = parsed.data
+    })
+  }
+
+  /** Save a daily rule or a one-time action on an automatic stage for the profile owner.
+   * @param request - Action, frequency and time in an explicit named time zone. One-time actions require a future local date.
+   * @throws Invalid, duplicate or out-of-range schedules are refused without a write.
+   */
+  @Remote async addSchedule(request: PipelineScheduleRequest): Promise<void> {
+    await this.edit((state) => { addScheduleRule(state, request, Date.now()) })
+  }
+
+  /** Remove a schedule for the profile owner without changing the stage's live setting.
+   * @param id - A saved rule ID, including a missed one-time rule.
+   * @throws An already consumed one-time rule or a removed rule is reported as missing.
+   */
+  @Remote async removeSchedule(id: string): Promise<void> {
+    await this.edit((state) => { removeScheduleRule(state, id) })
+  }
+
+  /** Save the Settings diagram independently of requirement routing and dispatch.
+   * @param diagram - Named milestones, layout and routes to save for the profile owner.
+   * @returns Resolves after the revision is committed. An invalid diagram is refused without a write.
+   */
+  @Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void> {
+    await this.owner(() => this.transact((state) => {
+      const parsed = workflowDiagramSchema.safeParse(diagram)
+      requireCondition(parsed.success, 'invalid', 'Review milestone names, endpoints and connections before saving the workflow diagram.')
+      state.workflowDiagram = parsed.data
+    }))
+  }
+
   /** Change a requirement's place in the automatic queue without interrupting active runs.
    * @param id - An unfinished requirement.
    * @param priority - Relative priority to use at the next reservation.
@@ -367,20 +556,25 @@ export default class RequirementsPipeline extends TypertRemoteService {
     await this.edit((state) => { requirementAt(state, id).autoExcluded = excluded })
   }
 
-  /** Replace the repository associations before the first invocation pins the primary checkout.
-   * @param id - Requirement with no invocation history.
-   * @param repo - Primary checkout, or null to clear the association and prevent dispatch.
-   * @param relatedRepos - Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.
-   * @throws If the selection is invalid or an invocation already exists, no associations change.
+  /** Replace repository associations before the first claim, or bind a checkout after a repository-free analysis.
+   * @param id - Unfinished requirement.
+   * @param repo - Primary checkout, or null to clear the selection before a claim.
+   * @param relatedRepos - Distinct registered checkouts excluding the primary.
+   * @param directoryName - Directory segment for a managed workspace. Omit it to retain the previous segment if applicable.
    */
-  @Remote async setRepositories(id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[]): Promise<void> {
-    await this.edit((state) => {
-      const item = editable(state, id)
-      requireCondition(!state.runs.some(run => run.item === id), 'invalid', 'Repository associations cannot change after the first invocation.')
+  @Remote async setRepositories(
+    id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string,
+  ): Promise<void> {
+    await this.edit(async (state) => {
+      const { item, hasHistory } = repositoryEditable(state, id)
+      const analysis = item.analysis
       const association = repositoryAssociation(state, repo, relatedRepos)
       item.repo = association.repo
       if (association.relatedRepos === undefined) delete item.relatedRepos
       else item.relatedRepos = association.relatedRepos
+      if (!hasHistory && analysis?.status === 'queued') {
+        item.analysis = await this.planAnalysis(state, item, directoryName ?? analysis.directoryName, this.lifetime.signal)
+      }
     })
   }
 
@@ -394,7 +588,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const item = editable(state, id)
       requireCondition(item.tasks.length < MAX_SUBTASKS, 'invalid', 'A requirement can have up to 50 subtasks.')
       item.tasks.push({ title: text(title, 200), criteria: text(criteria, 2_000) })
-      item.visit++
+      if (item.analysis?.status === 'queued') {
+        requireCondition(item.analysis.retryOf === undefined, 'running', 'Wait for the queued technical analysis retry before adding acceptance criteria.')
+      } else item.visit++
     })
   }
 
@@ -420,9 +616,10 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async sendBack(id: RequirementId, reason: string): Promise<void> {
     await this.edit((state) => {
       const item = editable(state, id)
-      requireCondition(!item.block && (item.stage === 'audit' || item.stage === 'acceptance'), 'blocked', 'Only unblocked audit and acceptance requirements can be returned.')
+      const destination = item.stage === 'done' ? undefined : returnMilestones[item.stage]
+      requireCondition(!item.block && destination, 'blocked', 'Only unblocked audit and acceptance requirements can be returned.')
       item.feedback = text(reason, 4_000)
-      item.stage = 'rework'
+      item.stage = destination
       item.visit++
     })
   }
@@ -443,14 +640,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
   /** Set an automatic stage for every non-excluded requirement on the board.
    * @param stage - Stage eligible for automatic execution.
-   * @param enabled - Whether to enable the lane. An individual requirement can also enable this stage.
+   * @param enabled - Enabling resumes a drained lane. An individual requirement can also enable an undrained stage.
    */
   @Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void> {
     await this.edit((state) => {
       requireCondition(automaticMilestones.includes(stage), 'invalid', 'This stage does not support automatic execution.')
-      state.stageAutomation = automaticMilestones.filter(entry =>
-        entry === stage ? enabled : state.stageAutomation?.includes(entry) === true,
-      )
+      if (enabled) startAutomaticStage(state, stage)
+      else state.stageAutomation = (state.stageAutomation ?? []).filter(entry => entry !== stage)
     })
   }
 
@@ -490,38 +686,98 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void> {
     await this.owner(async () => {
       const supplied = text(input, 16_000, true)
-      const invocation = await this.transact(state => reserveInvocation(state, editable(state, id), trigger, supplied, retryOf))
-      this.launch(invocation)
+      const invocation = await this.transact((state) => {
+        const item = editable(state, id)
+        if (retryOf !== null && state.runs.some(run => run.id === retryOf && run.initialAnalysis)) {
+          queueInitialAnalysisRetry(state, item, trigger, retryOf)
+          return undefined
+        }
+        return reserveInvocation(state, item, trigger, supplied, retryOf)
+      })
+      if (invocation === undefined) this.pump()
+      else this.launch(invocation)
     })
   }
 
-  private launch({ item, run, prompt, repository, history }: Invocation): void {
-    const task = this.complete(repository, item, run, prompt, history)
+  private launch(invocation: Invocation): void {
+    const task = this.complete(invocation)
     this.tasks.add(task)
-    void task.then(() => { this.tasks.delete(task); this.pump() }, (error) => {
+    void task.then(() => { this.tasks.delete(task); this.pump() }, (error: unknown) => {
       this.tasks.delete(task)
       if (!this.lifetime.signal.aborted) this.ctx.logger.error('requirements-pipeline: could not record invocation result', error)
     })
   }
 
-  private async complete(repository: Repository, item: PipelineState['requirements'][number], run: Run, prompt: string, history: Run[]): Promise<void> {
+  private async verifyAnalysisRoot({ workspace }: InitialAnalysis): Promise<void> {
+    if (workspace.kind !== 'default' && workspace.kind !== 'symlink') return
+    const roots = await this.analysisDirectories(workspace.repositories.length)
+    const configured = workspace.kind === 'default' ? roots.defaultWorkspace : roots.analysisRoot
+    const expected = workspace.kind === 'symlink' ? workspace.analysisRoot : workspace.path
+    const message = `Restore the configured analysis directory ${expected} before retrying.`
+    try {
+      requireCondition(await realpath(configured) === expected, 'workspace', message)
+    } catch (cause) {
+      if (cause instanceof PipelineError) throw cause
+      throw new PipelineError('workspace', message, { cause })
+    }
+  }
+
+  private async complete({ repository, item, run, prompt, history }: Invocation): Promise<void> {
+    const analysis = run.initialAnalysis ? item.analysis : undefined
+    const signal = this.lifetime.signal
+    let failure: InitialAnalysis['failure']
+    let diagnostic: string | undefined
     let result: Pick<Run, 'status' | 'outcome' | 'result'>
     try {
-      result = await executeRole(this.ctx, repository, item, run, prompt, history, this.lifetime.signal)
+      signal.throwIfAborted()
+      let prepared: { cwd: string; ready: () => Promise<void> } | undefined
+      if (analysis) {
+        failure = 'workspace'
+        await this.verifyAnalysisRoot(analysis)
+        const cwd = await prepareAnalysisWorkspace(analysis.workspace, item.id, signal)
+        failure = 'execution'
+        prepared = { cwd, ready: () => this.transact((state) => {
+          const current = requirementAt(state, item.id).analysis
+          requireCondition(current, 'missing', 'The reserved technical analysis is missing.')
+          current.status = 'running'
+          current.sessionAvailable = true
+        }) }
+      }
+      result = await executeRole(this.ctx, repository, item, run, prompt, history, signal, prepared)
+      if (result.status !== 'failed') failure = undefined
     } catch (error) {
-      if (this.lifetime.signal.aborted) return
-      this.ctx.logger.error(`requirements-pipeline: invocation ${run.id} failed`, error)
-      result = { status: 'failed', outcome: 'executionFailed', result: '' }
+      if (signal.aborted) {
+        failure = undefined
+        result = { status: 'interrupted', outcome: 'interrupted', result: '' }
+      } else if (this.storageFailure) {
+        throw this.storageFailure
+      } else {
+        this.ctx.logger.error(`requirements-pipeline: invocation ${run.id} failed`, error)
+        if (analysis && error instanceof PipelineError) diagnostic = error.message
+        result = { status: 'failed', outcome: failure === 'workspace' ? 'workspaceFailed' : 'executionFailed', result: diagnostic ?? '' }
+      }
     }
     await this.transact((state) => {
       const saved = state.runs.find(entry => entry.id === run.id)
       requireCondition(saved, 'missing', 'The reserved invocation record is missing.')
-      Object.assign(saved, result, { ended: Date.now() })
-      if (result.status === 'success' && run.trigger === 'run' && run.stage !== 'audit') {
-        const current = editable(state, item.id)
-        if (automaticEnabled(state, current)) advance(state, current)
+      if (signal.aborted) {
+        failure = undefined
+        diagnostic = undefined
+        result = { status: 'interrupted', outcome: 'interrupted', result: '' }
       }
-    })
+      Object.assign(saved, result, { ended: Date.now() })
+      const current = editable(state, item.id)
+      const currentAnalysis = run.initialAnalysis ? current.analysis : undefined
+      if (currentAnalysis) {
+        currentAnalysis.status = result.status
+        if (failure) currentAnalysis.failure = failure
+        else delete currentAnalysis.failure
+        if (diagnostic) currentAnalysis.error = diagnostic
+        else delete currentAnalysis.error
+      }
+      if (result.status === 'success' && run.trigger === 'run' && run.stage !== 'audit' && !current.autoExcluded
+        && (run.initialAnalysis || automaticEnabled(state, current))) advance(state, current)
+    }, undefined, true)
   }
 
   private pump(): void {
@@ -541,20 +797,43 @@ export default class RequirementsPipeline extends TypertRemoteService {
         this.pump()
       }
     }
-    void task.then(settle, (error) => {
+    void task.then(settle, (error: unknown) => {
       settle()
       if (!this.lifetime.signal.aborted) this.ctx.logger.error('requirements-pipeline: automatic dispatch failed', error)
     })
   }
 
+  private clearScheduleTimer(): void {
+    clearTimeout(this.scheduleTimer)
+    this.scheduleTimer = undefined
+  }
+
+  private armScheduleTimer(): void {
+    this.clearScheduleTimer()
+    if (this.storageFailure || this.lifetime.signal.aborted) return
+    const next = Math.min(...(this.state.schedules ?? []).flatMap(rule => rule.nextAt ?? []))
+    if (next === Infinity) return
+    // Recheck the wall clock even when the timer's monotonic delay has not elapsed.
+    this.scheduleTimer = setTimeout(() => {
+      this.scheduleTimer = undefined
+      if (next <= Date.now()) this.pump()
+      else this.armScheduleTimer()
+    }, Math.max(0, Math.min(next - Date.now(), 60_000)))
+  }
+
   private async dispatchAutomatic(): Promise<void> {
     for (;;) {
-      const invocation = await this.transact((state) => {
+      const decision = await this.transact((state) => {
+        if (applyDueSchedules(state, Date.now())) return { kind: 'scheduled' } as const
         const item = nextAutomatic(state)
-        return item === undefined ? undefined : reserveInvocation(state, item, 'run', '', null)
+        if (item === undefined) return undefined
+        return { kind: 'invocation', invocation: reserveInvocation(state, item, 'run', '', item.analysis?.retryOf ?? null, true) } as const
       }, value => value !== undefined)
-      if (invocation === undefined) return
-      this.launch(invocation)
+      if (decision === undefined) {
+        this.armScheduleTimer()
+        return
+      }
+      if (decision.kind === 'invocation') this.launch(decision.invocation)
     }
   }
 }

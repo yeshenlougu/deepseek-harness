@@ -12,6 +12,7 @@ const refusals = {
   invalid: 'invalidRequest', missing: 'repoNotAvailable', running: 'repoActive', blocked: 'requestBlocked',
   criteria: 'needsCriterion', result: 'needsResult', checkout: 'checkoutFailed', dirty: 'dirtyCheckout',
   upstream: 'upstreamMissing', scan: 'scanFailed', storage: 'storageUnavailable', repositoryRequired: 'repositoryRequired',
+  workspace: 'boardWorkspaceFailed',
 } as const
 
 type Issue = { target: string; key: Key }
@@ -179,7 +180,8 @@ export function Repositories({ state, t, commands, busy }: View) {
   useEffect(() => () => { active.current?.abort() }, [])
 
   const repos = state.repositories
-  const occupied = new Set(state.runs.filter(run => run.status === 'running').map(run => run.repo))
+  const occupied = new Set(state.runs.filter(run => run.status === 'running')
+    .flatMap(run => run.repositories ?? (run.repo === null ? [] : [run.repo])))
   const checkedRepos = repos.filter(repo => selected.has(repo.id))
   const allSelected = repos.length > 0 && repos.length === checkedRepos.length
   const locked = busy || pending !== undefined

@@ -203,7 +203,11 @@
 .itemSummary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--dsw-alias-label-secondary); }
 .cardHint { color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xxs-12); }
 .requirementMenu { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; }
-.iconButton { width: 28px; padding: 0; }
+.iconButton, .laneSchedule { width: 28px; padding: 0; }
+.laneSchedule[data-scheduled='true'] {
+  color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-state-business-tertiary);
+}
 .cardActions { display: flex; flex-wrap: wrap; gap: 0 4px; padding: 0 4px 3px; }
 .cardActions > button { color: var(--dsw-alias-link); font: var(--dsw-font-xxs-12); white-space: normal; }
 .cardActions > button:disabled { color: var(--dsw-alias-label-dimmed); }
@@ -224,6 +228,22 @@
 .formRow > label, .formRow > span:first-child { padding-block-start: 7px; color: var(--dsw-alias-label-secondary); }
 .editor { display: grid; gap: 6px; min-width: 0; }
 .editor textarea { width: 100%; }
+.workspaceFields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspaceFields > p { margin: 0; }
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  font: var(--dsw-font-xs-13);
+}
+.switchRow > button { flex: none; }
 
 @media (max-width: 560px) {
   .formRow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
@@ -246,6 +266,7 @@
 @media (pointer: coarse) {
   .toolbar button, .phasePill, .select, .search { min-height: 36px; }
   .select, .search input { font-size: 16px; }
+  .laneSchedule { width: 36px; min-height: 36px; }
   .requirementMenu .iconButton { width: 44px; height: 44px; }
   .itemHeading { padding-inline-end: 42px; }
   .cardActions > button { min-height: 36px; }

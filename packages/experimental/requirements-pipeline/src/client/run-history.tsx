@@ -10,10 +10,11 @@ import dashboard from './pipeline-page.module.css'
  * @param props - run records, current locale, session navigation, and the optional retry action.
  * @returns the run list or a localized empty state.
  */
-export function RunHistory({ runs, t, openSession, retryEnabled, onRetry, titles }: {
+export function RunHistory({ runs, t, openSession, canOpenSession, retryEnabled, onRetry, titles }: {
   runs: readonly Run[]
   t: T
   openSession: (sessionId: string) => Promise<void>
+  canOpenSession?: (run: Run) => boolean
   retryEnabled?: (run: Run) => boolean
   onRetry?: (run: Run) => void
   titles?: ReadonlyMap<string, string>
@@ -38,9 +39,9 @@ export function RunHistory({ runs, t, openSession, retryEnabled, onRetry, titles
         {run.input && <p className={css.description}>{run.input}</p>}
         {run.result && <pre className={css.output}>{run.result}</pre>}
         <div className={css.actionRow}>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => {
+          {(canOpenSession?.(run) ?? !run.initialAnalysis) && <Button variant="outline" size="sm" disabled={busy} onClick={() => {
             navigate(() => openSession(run.sessionId))
-          }}>{t('openConversation')}</Button>
+          }}>{t('openConversation')}</Button>}
           {onRetry && retryEnabled?.(run) && <Button variant="outline" size="sm" onClick={() => { onRetry(run) }}>{t('retry')}</Button>}
         </div>
       </div>

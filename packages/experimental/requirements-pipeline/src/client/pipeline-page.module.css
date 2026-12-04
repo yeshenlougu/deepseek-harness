@@ -57,6 +57,7 @@
 .exit { inline-size: 28px; padding-inline: 0; }
 .pageNotice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 24px 0; color: var(--dsw-alias-label-secondary); }
 .tabPanel { box-sizing: border-box; min-inline-size: 0; padding: 24px; }
+.settingsPanel { display: flex; flex: 1 0 auto; flex-direction: column; min-block-size: 0; }
 .tabPanel[hidden] { display: none; }
 .dashboard { display: grid; gap: 16px; max-inline-size: 1392px; margin-inline: auto; }
 .dashboardHeading, .dashboardSection { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }

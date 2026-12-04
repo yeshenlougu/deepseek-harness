@@ -13,8 +13,10 @@ export const triggers: readonly Trigger[] = ['run', 'chat', 'finalize']
 
 /** Explicit Remote commands contributed by the pipeline Client. */
 export type Commands = Pick<Context['remote']['requirementsPipeline'],
-  'createMilestone' | 'setRepositories' | 'addCriterion' | 'block' | 'confirm' | 'sendBack' | 'saveTemplate' | 'bindRole' | 'invoke'
-  | 'setStageAutomatic' | 'setMilestoneAutomation' | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
+  'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'setRepositories' | 'addCriterion' | 'block' | 'confirm' | 'sendBack'
+  | 'setDefaults' | 'setConcurrency' | 'setWorkflowDiagram' | 'saveTemplate' | 'bindRole' | 'invoke'
+  | 'addSchedule' | 'removeSchedule' | 'setStageAutomatic' | 'setMilestoneAutomation'
+  | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
   & { openSession: (sessionId: string) => Promise<void>; pickDirectory?: () => Promise<string | null> }
 /** Page labels supplied through the standard locale seat. */
 export type T = (key: Key, params?: Record<string, string | number>) => string
@@ -27,6 +29,7 @@ const refusalLabels = {
   invalid: 'invalidRequest', missing: 'missingRecord', running: 'repositoryBusy', blocked: 'requestBlocked',
   criteria: 'needsCriterion', result: 'needsResult', checkout: 'checkoutFailed', dirty: 'dirtyCheckout',
   upstream: 'upstreamMissing', scan: 'scanFailed', storage: 'storageUnavailable', repositoryRequired: 'repositoryRequired',
+  workspace: 'boardWorkspaceFailed',
 } as const
 
 function failureKey(error: RemoteFailure): Key {

@@ -66,11 +66,13 @@ function register(ctx: Context): void {
     },
   }), 'requirements pipeline snapshot provider')
   const id = 'requirements-pipeline' as MainPanelId
-  ctx.effect(() => ctx.layout.registerWidePanel(id), 'requirements pipeline full-width panel')
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: id, locale: NS,
     inject: () => ({ refresh, onExit: () => { ctx.layout.selectPanel(null) }, commands: {
       createMilestone: api.createMilestone, setRepositories: api.setRepositories,
+      createWithAnalysis: api.createWithAnalysis, previewAnalysis: api.previewAnalysis,
+      setDefaults: api.setDefaults, setConcurrency: api.setConcurrency, setWorkflowDiagram: api.setWorkflowDiagram,
+      addSchedule: api.addSchedule, removeSchedule: api.removeSchedule,
       setStageAutomatic: api.setStageAutomatic, setMilestoneAutomation: api.setMilestoneAutomation,
       setPriority: api.setPriority, setAutoExcluded: api.setAutoExcluded,
       addCriterion: api.addCriterion, block: api.block, confirm: api.confirm,

@@ -1,4 +1,4 @@
-/** Role catalog and settings backed by the committed pipeline snapshot. */
+/** Role catalog and versioned prompt editor backed by the committed pipeline snapshot. */
 import { useId, useRef, useState } from 'react'
 import { Button, Input, Modal, SegmentedTabs, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { automaticMilestones } from '../milestones.ts'
@@ -279,7 +279,7 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
         {nodeStages.map((stage) => {
           const bindings = stageBindings(state, stage)
           const automatic = autoEligible(stage)
-          const enabled = automatic && state.stageAutomation?.includes(stage)
+          const enabled = automatic && state.stageAutomation?.includes(stage) && !state.drainedStages?.includes(stage)
           return <li className={css.node} key={stage}>
             <div className={css.identity}><span>{t(nodeNames[stage])}</span><code>{stage}</code></div>
             <div className={css.chips}>
@@ -330,40 +330,5 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
     {active && dialog?.kind === 'bindings' && <BindingDialog {...view} stage={dialog.stage} close={close} />}
     {active && dialog?.kind === 'new' && <CreateDialog {...view} close={close} created={(template) => { setSelection(template); close() }} />}
     {active && dialog?.kind === 'models' && <ModelReference t={t} close={close} />}
-  </div>
-}
-
-/** Render the fixed milestone map and persisted board-wide automation settings.
- * @param props - current profile snapshot and commands.
- * @returns One row per milestone, with an automation toggle for eligible stages.
- */
-export function Settings({ state, t, commands, action, busy }: View) {
-  const id = useId()
-  return <div className={css.settings}>
-    <h2>{t('roleSettings')}</h2>
-    <section className={css.catalog} aria-labelledby={`${id}-milestones`}>
-      <header className={css.toolbar}>
-        <h3 id={`${id}-milestones`}>{t('roleMilestoneNodesCount', { count: stages.length })}</h3>
-        <Button className={css.touchAction} size="sm" variant="outline" disabled aria-describedby={`${id}-fixed`}>{t('roleAddMilestone')}</Button>
-      </header>
-      <p className={css.meta} id={`${id}-fixed`}>{t('roleFixedMilestones')}</p>
-      <ul className={css.milestones}>
-        {stages.map((stage) => {
-          const automatic = autoEligible(stage)
-          const enabled = automatic && !!state.stageAutomation?.includes(stage)
-          return <li className={css.milestone} key={stage}>
-            <div className={css.identity}><span>{t(stage)}</span><code>{stage}</code></div>
-            <div className={css.chips}><span className={css.meta}>{t('roleMilestoneBindingLabel')}</span>
-              {stage === 'done' ? <span className={css.meta}>{t('roleNoBindings')}</span> : <Tag tone="neutral">{t(nodeNames[stage])}</Tag>}
-            </div>
-            {automatic && <div className={css.milestoneToggle}>
-              <span className={css.meta}>{t('automaticLabel')}</span>
-              <Switch checked={enabled} disabled={busy} label={t('stageAutomatic', { stage: t(stage) })}
-                onChange={(checked) => { action(() => commands.setStageAutomatic(stage, checked)) }} />
-            </div>}
-          </li>
-        })}
-      </ul>
-    </section>
   </div>
 }

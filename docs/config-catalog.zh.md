@@ -3332,6 +3332,25 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-repeat-tool-reminder -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-requirements-pipeline -->
+<a id="deepseek-aidsh-requirements-pipeline"></a>
+
+## `@deepseek-ai/dsh-requirements-pipeline`
+
+- `inject`: `typert` · `storage` · `storage.backend.json` · `agentLoop` · `agentDefaultModel` · `agentPresets`
+- `source`: [`packages/experimental/requirements-pipeline/src/index.ts:92`](../packages/experimental/requirements-pipeline/src/index.ts)
+
+```ts config-catalog
+/** Absolute Host directories used when preparing the first technical analysis. */
+interface Config {
+  /** Workspace for analysis without repository associations. */
+  defaultWorkspace?: string | undefined
+  /** Parent for managed workspaces spanning multiple repository parents. */
+  analysisRoot?: string | undefined
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-requirements-pipeline -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-sandbox-local -->
 <a id="deepseek-aidsh-sandbox-local"></a>
 
@@ -5696,7 +5715,6 @@ export interface Config {
 | `@deepseek-ai/dsh-message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
 | `@deepseek-ai/dsh-otel` | — | [`packages/telemetry/otel/src/index.ts`](../packages/telemetry/otel/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/extensions/plugin-recommendations/src/index.ts`](../packages/extensions/plugin-recommendations/src/index.ts) |
-| `@deepseek-ai/dsh-requirements-pipeline` | `typert` · `storage` · `storage.backend.json` · `agentLoop` · `agentDefaultModel` · `agentPresets` | [`packages/experimental/requirements-pipeline/src/index.ts`](../packages/experimental/requirements-pipeline/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-ssh` | `ssh` | [`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts) |
 | `@deepseek-ai/dsh-session` | — | [`packages/core/session/src/index.ts`](../packages/core/session/src/index.ts) |
 | `@deepseek-ai/dsh-session-checkpoint-policy` | `llm` · `sessionPersistence` · `sessions` · `tools` | [`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts) |

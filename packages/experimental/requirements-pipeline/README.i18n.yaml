@@ -15,11 +15,11 @@
   en: aba8905673a80685
   zh: ef7acb7d4bba34cc
 /deepseek-ai-dsh-requirements-pipeline/enable-the-plugin:
-  en: e4f7a043d45d9bf9
-  zh: 4a81ed529356810b
+  en: 986144b7ee4be42c
+  zh: d24fba9308305bcc
 /deepseek-ai-dsh-requirements-pipeline/use-the-pipeline:
-  en: 8e97d7efb9d9618a
-  zh: b04135629e5ed03d
+  en: d3b22f1a4339ce17
+  zh: fc37096703d9514b
 /deepseek-ai-dsh-requirements-pipeline/dev-note:
   en: 595df6ca16bae7be
   zh: 23f945caf5461054
@@ -30,14 +30,14 @@
   en: 09670a4f0d055493
   zh: 7e0fe98cd9efbed3
 /deepseek-ai-dsh-requirements-pipeline/model-experience/role-invocation/what-the-model-sees:
-  en: 04107cbe8d62f7ca
-  zh: 0a0270dcb0bfbf03
+  en: 5d1725fcc86b9082
+  zh: 28658c3bc6fcdc17
 /deepseek-ai-dsh-requirements-pipeline/model-experience/role-invocation/token-effect:
   en: 5377827b4ebbfbd4
   zh: 67e60df8ac056eb9
 /deepseek-ai-dsh-requirements-pipeline/model-experience/role-invocation/kv-cache-effect:
-  en: 80c3cbd2d38eefb5
-  zh: 43f2622e2411b370
+  en: b20d3f82b488258c
+  zh: c756112f53633d61
 /deepseek-ai-dsh-requirements-pipeline/known-limitations-and-deferred-work:
-  en: 5cd731e1201b45bc
-  zh: efe14bf0bb822bd5
+  en: 9e623a8af221a633
+  zh: 42b769e939eaf8e3
