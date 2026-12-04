@@ -1,14 +1,14 @@
 const phases = [
-  ['analysis', '待技术分析', '#64748b', 2],
-  ['design', '待设计', '#8654e8', 0],
-  ['dev', '待开发', '#615df0', 1],
-  ['rework', '开发返工', '#ef4756', 1],
-  ['audit', '待审计', '#eea118', 2],
-  ['accept', '待验收', '#f48037', 0],
-  ['done', '已完成', '#1fa956', 0],
+  ['analysis', '待技术分析', '#64748b'],
+  ['design', '待设计', '#8654e8'],
+  ['dev', '待开发', '#615df0'],
+  ['rework', '开发返工', '#ef4756'],
+  ['audit', '待审计', '#eea118'],
+  ['accept', '待验收', '#f48037'],
+  ['done', '已完成', '#1fa956'],
 ];
-const autoStages = phases.filter(([, , , capacity]) => capacity > 0);
 const autoOrder = ['audit', 'rework', 'dev', 'analysis'];
+const autoStages = phases.filter(([id]) => autoOrder.includes(id));
 const authors = ['林晓', '周宁', '陈一'];
 let nextId = 9;
 const now = Date.now();
@@ -39,6 +39,13 @@ const scheduleRules = new Map();
 const scheduleKinds = { start: { label: '开启自动运行', at: '21:00' }, drain: { label: '定时排空', at: '06:00' } };
 let nextRuleId = 1;
 const active = new Map();
+const reservedAnalysisPaths = new Set();
+let nextAnalysisSession = 1;
+const embeddedPreview = document.documentElement.hasAttribute('data-shell-preview') && window.parent !== window;
+const previewChannel = 'pipeline-analysis-preview';
+const analysisLabels = { queued: '等待工作区', preparing: '准备工作区', running: '分析中', failed: '工作区准备失败', interrupted: '分析已中断', complete: '分析完成' };
+let failNextPreparation = false;
+let detailTask = null;
 const chosenStages = new Set(['analysis', 'dev', 'audit']);
 const selectedTasks = new Set();
 let phase = '';
@@ -137,13 +144,13 @@ function renderRunner(id) {
   const run = runners[id];
   const jobs = workIn(id);
   const next = rulesFor(id).reduce((first, rule) => !first || rule.next < first.next ? rule : first, null);
-  const phaseInfo = phases.find(item => item[0] === id);
+  const capacity = pipelineSettings.quotas[id];
   const age = run => Math.floor((Date.now() - run.started) / 1000);
   return `<article class="run-card"><div class="run-head">${dot(run.state === 'running' ? 'var(--green)' : 'var(--muted)')}<h3>${phaseName(id)}</h3><span class="tag ${run.state === 'running' ? 'running' : ''}">${runnerLabel[run.state]}</span></div>
     <div class="run-actions">${runnerControls(id, false)}</div>
     ${jobs.length ? jobs.map(([taskId, current]) => `<div class="live-task"><div class="task-line"><strong>正在处理 · ${escapeHtml(tasks.find(task => task.id === taskId).title)}</strong>${action('查看详情', 'detail', taskId, 'link-button')}</div><span class="run-note">处理工具结果 · 已用时 ${Math.floor(age(current) / 60)} 分 ${age(current) % 60} 秒</span><span class="run-note">0 秒前有输出</span></div>`).join('') : `<p class="run-note">${run.state === 'running' ? '扫描中…' : '当前没有活动自动调用'}</p>`}
     ${next ? `<p class="run-note">${scheduleKinds[next.kind].label} · ${stamp(next.next)}</p>` : ''}
-    <div class="run-stats"><span>已处理 ${run.processed} 个</span><span>并发 ${jobs.length}/${phaseInfo[3]}</span>${run.started ? `<time title="本次启动时间">${stamp(run.started)}</time>` : ''}</div></article>`;
+    <div class="run-stats"><span>已处理 ${run.processed} 个</span><span>并发 ${jobs.length}/${capacity}</span>${run.started ? `<time title="本次启动时间">${stamp(run.started)}</time>` : ''}</div></article>`;
 }
 
 function renderCard(task, label, canReorder) {
@@ -290,11 +297,11 @@ function render() {
   const manual = $('sort').value === 'manual';
   $('order-hint').lastChild.textContent = manual ? ' 拖拽任务卡片可调整列内执行顺序，位置靠上的合格任务优先取用。也可从卡片详情上移或下移。' : ' 当前按更新时间查看。切回「按执行顺序」可拖拽调整自动运行的取用顺序。';
   const limit = Number($('limit').value);
-  $('lanes').innerHTML = phases.filter(([id]) => !phase || id === phase).map(([id, label, color, max]) => {
+  $('lanes').innerHTML = phases.filter(([id]) => !phase || id === phase).map(([id, label, color]) => {
     const cards = filtered.filter(task => task.stage === id);
     if (!manual) cards.sort((a, b) => b.updated - a.updated);
     const shown = limit < 0 ? cards : cards.slice(0, limit);
-    return `<section class="lane" style="--phase:${color}" aria-label="${label}"><header><h2 class="lane-title">${dot(color)}${label}${laneScheduleButton(id)}<span class="lane-count">${cards.length}</span></h2>${max ? `<div class="lane-tools">${runnerControls(id, true)}</div>` : ''}</header><div class="card-stack">${shown.map(task => renderCard(task, label, manual && view === 'grid' && !multi)).join('') || '<p class="empty-lane">暂无匹配需求</p>'}${shown.length < cards.length ? `<p class="empty-lane">另有 ${cards.length - shown.length} 条</p>` : ''}</div></section>`;
+    return `<section class="lane" style="--phase:${color}" aria-label="${label}"><header><h2 class="lane-title">${dot(color)}${label}${laneScheduleButton(id)}<span class="lane-count">${cards.length}</span></h2>${runners[id] ? `<div class="lane-tools">${runnerControls(id, true)}</div>` : ''}</header><div class="card-stack">${shown.map(task => renderCard(task, label, manual && view === 'grid' && !multi)).join('') || '<p class="empty-lane">暂无匹配需求</p>'}${shown.length < cards.length ? `<p class="empty-lane">另有 ${cards.length - shown.length} 条</p>` : ''}</div></section>`;
   }).join('');
   if (focusQuery && !focused.isConnected && !dialog.open) {
     const replacement = document.querySelector(focusQuery);
@@ -326,12 +333,21 @@ function settle(id, forced) {
   const task = tasks.find(item => item.id === id);
   const stage = task.stage;
   const run = runners[stage];
+  const activeRun = active.get(id);
   active.delete(id);
-  run.processed += 1;
-  task.state = forced ? '上次中断' : '待确认';
-  task.updated = Date.now();
-  if (!forced && !task.excluded && task.stage !== 'audit') {
-    transition(task, task.stage === 'analysis' ? 'design' : 'audit');
+  if (activeRun.analysis) {
+    const failed = !forced && activeRun.fail;
+    task.updated = Date.now();
+    task.state = failed ? '执行失败' : forced ? '上次中断' : '待确认';
+    if (!failed && !forced && !task.excluded) transition(task, 'design');
+    updateAnalysis(task, failed ? 'failed' : forced ? 'interrupted' : 'complete');
+  } else {
+    run.processed += 1;
+    task.state = forced ? '上次中断' : '待确认';
+    task.updated = Date.now();
+    if (!forced && !task.excluded && task.stage !== 'audit') {
+      transition(task, task.stage === 'analysis' ? 'design' : 'audit');
+    }
   }
   if (run.state === 'draining' && !workIn(stage).length) run.state = 'stopped';
 }
@@ -508,6 +524,10 @@ function importTasks() {
 
 function newRequirement() {
   const attachments = [];
+  const defaults = pipelineSettings.defaults;
+  const registered = repositoryRegistry.entries();
+  const selectedEntries = values => registered.filter(repo => values.getAll('repositories').includes(repo.name));
+  const planWorkspace = values => analysisWorkspace.plan(selectedEntries(values), values.get('workspace') ?? '');
   showDialog(`<form class="requirement-form">
     <header class="requirement-header">
       <h2 id="dialog-title" tabindex="-1" autofocus>新建需求</h2>
@@ -525,17 +545,21 @@ function newRequirement() {
       </div></div>
       <div class="requirement-row"><label for="req-priority">优先级</label><select id="req-priority" name="priority">${priorities.map(label => `<option${label === '普通' ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
       <div class="requirement-row" role="group" aria-labelledby="req-repo-label"><span id="req-repo-label">关联仓库</span><div class="requirement-repos">
-        <div class="controls requirement-options">${repositoryRegistry.names().map(repo => `<label><input type="checkbox" name="repositories" value="${escapeHtml(repo)}">${escapeHtml(repo)}</label>`).join('')}</div>
-        <p class="muted" id="req-repo-hint">可多选，未绑定时等待手动配置</p>
+        <div class="controls requirement-options">${registered.map(({ name }) => `<label><input type="checkbox" name="repositories" value="${escapeHtml(name)}">${escapeHtml(name)}</label>`).join('')}</div>
+        <p class="muted">可多选。主仓库用于设计及后续阶段。</p>
         <div class="requirement-primary" id="req-primary-row" hidden><label for="req-primary">主仓库</label><select id="req-primary" name="primary" disabled></select></div>
       </div></div>
       <div class="requirement-row" role="group" aria-labelledby="req-flow-label"><span id="req-flow-label">流程档位</span><div class="requirement-flow">
-        <div class="requirement-flow-row"><label for="req-analysis">技术分析</label><input class="requirement-switch" id="req-analysis" name="analysis" type="checkbox" role="switch" checked></div>
+        <div class="requirement-flow-row"><label for="req-analysis">技术分析</label><input class="requirement-switch" id="req-analysis" name="analysis" type="checkbox" role="switch"${defaults.analysis ? ' checked' : ''}></div>
         <div class="requirement-flow-row" role="group" aria-labelledby="req-design-label"><span id="req-design-label">设计方式</span><div class="controls requirement-options">
-          <label><input name="design" type="radio" value="interactive" checked>交互设计（和我聊）</label>
-          <label><input name="design" type="radio" value="automatic">自动设计（AI 直接出图）</label>
+          <label><input name="design" type="radio" value="interactive"${defaults.design === 'interactive' ? ' checked' : ''}>交互设计（和我聊）</label>
+          <label><input name="design" type="radio" value="automatic"${defaults.design === 'automatic' ? ' checked' : ''}>自动设计（AI 直接出图）</label>
         </div></div>
-        <div class="requirement-flow-row"><label for="req-audit">自动审计</label><input class="requirement-switch" id="req-audit" name="audit" type="checkbox" role="switch" checked></div>
+        <div class="requirement-flow-row"><label for="req-audit">自动审计</label><input class="requirement-switch" id="req-audit" name="audit" type="checkbox" role="switch"${defaults.audit ? ' checked' : ''}></div>
+      </div></div>
+      <div class="requirement-row" id="req-workspace-row"><span>分析工作区</span><div class="analysis-workspace">
+        <div id="req-workspace-name-row" hidden><label for="req-workspace">目录名</label><input id="req-workspace" name="workspace" maxlength="80" placeholder="例如 批量查询" aria-describedby="req-workspace-error"><p id="req-workspace-error" role="alert" hidden></p></div>
+        <div id="req-workspace-preview" aria-live="polite"></div>
       </div></div>
     </div>
     <footer class="controls requirement-actions">${action('取消', 'close')}<button class="button primary" type="submit">创建</button></footer>
@@ -546,16 +570,28 @@ function newRequirement() {
       titleField.reportValidity();
       return;
     }
+    const analysis = values.has('analysis');
+    const workspace = analysis ? planWorkspace(values) : null;
+    if (workspace?.mode === 'linked') {
+      const error = analysisWorkspace.nameError(values.get('workspace'), workspace, [...reservedAnalysisPaths, ...registered.map(repo => repo.path)]);
+      if (error) {
+        showWorkspaceError(error);
+        workspaceName.focus();
+        return;
+      }
+      reservedAnalysisPaths.add(workspace.path);
+    }
     const summary = values.get('summary');
     const images = attachments.filter(image => summary.includes(`](${image.ref})`));
-    const analysis = values.has('analysis');
     const item = sample(nextId++, analysis ? 'analysis' : 'design', title, summary, 0, '待处理', 0, {
       priority: values.get('priority'), repositories: values.getAll('repositories'), primary: values.get('primary'),
       analysis, design: values.get('design'), autoAudit: values.has('audit'), images, updated: Date.now(),
+      analysisRun: workspace && { workspace, state: 'queued', attempt: 0 },
     });
     appendNewTasks([item]);
     detail(item);
     notify('已创建需求');
+    if (workspace) tick();
   }, 'requirement-dialog');
 
   const formElement = dialog.querySelector('form');
@@ -571,6 +607,27 @@ function newRequirement() {
   };
 
   titleField.addEventListener('input', () => titleField.setCustomValidity(''));
+  const workspaceName = $('req-workspace');
+  const workspaceError = $('req-workspace-error');
+  const analysisSwitch = $('req-analysis');
+
+  function showWorkspaceError(message) {
+    workspaceError.textContent = message;
+    workspaceError.hidden = !message;
+    if (message) workspaceName.setAttribute('aria-invalid', 'true');
+    else workspaceName.removeAttribute('aria-invalid');
+  }
+
+  function updateWorkspace() {
+    const workspace = analysisWorkspace.plan(selectedEntries(new FormData(formElement)), workspaceName.value);
+    const linked = analysisSwitch.checked && workspace.mode === 'linked';
+    $('req-workspace-row').hidden = !analysisSwitch.checked;
+    $('req-workspace-name-row').hidden = workspaceName.disabled = !linked;
+    $('req-workspace-preview').innerHTML = workspaceMarkup(workspace);
+    showWorkspaceError('');
+  }
+  workspaceName.addEventListener('input', updateWorkspace);
+  analysisSwitch.addEventListener('change', updateWorkspace);
   formElement.addEventListener('change', event => {
     if (event.target.name !== 'repositories') return;
     const selected = [...formElement.querySelectorAll('input[name="repositories"]:checked')].map(input => input.value);
@@ -579,8 +636,9 @@ function newRequirement() {
     primary.value = selected.includes(previousPrimary) ? previousPrimary : (selected[0] ?? '');
     primary.disabled = !selected.length;
     $('req-primary-row').hidden = !selected.length;
-    $('req-repo-hint').hidden = Boolean(selected.length);
+    updateWorkspace();
   });
+  updateWorkspace();
   const markdownButton = $('req-markdown-button');
   const submitButton = formElement.querySelector('button[type="submit"]');
   markdownButton.addEventListener('click', () => markdown.click());
@@ -641,6 +699,45 @@ function newRequirement() {
   }, { once: true });
 }
 
+function workspaceMarkup({ label, path, links }) {
+  return `<strong>${label}</strong><code>${escapeHtml(path)}</code>${links.length ? `<ul>${links.map(({ name, target }) => `<li><code>${escapeHtml(name)} → ${escapeHtml(target)}</code></li>`).join('')}</ul>` : ''}`;
+}
+
+function sendPreview(type, payload = {}) {
+  if (embeddedPreview) window.parent.postMessage({ channel: previewChannel, type, ...payload }, '*');
+}
+
+function analysisDetail(task) {
+  const { analysisRun: run } = task;
+  const failed = run.state === 'failed' || run.state === 'interrupted';
+  return `<p><strong>${analysisLabels[run.state]}</strong></p>${workspaceMarkup(run.workspace)}
+    ${run.state === 'failed' ? '<p class="analysis-error">模拟目录准备失败。需求已保存，重试将使用同一工作区。</p>' : ''}
+    <div class="controls">${failed && task.stage === 'analysis' ? action('重试技术分析', 'retry', task.id, 'button primary') : ''}
+    ${embeddedPreview && run.sessionId ? action('打开分析会话', 'open-analysis', task.id) : ''}</div>`;
+}
+
+function updateAnalysis(task, state) {
+  const run = task.analysisRun;
+  run.state = state;
+  if (run.sessionId) {
+    sendPreview('session', { session: {
+      id: run.sessionId, requirementId: task.id, title: task.title, summary: task.summary,
+      repositories: task.repositories, workspace: run.workspace, state, label: analysisLabels[state], attempt: run.attempt,
+    } });
+  }
+  const panel = dialog.open && detailTask === task ? $('analysis-detail') : null;
+  if (panel) {
+    const focus = panel.contains(document.activeElement) ? document.activeElement.dataset.action : null;
+    panel.innerHTML = analysisDetail(task);
+    if (focus) (panel.querySelector(`[data-action="${focus}"]`) ?? panel.querySelector('button') ?? dialog.querySelector('[data-action="close"]')).focus();
+    $('detail-status').textContent = detailStatus(task);
+    const advance = $('detail-advance');
+    if (advance) advance.hidden = task.state !== '待确认';
+  }
+}
+
+const detailStatus = task => `${phaseName(task.stage)} · ${task.state} · ${task.author} · ${date(task.updated)}`;
+
 function detail(task) {
   const siblings = tasks.filter(item => item.stage === task.stage);
   const index = siblings.indexOf(task);
@@ -651,10 +748,13 @@ function detail(task) {
     <dt>流程档位</dt><dd>技术分析${task.analysis ? '开启' : '跳过'} · ${task.design === 'interactive' ? '交互设计' : '自动设计'} · 自动审计${task.autoAudit ? '开启' : '关闭'}</dd>
   </dl>` : '';
   const images = (task.images ?? []).map(image => `<figure class="requirement-image"><img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.name)}"><figcaption>${escapeHtml(image.name)}</figcaption></figure>`).join('');
-  showDialog(`<h2 id="dialog-title">${escapeHtml(task.title)}</h2><p class="muted">${phaseName(task.stage)} · ${task.state} · ${escapeHtml(task.author)} · ${date(task.updated)}</p><p class="requirement-description">${escapeHtml(task.summary || '暂无需求说明')}</p>${images}${settings}${task.excluded ? '<p>已排除自动运行</p>' : ''}<div class="controls dialog-actions">
+  detailTask = task;
+  showDialog(`<h2 id="dialog-title" tabindex="-1" autofocus>${escapeHtml(task.title)}</h2><p class="muted" id="detail-status">${escapeHtml(detailStatus(task))}</p><p class="requirement-description">${escapeHtml(task.summary || '暂无需求说明')}</p>${images}${settings}
+    ${task.analysisRun ? `<section class="analysis-workspace" id="analysis-detail" aria-label="技术分析" aria-live="polite">${analysisDetail(task)}</section>` : ''}
+    ${task.excluded ? '<p>已排除自动运行</p>' : ''}<div class="controls dialog-actions">
     ${index > 0 ? action('上移', 'move-up', task.id) : ''}${index < siblings.length - 1 ? action('下移', 'move-down', task.id) : ''}
-    ${task.state === '上次中断' ? action('重试', 'retry', task.id, 'button primary') : ''}
-    ${task.state === '待确认' ? action(task.stage === 'accept' ? '通过验收' : '确认推进', 'advance', task.id, 'button primary') : ''}
+    ${task.state === '上次中断' && !(task.analysisRun && task.stage === 'analysis') ? action('重试', 'retry', task.id, 'button primary') : ''}
+    ${(task.analysisRun && task.stage === 'analysis') || task.state === '待确认' ? action(task.stage === 'accept' ? '通过验收' : '确认推进', 'advance', task.id, 'button primary', `id="detail-advance"${task.state !== '待确认' ? ' hidden' : ''}`) : ''}
     ${action('关闭', 'close')}</div>`);
 }
 
@@ -673,6 +773,7 @@ function deleteTask(task) {
       return;
     }
     tasks.splice(tasks.indexOf(task), 1);
+    if (task.analysisRun?.sessionId) sendPreview('remove', { id: task.analysisRun.sessionId });
     selectedTasks.delete(task.id);
     for (const image of task.images ?? []) URL.revokeObjectURL(image.url);
     closeAndRender();
@@ -764,7 +865,11 @@ document.addEventListener('click', event => {
       detail(task);
       return;
     }
+    case 'open-analysis':
+      if (task?.analysisRun?.sessionId) sendPreview('open', { id: task.analysisRun.sessionId });
+      return;
     case 'retry':
+      if (task.analysisRun && task.stage === 'analysis') { retryAnalysis(task); return; }
       task.state = '待处理';
       task.attempted = true;
       dialog.close();
@@ -842,11 +947,68 @@ $('lanes').addEventListener('dragend', () => {
   document.querySelector('.drop-target')?.classList.remove('drop-target');
 });
 
+function retryAnalysis(task) {
+  const run = task?.analysisRun;
+  if (task?.stage !== 'analysis' || !run || !['failed', 'interrupted'].includes(run.state)) return;
+  task.state = '待处理';
+  task.updated = Date.now();
+  updateAnalysis(task, 'queued');
+  tick();
+  render();
+}
+
+function beginAnalysis(task, time) {
+  const run = task.analysisRun;
+  run.sessionId ??= nextAnalysisSession++;
+  run.attempt += 1;
+  active.set(task.id, { stage: 'analysis', analysis: true, started: time, ends: time + 2200, fail: failNextPreparation });
+  failNextPreparation = false;
+  task.state = '执行中';
+  task.updated = time;
+  updateAnalysis(task, 'preparing');
+}
+
+function repositoryBusy(task, automaticAnalysis) {
+  const repos = automaticAnalysis ? task.repositories : [task.primary].filter(Boolean);
+  return [...active].some(([taskId, running]) => {
+    const activeTask = tasks.find(item => item.id === taskId);
+    const occupied = running.analysis ? activeTask.repositories : [activeTask.primary];
+    return repos.some(repo => occupied.includes(repo));
+  });
+}
+
+if (embeddedPreview) {
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.data?.channel !== previewChannel) return;
+    const { type, id, enabled } = event.data;
+    if (type === 'simulate-failure') { failNextPreparation = enabled === true; return; }
+    const task = tasks.find(item => item.id === id);
+    if (!task) return;
+    if (type === 'retry') retryAnalysis(task);
+    if (type === 'requirement') {
+      if (dialog.open && detailTask === task && $('detail-status')) {
+        $('dialog-title').focus({ preventScroll: true });
+        return;
+      }
+      if (location.hash && location.hash !== '#board') {
+        window.addEventListener('hashchange', () => detail(task), { once: true });
+        location.hash = '#board';
+      } else detail(task);
+    }
+  });
+}
+
 function tick() {
   let changed = false;
   const time = Date.now();
   for (const [id, current] of active) {
-    if (current.ends <= time) { settle(id, false); changed = true; }
+    if (current.ends > time) continue;
+    const task = tasks.find(item => item.id === id);
+    if (current.analysis && task.analysisRun.state === 'preparing' && !current.fail) {
+      current.ends = time + 8000;
+      updateAnalysis(task, 'running');
+    } else settle(id, false);
+    changed = true;
   }
   const due = [...scheduleRules].filter(([, rule]) => rule.next <= time)
     .sort(([, a], [, b]) => a.next - b.next || Number(a.kind === 'drain') - Number(b.kind === 'drain'));
@@ -858,23 +1020,35 @@ function tick() {
     changed = true;
   }
   if (due.length && dialog.open && dialog.classList.contains('schedule-dialog')) renderScheduleList();
-  for (const [id, , , cap] of phases) {
+  const quotas = pipelineSettings.quotas;
+  for (const [id] of autoStages) {
     const runner = runners[id];
-    if (!runner || runner.state !== 'running') continue;
-    let available = cap - workIn(id).length;
+    if (id !== 'analysis' && runner.state !== 'running') continue;
+    let available = Math.min(quotas[id] - workIn(id).length, quotas.global - active.size);
+    if (!quotas.worktree && (id === 'dev' || id === 'rework')) {
+      available = Math.min(available, 1 - workIn('dev').length - workIn('rework').length);
+    }
     for (const task of tasks) {
-      if (!available) break;
-      if (task.stage !== id || task.excluded || task.attempted || task.state !== '待处理') continue;
-      if (task.repositories && (!task.primary || (id === 'audit' && !task.autoAudit))) continue;
-      if (task.primary && [...active.keys()].some(taskId => tasks.find(item => item.id === taskId)?.primary === task.primary)) continue;
-      active.set(task.id, { stage: id, started: time, ends: time + 20_000 });
-      task.state = '执行中';
-      task.attempted = true;
+      if (available <= 0) break;
+      if (task.stage !== id || task.excluded || task.state !== '待处理') continue;
+      const automaticAnalysis = id === 'analysis' && task.analysisRun;
+      if (automaticAnalysis) {
+        if (automaticAnalysis.state !== 'queued' || repositoryBusy(task, true)) continue;
+        beginAnalysis(task, time);
+      } else {
+        if (runner.state !== 'running' || task.attempted) continue;
+        if (task.repositories && (!task.primary || (id === 'audit' && !task.autoAudit))) continue;
+        if (repositoryBusy(task, false)) continue;
+        active.set(task.id, { stage: id, started: time, ends: time + 20_000 });
+        task.state = '执行中';
+        task.attempted = true;
+      }
       available -= 1;
       changed = true;
     }
   }
   if (changed) render();
 }
+document.addEventListener('pipeline-quota-change', render);
 render();
 setInterval(tick, 1000);

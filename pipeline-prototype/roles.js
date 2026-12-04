@@ -55,9 +55,7 @@
   const byId = id => document.getElementById(id);
   const roleList = byId('role-list');
   const nodeList = byId('role-nodes');
-  const milestoneList = byId('milestone-list');
   const roleDialog = byId('role-edit-dialog');
-  const milestoneDialog = byId('milestone-dialog');
   const modelForm = byId('role-model-form');
   const modelFields = byId('role-model-fields');
   const modelEnabled = byId('role-model-enable');
@@ -92,23 +90,15 @@
       <div class="role-chips"><span class="muted">角色：</span>${bindingChips(bindings, roles)}</div>
       ${editButton(id, name, '角色节点')}
     </li>`).join('');
-    roleList.innerHTML = roles.map(([id, name, version]) => `<li class="role-summary">
-      <button type="button" class="role-card role-picker" data-role-id="${escape(id)}" aria-pressed="false" aria-controls="role-prompt-form">
+    roleList.innerHTML = roles.map(([id, name, version]) => `<li class="role-card role-summary" data-role-id="${escape(id)}">
+      <button type="button" class="role-sr-only role-picker" aria-label="选择角色：${escape(name)}" aria-pressed="false" aria-controls="role-prompt-form"></button>
+      <div class="role-summary-content">
         ${cardTitle(name, id)}
         <span class="role-chips"><span class="role-badge">v${version}</span><span class="role-badge role-personal" data-personal hidden>个人覆盖</span><span class="role-badge role-auto" data-draft hidden>草稿</span></span>
-      </button>
+      </div>
       ${editButton(id, name, '角色')}
     </li>`).join('');
     syncCards();
-  }
-
-  function renderMilestones() {
-    byId('milestone-count').textContent = milestones.length;
-    milestoneList.innerHTML = milestones.map(([id, name, bindings]) => `<li class="milestone-row">
-      ${cardTitle(name, id)}
-      <div class="role-chips"><span class="muted">角色节点：</span>${bindingChips(bindings, nodes)}</div>
-      ${editButton(id, name, '里程碑节点')}
-    </li>`).join('');
   }
 
   const modelInputs = () => [...modelFields.querySelectorAll('input')];
@@ -134,7 +124,7 @@
 
     function open(index, trigger) {
       const item = items[index];
-      const bindingIds = item && choices ? item[isNode ? 3 : 2] : [];
+      const bindingIds = item && choices ? item[3] : [];
       const heading = `${item ? '编辑' : '新增'}${kind}`;
       dialog.innerHTML = `
         <h2 id="${dialog.getAttribute('aria-labelledby')}">${heading}</h2>
@@ -193,7 +183,7 @@
           }
         } else {
           const bindings = [...form.querySelectorAll('[name="binding"]:checked')].map(input => input.value);
-          const updated = isNode ? [id, name, autoField.checked, bindings] : [id, name, bindings];
+          const updated = [id, name, autoField.checked, bindings];
           if (item) items[index] = updated;
           else items.push(updated);
         }
@@ -221,11 +211,11 @@
   }
 
   function syncCards() {
-    for (const button of roleList.querySelectorAll('[data-role-id]')) {
-      const id = button.dataset.roleId;
-      button.setAttribute('aria-pressed', String(id === selected));
-      button.querySelector('[data-personal]').hidden = !overrides.has(id);
-      button.querySelector('[data-draft]').hidden = !drafts.has(id);
+    for (const card of roleList.querySelectorAll('[data-role-id]')) {
+      const id = card.dataset.roleId;
+      card.querySelector('.role-picker').setAttribute('aria-pressed', String(id === selected));
+      card.querySelector('[data-personal]').hidden = !overrides.has(id);
+      card.querySelector('[data-draft]').hidden = !drafts.has(id);
     }
   }
 
@@ -261,10 +251,10 @@
   }
 
   roleList.addEventListener('click', event => {
-    const button = event.target.closest('button[data-role-id]');
-    if (!button) return;
-    if (selected !== button.dataset.roleId || showGlobal) {
-      selected = button.dataset.roleId;
+    const card = event.target.closest('li[data-role-id]');
+    if (!card || event.target.closest('[data-edit]')) return;
+    if (selected !== card.dataset.roleId || showGlobal) {
+      selected = card.dataset.roleId;
       showGlobal = false;
       renderPrompt();
     }
@@ -333,17 +323,13 @@
     dialog: roleDialog, list: roleList, add: byId('role-add'), items: roles, kind: '角色', feedback: byId('roles-feedback'),
     refresh() { renderCatalog(); syncModelFields(); },
   });
+  const refreshWorkflow = window.mountPipelineWorkflow(milestones, nodes);
   wireCatalogEditor({
     dialog: roleDialog, list: nodeList, add: byId('role-node-add'), items: nodes, kind: '角色节点', choices: roles,
     choiceLabel: '包含的角色（可多选）', feedback: byId('roles-feedback'),
-    refresh() { renderCatalog(); renderMilestones(); },
-  });
-  wireCatalogEditor({
-    dialog: milestoneDialog, list: milestoneList, add: byId('milestone-add'), items: milestones, kind: '里程碑节点', choices: nodes,
-    choiceLabel: '绑定的角色节点（可多选）', feedback: byId('settings-feedback'), refresh: renderMilestones,
+    refresh() { renderCatalog(); refreshWorkflow(); },
   });
   renderCatalog();
-  renderMilestones();
   syncModelFields();
   renderPrompt();
   syncModelState();

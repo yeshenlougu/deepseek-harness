@@ -36,6 +36,15 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 0; background: var(--bg); color: var(--ink); }
 [hidden] { display: none !important; }
+.analysis-workspace { min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); overflow-wrap: anywhere; }
+.analysis-workspace code { display: block; margin-top: 3px; }
+.analysis-workspace p { margin: 0 0 4px; }
+.analysis-workspace ul { margin: 4px 0; padding-inline-start: 1.25em; }
+.analysis-workspace .controls { margin-top: 8px; }
+#req-workspace-name-row { margin-bottom: 8px; }
+#req-workspace-name-row input { width: 100%; margin-block: 3px; }
+.analysis-error, #req-workspace-error { color: var(--red); }
+#analysis-detail { margin-block: 12px; }
 a { color: var(--accent-ink); }
 h1, h2, h3, h4, strong { font-weight: 500; }
 button, input, select, textarea { font: inherit; color: inherit; }

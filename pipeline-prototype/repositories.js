@@ -421,5 +421,5 @@ const repositoryRegistry = (() => {
     submit = undefined;
   });
   render();
-  return { names: () => list.map(entry => entry.name) };
+  return { entries: () => list.map(({ name, path }) => ({ name, path })) };
 })();

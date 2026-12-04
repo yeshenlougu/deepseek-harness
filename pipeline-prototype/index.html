@@ -8,11 +8,15 @@
   <link rel="stylesheet" href="secondary.css">
   <link rel="stylesheet" href="repositories.css">
   <link rel="stylesheet" href="roles.css">
+  <link rel="stylesheet" href="workflow-bundle.css">
   <link rel="stylesheet" href="board-schedule.css">
   <script defer src="navigation.js"></script>
   <script defer src="repositories.js"></script>
+  <script defer src="workflow-bundle.js"></script>
   <script defer src="roles.js"></script>
   <script defer src="board-icons.js"></script>
+  <script defer src="analysis-workspace.js"></script>
+  <script defer src="settings.js"></script>
   <script defer src="board.js"></script>
 </head>
 <body>
@@ -273,16 +277,52 @@
     </dialog>
   </main>
   <main id="view-settings" class="page settings-page" aria-labelledby="settings-title" tabindex="-1" hidden>
-    <header class="role-toolbar"><h1 id="settings-title">设置</h1></header>
-    <section aria-labelledby="milestones-heading">
-      <header class="role-toolbar catalog-header">
-        <h2 id="milestones-heading">里程碑节点（<span id="milestone-count"></span>）</h2>
-        <button type="button" class="button primary" id="milestone-add">新增里程碑节点</button>
-      </header>
-      <p id="settings-feedback" class="role-message muted" role="status"></p>
-      <ul class="milestone-list" id="milestone-list" aria-label="里程碑节点"></ul>
-    </section>
-    <dialog class="catalog-dialog" id="milestone-dialog" aria-labelledby="milestone-dialog-title"></dialog>
+    <h1 id="settings-title">设置</h1>
+    <div class="settings-layout">
+      <div id="workflow-root"></div>
+      <div class="settings-side" id="settings-side">
+        <section class="settings-panel" aria-labelledby="pipeline-defaults-title">
+          <h2 id="pipeline-defaults-title">流水线默认档位</h2>
+          <form id="pipeline-defaults" class="settings-form">
+            <label class="settings-row">
+              <span>技术分析</span><input name="analysis" class="requirement-switch" type="checkbox" role="switch">
+            </label>
+            <div class="settings-row settings-design" role="group" aria-labelledby="settings-design-label">
+              <span id="settings-design-label">设计方式</span>
+              <div class="settings-options">
+                <label><input name="design" type="radio" value="interactive">交互设计（和我聊）</label>
+                <label><input name="design" type="radio" value="automatic">自动设计（AI 直接出图）</label>
+              </div>
+            </div>
+            <label class="settings-row">
+              <span>自动审计</span><input name="audit" class="requirement-switch" type="checkbox" role="switch">
+            </label>
+            <div class="settings-actions">
+              <span id="pipeline-defaults-status" class="settings-status" role="status"></span>
+              <button type="submit" class="button primary">保存默认档位</button>
+            </div>
+          </form>
+        </section>
+        <section class="settings-panel" aria-labelledby="auto-run-settings-title">
+          <h2 id="auto-run-settings-title">Auto-Run 并发配置</h2>
+          <form id="auto-run-settings" class="settings-form" novalidate>
+            <label class="settings-row">
+              <span>开发节点 worktree 隔离</span><input name="worktree" class="requirement-switch" type="checkbox" role="switch">
+            </label>
+            <div class="settings-quota-rows" id="settings-quota-rows"></div>
+            <p class="settings-status" id="settings-quota-status" role="status" hidden></p>
+            <div class="settings-actions settings-quota-actions">
+              <output id="settings-quota-total" class="settings-status" aria-live="off"></output>
+              <div class="settings-buttons">
+                <button type="button" data-preset="conservative">保守</button>
+                <button type="button" data-preset="balanced">均衡</button>
+                <button type="submit" class="button primary">保存</button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
   </main>
   <div class="toast" id="notice" role="status" hidden></div>
   <div class="card-menu" id="card-menu" role="menu" aria-label="需求操作" popover="manual"></div>
