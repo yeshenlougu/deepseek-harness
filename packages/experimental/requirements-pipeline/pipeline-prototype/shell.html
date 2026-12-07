@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DSH · 需求分析原型</title>
+  <link rel="stylesheet" href="shell.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><strong>DeepSeek Harness</strong><span>离线原型</span></div>
+    <button class="sidebar-toggle" id="sidebar-toggle" type="button" aria-expanded="false" aria-controls="sidebar">导航与会话</button>
+  </header>
+  <div class="layout">
+    <aside id="sidebar" aria-label="工作区导航">
+      <nav aria-label="工作台"><button id="pipeline-nav" class="nav-button" type="button" aria-current="page">需求管道</button></nav>
+      <section class="sessions" aria-labelledby="session-list-title">
+        <h2 id="session-list-title">技术分析会话</h2>
+        <p id="session-empty" class="muted">新需求开始准备工作区后，会话会显示在这里。</p>
+        <ul id="session-list"></ul>
+        <p id="session-announcement" class="visually-hidden" role="status"></p>
+      </section>
+      <details class="demo-options">
+        <summary>演示选项</summary>
+        <label><input id="simulate-failure" type="checkbox">模拟下一次工作区准备失败</label>
+      </details>
+    </aside>
+    <main id="main">
+      <iframe id="pipeline" title="Pipeline Manager 需求管道" sandbox="allow-scripts allow-forms allow-downloads" srcdoc="__PIPELINE_SRCDOC__"></iframe>
+      <article id="session-page" aria-labelledby="session-title" hidden>
+        <header class="session-header"><button id="open-requirement" type="button">返回需求详情</button></header>
+        <div class="session-content">
+          <div class="session-heading"><p>技术分析</p><h1 id="session-title" tabindex="-1"></h1></div>
+          <section class="session-card" aria-labelledby="workspace-title">
+            <h2 id="workspace-title">工作区</h2>
+            <dl><dt>方式</dt><dd id="workspace-mode"></dd><dt>目录</dt><dd><code id="workspace-path"></code></dd><dt>关联仓库</dt><dd id="workspace-repositories"></dd></dl>
+            <ul class="links" id="workspace-links" hidden></ul>
+          </section>
+          <section class="session-card" aria-labelledby="description-title">
+            <h2 id="description-title">需求描述</h2><p id="session-description"></p>
+          </section>
+          <section class="session-card" aria-labelledby="progress-title">
+            <h2 id="progress-title">分析进度</h2><div id="session-progress" aria-live="polite"></div>
+            <button id="retry-analysis" type="button" hidden>重试技术分析</button>
+          </section>
+          <p class="muted simulation-note">目录、软链接、会话与 AI 分析均为模拟。刷新将重置演示数据。</p>
+        </div>
+      </article>
+    </main>
+  </div>
+  <script src="shell.js"></script>
+</body>
+</html>

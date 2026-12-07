@@ -1,0 +1,302 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { afterEach, expect, it, vi } from 'vitest'
+import { Board } from '../src/client/board.tsx'
+import { en } from '../src/client/locale.ts'
+import type { Commands, T } from '../src/client/view.ts'
+import type { InitialAnalysis, PipelineScheduleRule, PipelineState, RequirementId, RepositoryId, Run, RunId } from '../src/types.ts'
+
+const itemId = 'requirement-1' as RequirementId
+const repoA = 'repo-a' as RepositoryId
+const repoB = 'repo-b' as RepositoryId
+const repoC = 'repo-c' as RepositoryId
+const repositories = [
+  { id: repoA, path: '/first/product' }, { id: repoB, path: '/first/api' }, { id: repoC, path: '/second/worker' },
+]
+const defaultRoot = '/host/default'
+const analysisRoot = '/host/analysis'
+const previewDefault = { ok: true, value: { kind: 'default', path: defaultRoot } } as const
+const t: T = (key, params = {}) => en[key].replace(/\{(\w+)\}/gu, (token, name: string) => String(params[name] ?? token))
+
+const unexpected = async (): Promise<never> => { throw new Error('Unexpected pipeline command') }
+
+function initialState(): PipelineState {
+  const run = { run: { template: 'technical-analysis', version: 1 } }
+  const discussion = { chat: { template: 'design-chat', version: 1 }, finalize: { template: 'design-finalize', version: 1 } }
+  return { version: 1, revision: 0, requirements: [], repositories: [], runs: [], templates: [],
+    roles: { analysis: { calls: run }, design: { calls: discussion }, development: { calls: run }, rework: { calls: run },
+      audit: { calls: run }, acceptance: { calls: discussion } },
+  }
+}
+
+function fixture(overrides: Partial<Commands> = {}): Commands {
+  return {
+    createMilestone: unexpected, createWithAnalysis: unexpected, setRepositories: unexpected, addCriterion: unexpected,
+    block: unexpected, confirm: unexpected, sendBack: unexpected, setDefaults: unexpected, setConcurrency: unexpected,
+    setWorkflowDiagram: unexpected,
+    saveTemplate: unexpected, bindRole: unexpected, invoke: unexpected, setStageAutomatic: unexpected,
+    addSchedule: unexpected, removeSchedule: unexpected,
+    setMilestoneAutomation: unexpected, setPriority: unexpected, setAutoExcluded: unexpected,
+    discover: unexpected, register: unexpected, inspect: unexpected, fetch: unexpected, change: unexpected,
+    openSession: unexpected, previewAnalysis: async () => previewDefault,
+    ...overrides,
+  }
+}
+
+function openCreation(view: ReturnType<typeof render>) {
+  fireEvent.click(view.getByRole('button', { name: en.create }))
+  return within(view.getByRole('dialog', { name: en.create }))
+}
+
+function refusal(reason: 'workspace' | 'invalid') {
+  return { ok: false, error: new RemoteError('requirementsPipeline/refused', 'Rejected by the Host', { reason }) } as const
+}
+
+afterEach(cleanup)
+
+it('previews all four Host workspace types and keeps the directory draft when hidden or rejected', async () => {
+  const state = { ...initialState(), repositories }
+  delete state.defaults
+  const previewAnalysis = vi.fn<Commands['previewAnalysis']>(async (repo: RepositoryId | null, related: RepositoryId[], directoryName?: string) => {
+    if (repo === null) return previewDefault
+    if (!related.length) return { ok: true, value: { kind: 'repository', path: '/canonical/product' } }
+    if (!related.includes(repoC)) return { ok: true, value: { kind: 'common-parent', path: '/canonical' } }
+    if (directoryName === 'taken') return refusal('workspace')
+    return { ok: true, value: { kind: 'symlink', path: directoryName ? `${analysisRoot}/${directoryName}` : null,
+      analysisRoot, links: [{ name: 'worker', target: '/canonical/worker' }] } }
+  })
+  const createWithAnalysis = vi.fn<Commands['createWithAnalysis']>().mockResolvedValue(refusal('workspace'))
+  const view = render(<Board state={state} t={t} commands={fixture({ previewAnalysis, createWithAnalysis })} readOnly={false} />)
+  const dialog = openCreation(view)
+  expect(dialog.getByRole('switch', { name: en.boardFlowAnalysis }).getAttribute('aria-checked')).toBe('true')
+  expect(dialog.getByLabelText(en.boardFlowDesign)).toHaveProperty('value', 'interactive')
+  expect(await dialog.findByText(defaultRoot)).toBeTruthy()
+  expect(dialog.getByText(en.boardWorkspaceDefault)).toBeTruthy()
+  fireEvent.change(dialog.getByLabelText(en.title), { target: { value: 'Deploy preview' } })
+  fireEvent.change(dialog.getByLabelText(en.description), { target: { value: 'Retain the draft.' } })
+  fireEvent.click(dialog.getByRole('checkbox', { name: repositories[0]!.path }))
+  expect(await dialog.findByText('/canonical/product')).toBeTruthy()
+  expect(dialog.getByText(en.boardWorkspaceRepository)).toBeTruthy()
+  fireEvent.click(dialog.getByRole('checkbox', { name: repositories[1]!.path }))
+  expect(await dialog.findByText('/canonical')).toBeTruthy()
+  expect(dialog.getByText(en.boardWorkspaceCommonParent)).toBeTruthy()
+  expect(dialog.queryByLabelText(en.boardWorkspaceDirectory)).toBeNull()
+  fireEvent.click(dialog.getByRole('checkbox', { name: repositories[2]!.path }))
+  const directory = await dialog.findByLabelText(en.boardWorkspaceDirectory)
+  expect(dialog.getByText(en.boardWorkspaceSymlink)).toBeTruthy()
+  expect(dialog.getByText('worker → /canonical/worker')).toBeTruthy()
+  expect(dialog.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', true)
+  fireEvent.change(directory, { target: { value: 'taken' } })
+  expect((await dialog.findByRole('alert')).textContent).toContain(en.boardWorkspaceFailed)
+  expect(dialog.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', true)
+  fireEvent.change(directory, { target: { value: 'preview' } })
+  expect(await dialog.findByText(`${analysisRoot}/preview`)).toBeTruthy()
+  fireEvent.click(dialog.getByRole('checkbox', { name: repositories[2]!.path }))
+  expect(await dialog.findByText('/canonical')).toBeTruthy()
+  expect(dialog.queryByLabelText(en.boardWorkspaceDirectory)).toBeNull()
+  fireEvent.click(dialog.getByRole('checkbox', { name: repositories[2]!.path }))
+  expect(await dialog.findByLabelText(en.boardWorkspaceDirectory)).toHaveProperty('value', 'preview')
+  expect(await dialog.findByText(`${analysisRoot}/preview`)).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: en.createSubmit }))
+  expect((await dialog.findByRole('alert')).textContent).toContain(en.boardWorkspaceFailed)
+  expect(dialog.getByLabelText(en.title)).toHaveProperty('value', 'Deploy preview')
+  expect(dialog.getByLabelText(en.description)).toHaveProperty('value', 'Retain the draft.')
+  expect(dialog.getByLabelText(en.boardWorkspaceDirectory)).toHaveProperty('value', 'preview')
+  expect(createWithAnalysis).toHaveBeenCalledWith({ title: 'Deploy preview', description: 'Retain the draft.', repo: repoA,
+    relatedRepos: [repoB, repoC], priority: 'normal', tasks: [], directoryName: 'preview',
+    flow: { analysis: true, design: 'interactive', audit: true },
+  })
+})
+
+it('seeds each draft from profile defaults and ignores a preview after analysis is switched off', async () => {
+  const state = initialState()
+  state.defaults = { analysis: false, design: 'automatic', audit: false }
+  const preview = Promise.withResolvers<Awaited<ReturnType<Commands['previewAnalysis']>>>()
+  const previewAnalysis = vi.fn<Commands['previewAnalysis']>(() => preview.promise)
+  const createWithAnalysis = vi.fn<Commands['createWithAnalysis']>().mockResolvedValue({ ok: true, value: itemId })
+  const view = render(<Board state={state} t={t} commands={fixture({ previewAnalysis, createWithAnalysis })} readOnly={false} />)
+  const dialog = openCreation(view)
+  expect(dialog.getByLabelText(en.boardFlowDesign)).toHaveProperty('value', 'automatic')
+  expect(dialog.getByRole('switch', { name: en.boardFlowAudit }).getAttribute('aria-checked')).toBe('false')
+  expect(previewAnalysis).not.toHaveBeenCalled()
+  const analysisSwitch = dialog.getByRole('switch', { name: en.boardFlowAnalysis })
+  fireEvent.click(analysisSwitch)
+  expect((dialog.getByRole('status')).textContent).toContain(en.boardWorkspaceChecking)
+  fireEvent.click(analysisSwitch)
+  expect(previewAnalysis.mock.calls[0]?.[4]?.aborted).toBe(true)
+  await act(async () => { preview.resolve(previewDefault) })
+  expect(dialog.queryByText(defaultRoot)).toBeNull()
+  fireEvent.click(dialog.getByRole('switch', { name: en.boardFlowAudit }))
+  fireEvent.change(dialog.getByLabelText(en.title), { target: { value: 'Skip analysis' } })
+  fireEvent.click(dialog.getByRole('button', { name: en.createSubmit }))
+  expect(await view.findByRole('dialog', { name: en.details })).toBeTruthy()
+  expect(createWithAnalysis).toHaveBeenCalledWith({ title: 'Skip analysis', description: '', repo: null, relatedRepos: [],
+    priority: 'normal', tasks: [], flow: { analysis: false, design: 'automatic', audit: true },
+  })
+})
+
+it('reports persisted analysis status and retries the failed attempt without opening an unavailable Session', async () => {
+  const workspace = { ...previewDefault.value, repositories: [] }
+  const state = initialState()
+  const run: Run = {
+    id: 'attempt-1' as RunId, sessionId: 'session-analysis-1', item: itemId, repo: null, stage: 'analysis', initialAnalysis: true,
+    visit: 1, trigger: 'run', input: '', started: 0, ended: 1, status: 'failed', outcome: '', result: '', retryOf: null,
+    template: 'technical-analysis', version: 1,
+  }
+  const invoke = vi.fn<Commands['invoke']>().mockResolvedValue({ ok: true, value: undefined })
+  const openSession = vi.fn<Commands['openSession']>().mockResolvedValue(undefined)
+  const commands = fixture({ invoke, openSession })
+  const board = (analysis: InitialAnalysis, runs: Run[] = []) => <Board
+    state={{ ...state, runs, requirements: [{ id: itemId, title: 'Review retries', repo: null, analysis, description: '', tasks: [],
+      stage: 'analysis', visit: 1, block: '', feedback: '', automaticMilestones: [] }] }} t={t} commands={commands} readOnly={false} />
+  const view = render(board({ workspace, status: 'queued' }))
+  fireEvent.click(view.getByRole('button', { name: 'Review retries' }))
+  const dialog = within(view.getByRole('dialog', { name: 'Review retries' }))
+  expect((dialog.getByRole('status')).textContent).toContain(en.boardAnalysisQueued)
+  expect(dialog.getByText(defaultRoot)).toBeTruthy()
+  expect(dialog.queryByRole('button', { name: en.boardAnalysisRetry })).toBeNull()
+  view.rerender(board({ workspace, status: 'preparing', sessionId: run.sessionId }, [{ ...run, status: 'running', ended: null }]))
+  expect((dialog.getByRole('status')).textContent).toContain(en.boardAnalysisPreparing)
+  expect(dialog.queryByRole('button', { name: en.boardAnalysisOpen })).toBeNull()
+  view.rerender(board({ workspace, status: 'failed', sessionId: run.sessionId, failure: 'workspace', error: 'Directory already exists.' }, [run]))
+  expect((dialog.getByRole('alert')).textContent).toContain(en.boardAnalysisWorkspaceFailure)
+  expect(dialog.getByText('Directory already exists.')).toBeTruthy()
+  expect(dialog.queryByRole('button', { name: en.boardAnalysisOpen })).toBeNull()
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: en.boardAnalysisRetry })) })
+  expect(invoke).toHaveBeenCalledWith(itemId, 'run', '', run.id)
+  view.rerender(board({ workspace, status: 'queued', retryOf: run.id, sessionId: run.sessionId }, [run]))
+  expect(dialog.queryByRole('button', { name: en.boardAnalysisRetry })).toBeNull()
+  view.rerender(board({ workspace, status: 'running', sessionId: run.sessionId, sessionAvailable: true }, [{ ...run, status: 'running', ended: null }]))
+  expect((dialog.getByRole('status')).textContent).toContain(en.boardAnalysisRunning)
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: en.boardAnalysisOpen })) })
+  expect(openSession).toHaveBeenCalledWith(run.sessionId)
+})
+
+const dailySchedule = {
+  id: 'd53f6d50-29cb-4cab-82cc-906000dcfd72', stage: 'development', action: 'start', frequency: 'daily',
+  time: '21:00', timeZone: 'Asia/Shanghai', nextAt: Date.UTC(2026, 11, 4, 13),
+} satisfies PipelineScheduleRule
+const missedSchedule = {
+  id: '65dd19b5-9cc5-449f-ad50-02e489a33d81', stage: 'audit', action: 'drain', frequency: 'once',
+  time: '06:00', date: '2026-12-04', timeZone: 'America/New_York', nextAt: null, status: 'missed',
+} satisfies PipelineScheduleRule
+
+it('opens every stage clock and gives the toolbar an independent all-stage schedule filter', () => {
+  const state = { ...initialState(), schedules: [dailySchedule, missedSchedule] }
+  const view = render(<Board state={state} t={t} commands={fixture()} readOnly={false} />)
+  const lanes = within(view.getByRole('region', { name: en.boardLanes }))
+  const stageLabels = [en.analysis, en.design, en.development, en.rework, en.audit, en.acceptance, en.done]
+  for (const stage of stageLabels) {
+    const clock = lanes.getByRole('button', { name: t('boardStageSchedule', { stage }) })
+    fireEvent.click(clock)
+    const dialog = within(view.getByRole('dialog', { name: en.boardScheduleTitle }))
+    const selected = dialog.getAllByRole<HTMLOptionElement>('option', { name: stage, selected: true })
+    expect(selected).toHaveLength(2)
+    fireEvent.click(dialog.getByRole('button', { name: en.close }))
+  }
+  fireEvent.click(within(view.getByRole('navigation', { name: en.stageFilter })).getByRole('button', { name: new RegExp(en.design, 'u') }))
+  const toolbar = view.getByRole('button', { name: en.boardSchedule })
+  toolbar.focus()
+  fireEvent.click(toolbar)
+  const dialog = within(view.getByRole('dialog', { name: en.boardScheduleTitle }))
+  const filter = dialog.getByRole<HTMLSelectElement>('combobox', { name: en.boardScheduleFilter })
+  expect(document.activeElement).toBe(filter)
+  expect(Array.from(filter.options, option => option.text)).toEqual([en.boardScheduleFilter, ...stageLabels])
+  expect(filter.value).toBe('all')
+  expect(dialog.getByRole('combobox', { name: en.boardScheduleStage })).toHaveProperty('value', 'analysis')
+  expect(dialog.getAllByRole('listitem')).toHaveLength(2)
+  const scheduled = within(dialog.getAllByRole('listitem')[0]!)
+  expect(scheduled.getByText('Time zone: Asia/Shanghai')).toBeTruthy()
+  expect(scheduled.getByText(/^Next run:/u).getAttribute('datetime')).toBe('2026-12-04T13:00:00.000Z')
+  const missed = within(dialog.getAllByRole('listitem')[1]!)
+  expect(missed.getByText('Once on 2026-12-04 at 06:00')).toBeTruthy()
+  expect(missed.getByText(en.boardScheduleMissed)).toBeTruthy()
+  expect(missed.getByText(en.boardScheduleNoNext)).toBeTruthy()
+  fireEvent.keyDown(filter, { key: 'Escape' })
+  expect(view.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(toolbar)
+})
+
+it('keeps schedule drafts across toggles and sends Host action, frequency, time and browser time zone', async () => {
+  const addSchedule = vi.fn<Commands['addSchedule']>().mockResolvedValue({ ok: true, value: undefined })
+  const view = render(<Board state={initialState()} t={t} commands={fixture({ addSchedule })} readOnly={false} />)
+  fireEvent.click(view.getByRole('button', { name: t('boardStageSchedule', { stage: en.design }) }))
+  const dialog = within(view.getByRole('dialog', { name: en.boardScheduleTitle }))
+  const filter = dialog.getByRole('combobox', { name: en.boardScheduleFilter })
+  const stage = dialog.getByRole('combobox', { name: en.boardScheduleStage })
+  const time = dialog.getByLabelText(en.boardScheduleTime)
+  const submit = dialog.getByRole('button', { name: en.boardScheduleAdd })
+  expect(dialog.getByText(en.boardScheduleUnavailable)).toBeTruthy()
+  expect(submit).toHaveProperty('disabled', true)
+  expect(time).toHaveProperty('disabled', true)
+  fireEvent.click(submit)
+  expect(addSchedule).not.toHaveBeenCalled()
+  fireEvent.change(stage, { target: { value: 'development' } })
+  expect(time).toHaveProperty('value', '21:00')
+  fireEvent.change(time, { target: { value: '22:30' } })
+  fireEvent.click(dialog.getByRole('radio', { name: en.boardScheduleDrain }))
+  expect(time).toHaveProperty('value', '06:00')
+  expect(dialog.getByText(en.boardScheduleDrainHelp)).toBeTruthy()
+  fireEvent.click(dialog.getByRole('radio', { name: en.boardScheduleStart }))
+  expect(time).toHaveProperty('value', '22:30')
+  expect(dialog.queryByLabelText(en.boardScheduleDate)).toBeNull()
+  await act(async () => { fireEvent.click(submit) })
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  expect(addSchedule).toHaveBeenNthCalledWith(1, { stage: 'development', action: 'start', frequency: 'daily', time: '22:30', timeZone })
+  expect(filter).toHaveProperty('value', 'development')
+  expect(dialog.getByRole('status').textContent).toBe(en.boardScheduleAdded)
+  fireEvent.click(dialog.getByRole('radio', { name: en.boardScheduleDrain }))
+  fireEvent.click(dialog.getByRole('radio', { name: en.boardScheduleOnce }))
+  const date = dialog.getByLabelText(en.boardScheduleDate)
+  fireEvent.change(date, { target: { value: '2099-12-01' } })
+  fireEvent.click(dialog.getByRole('button', { name: en.boardScheduleCollapse }))
+  expect(dialog.getByRole('button', { name: en.boardScheduleExpand }).getAttribute('aria-expanded')).toBe('false')
+  expect(dialog.queryByRole('button', { name: en.boardScheduleAdd })).toBeNull()
+  fireEvent.click(dialog.getByRole('button', { name: en.boardScheduleExpand }))
+  expect(date).toHaveProperty('value', '2099-12-01')
+  await act(async () => { fireEvent.click(submit) })
+  expect(addSchedule).toHaveBeenNthCalledWith(2, { stage: 'development', action: 'drain', frequency: 'once',
+    date: '2099-12-01', time: '06:00', timeZone })
+})
+
+it('retains a rejected removal and displays removal only after a committed snapshot', async () => {
+  const removeSchedule = vi.fn<Commands['removeSchedule']>().mockResolvedValueOnce(refusal('invalid'))
+    .mockResolvedValueOnce({ ok: true, value: undefined })
+  const commands = fixture({ removeSchedule })
+  const board = (rules: PipelineScheduleRule[], readOnly = false) => <Board state={{ ...initialState(), schedules: rules }}
+    t={t} commands={commands} readOnly={readOnly} />
+  const view = render(board([dailySchedule], true))
+  fireEvent.click(view.getByRole('button', { name: en.boardSchedule }))
+  const dialog = within(view.getByRole('dialog', { name: en.boardScheduleTitle }))
+  const remove = within(dialog.getByRole('listitem')).getByRole('button', { name: /^Remove/u })
+  expect(remove).toHaveProperty('disabled', true)
+  expect(dialog.getByRole('button', { name: en.boardScheduleAdd })).toHaveProperty('disabled', true)
+  expect(dialog.getByRole('alert').textContent).toBe(en.snapshotFailed)
+  view.rerender(board([dailySchedule]))
+  await act(async () => { fireEvent.click(remove) })
+  expect(removeSchedule).toHaveBeenCalledWith(dailySchedule.id)
+  expect(dialog.getByRole('alert').textContent).toBe(en.invalidRequest)
+  expect(dialog.getByRole('listitem')).toBeTruthy()
+  await act(async () => { fireEvent.click(remove) })
+  expect(dialog.getByRole('status').textContent).toBe(en.boardScheduleRemoved)
+  expect(dialog.getByRole('listitem')).toBeTruthy()
+  view.rerender(board([]))
+  expect(dialog.getByText(en.boardScheduleEmpty)).toBeTruthy()
+  expect(dialog.queryByRole('listitem')).toBeNull()
+})
+
+it('shows a drained stage as inactive while its running invocation finishes', async () => {
+  const state = initialState()
+  const setStageAutomatic = vi.fn<Commands['setStageAutomatic']>().mockResolvedValue({ ok: true, value: undefined })
+  state.stageAutomation = ['development']
+  state.drainedStages = ['development']
+  state.runs = [{ id: 'ongoing' as RunId, sessionId: 'session-ongoing', item: itemId, repo: null, stage: 'development', visit: 1, trigger: 'run',
+    input: '', started: 0, ended: null, status: 'running', outcome: '', result: '', retryOf: null, template: 'development', version: 1 }]
+  const view = render(<Board state={state} t={t} commands={fixture({ setStageAutomatic })} readOnly={false} />)
+  const automatic = view.getByRole('switch', { name: t('stageAutomatic', { stage: en.development }) })
+  expect(automatic.getAttribute('aria-checked')).toBe('false')
+  expect(view.getByText(`${en.boardAutomationDraining} · ${t('boardActiveRuns', { count: 1 })}`)).toBeTruthy()
+  await act(async () => { fireEvent.click(automatic) })
+  expect(setStageAutomatic).toHaveBeenCalledWith('development', true)
+})

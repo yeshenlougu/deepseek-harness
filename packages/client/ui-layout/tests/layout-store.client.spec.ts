@@ -12,6 +12,7 @@ describe('createLayoutStore', () => {
     const { store } = createLayoutStore().create()
     expect(store.getSnapshot()).toEqual({
       panelInfo: { activePanelId: null },
+      widePanelIds: [],
       layoutInfo: {
         sidebar: 280,
         viewportWidth: 1920,

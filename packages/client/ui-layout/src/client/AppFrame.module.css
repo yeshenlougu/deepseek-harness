@@ -162,8 +162,12 @@
 
 /* The darwin closed sidebar has no rail: the centre reaches the window edge,
    where a separator would draw a seam against nothing. */
-:global([data-platform='darwin']) [data-sidebar-collapsed] .centerCol {
+:global([data-platform='darwin']) .frame:is([data-sidebar-collapsed], [data-main-wide]) .centerCol {
   border-left: none;
+}
+
+:global([data-platform='darwin']) .frame[data-main-wide] .mainPanel {
+  padding-top: var(--dsh-frame-top-clearance);
 }
 
 /* Published while the shell.leading seat is mounted (same condition as the

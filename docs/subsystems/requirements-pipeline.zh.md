@@ -1,0 +1,241 @@
+# 需求管道
+
+[English](requirements-pipeline.md) | 中文
+
+[需求管道插件](../../packages/experimental/requirements-pipeline/README.zh.md)为 Web 配置所有者提供 `ctx.requirementsPipeline`。使用 `snapshot()` 读取某一时点的状态，使用 `follow()` 获取初始快照及后续已提交的修订。使用方销毁时应取消订阅。
+
+## 记录与标识符
+
+`PipelineState` 包含配置在同一修订中的需求、已注册的检出目录、调用历史、角色绑定与模板。`RequirementId`、`RepositoryId` 和 `RunId` 分别标识需求、已注册的检出目录及调用。`RepositoryStatus` 描述当前检出状态、工作树变更及相对本地已知上游的领先和落后情况。
+
+## 里程碑与触发方式
+
+`ActiveStage` 标识有可执行角色的阶段，包括返工。`AutomaticMilestone` 将自动执行限制在技术分析、开发、审计和返工阶段。`Trigger` 选择角色的执行、讨论或定稿操作。每项 `Binding` 将该操作绑定到特定模板版本。
+
+<!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
+
+<a id="cordis-surface"></a>
+
+## Cordis API
+
+Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxrequirementspipeline--requirementspipeline"></a>
+
+### `ctx.requirementsPipeline` — `RequirementsPipeline`
+
+Persists workflow mutations before publishing state or dispatching agent work.
+
+```ts cordis-catalog
+/** Read the profile's committed pipeline records.
+ * @returns The current snapshot.
+ */
+@Remote async snapshot(): Promise<PipelineState>
+
+/** Follow committed changes to the owner's pipeline.
+ * @param signal - Subscription cancellation.
+ * @returns Initial snapshot followed by committed revisions.
+ */
+@Remote({ mode: 'stream' }) async *follow(signal: AbortSignal): AsyncIterable<PipelineState>
+
+/** Discover unregistered working trees under an absolute directory.
+ * @param path - Directory to scan.
+ * @param signal - Scan cancellation.
+ * @returns Unregistered checkout paths.
+ */
+@Remote async discover(path: string, signal: AbortSignal): Promise<string[]>
+
+/** Register one working tree by its absolute path.
+ * @param path - Checkout path selected by the owner.
+ * @param signal - Registration cancellation.
+ */
+@Remote async register(path: string, signal: AbortSignal): Promise<void>
+
+/** Inspect a registered checkout.
+ * @param id - Registered repository.
+ * @param signal - Inspection cancellation.
+ * @returns Branch, working tree status and upstream comparison.
+ */
+@Remote async inspect(id: RepositoryId, signal: AbortSignal): Promise<RepositoryStatus>
+
+/** Refresh remote-tracking refs without merging.
+ * @param id - Registered repository.
+ * @param signal - Fetch cancellation.
+ * @returns Status after the fetch.
+ */
+@Remote async fetch(id: RepositoryId, signal: AbortSignal): Promise<RepositoryStatus>
+
+/** Switch to a local branch, or update the current branch by fast-forward.
+ * @param id - Registered repository.
+ * @param branch - Local branch name, or null for a fast-forward update.
+ * @param signal - Checkout operation cancellation.
+ * @returns Status after the operation.
+ */
+@Remote async change(id: RepositoryId, branch: string | null, signal: AbortSignal): Promise<RepositoryStatus>
+
+/** Start a requirement in technical analysis.
+ * @param title - Requirement title.
+ * @param description - Requirement description.
+ * @param repo - Primary checkout.
+ */
+@Remote async create(title: string, description: string, repo: RepositoryId): Promise<void>
+
+/** Save a requirement and its initial acceptance criteria together in technical analysis.
+ * @param title - Requirement title.
+ * @param description - Requirement description; blank text is saved as an empty description.
+ * @param repo - Primary checkout.
+ * @param tasks - Up to 50 subtasks with acceptance criteria. An empty list prevents invocation until a criterion is added.
+ * @returns The committed requirement ID.
+ * @throws If any input is invalid, no requirement is committed.
+ */
+@Remote async createPrepared(title: string, description: string, repo: RepositoryId, tasks: Criterion[]): Promise<RequirementId>
+
+/** Save a requirement, its repository associations, and initial acceptance criteria together.
+ * @param title - Requirement title.
+ * @param description - Requirement description; blank text is saved as an empty description.
+ * @param repo - Primary checkout, or null to leave the requirement unable to run.
+ * @param relatedRepos - Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.
+ * @param tasks - Up to 50 subtasks with acceptance criteria. At least one is required before invocation.
+ * @returns The committed requirement ID.
+ * @throws If any input is invalid, no requirement is committed.
+ */
+@Remote async createWithRepositories( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], ): Promise<RequirementId>
+
+/** Create a milestone with its repository associations, criteria, and dispatch priority in one revision.
+ * @param title - Milestone title.
+ * @param description - Milestone description. Blank text becomes empty.
+ * @param repo - Primary checkout, or null until one is selected.
+ * @param relatedRepos - Distinct registered checkouts for reference only, excluding the primary.
+ * @param tasks - Up to 50 subtasks with acceptance criteria. At least one is required before invocation.
+ * @param priority - Relative dispatch priority when an automatic stage chooses its next run.
+ * @returns The committed milestone ID.
+ * @throws If any input is invalid, no milestone is committed.
+ */
+@Remote async createMilestone( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority, ): Promise<RequirementId>
+
+/** Preview the workspace for a repository selection without reserving it.
+ * @param repo - Primary checkout, or null to preview the default workspace.
+ * @param relatedRepos - Distinct registered checkouts excluding the primary.
+ * @param directoryName - Managed directory segment. If absent, a multi-parent preview returns its root and links without a final path.
+ * @param editing - Requirement whose existing reservation should be ignored. Omit for a new requirement.
+ * @param signal - Preview cancellation.
+ * @returns The resolved selection and managed links, if any.
+ */
+@Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>
+
+/** Save a requirement and its queued technical analysis in one revision.
+ * @param request - Requirement, repository and workflow choices. Disabling analysis starts at design without a workspace reservation.
+ * @param signal - Request cancellation before the requirement is committed.
+ * @returns ID of the committed requirement.
+ */
+@Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId>
+
+/** Save defaults for newly created requirements.
+ * @param defaults - Default analysis, design and audit choices.
+ */
+@Remote async setDefaults(defaults: PipelineDefaults): Promise<void>
+
+/** Save scheduler limits without interrupting work already reserved.
+ * @param concurrency - Global and stage limits.
+ */
+@Remote async setConcurrency(concurrency: PipelineConcurrency): Promise<void>
+
+/** Save a daily rule or a one-time action on an automatic stage for the profile owner.
+ * @param request - Action, frequency and time in an explicit named time zone. One-time actions require a future local date.
+ * @throws Invalid, duplicate or out-of-range schedules are refused without a write.
+ */
+@Remote async addSchedule(request: PipelineScheduleRequest): Promise<void>
+
+/** Remove a schedule for the profile owner without changing the stage's live setting.
+ * @param id - A saved rule ID, including a missed one-time rule.
+ * @throws An already consumed one-time rule or a removed rule is reported as missing.
+ */
+@Remote async removeSchedule(id: string): Promise<void>
+
+/** Save the Settings diagram independently of requirement routing and dispatch.
+ * @param diagram - Named milestones, layout and routes to save for the profile owner.
+ * @returns Resolves after the revision is committed. An invalid diagram is refused without a write.
+ */
+@Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void>
+
+/** Change a requirement's place in the automatic queue without interrupting active runs.
+ * @param id - An unfinished requirement.
+ * @param priority - Relative priority to use at the next reservation.
+ */
+@Remote async setPriority(id: RequirementId, priority: Priority): Promise<void>
+
+/** Exclude a requirement from automatic starts and advancement without cancelling its current invocation.
+ * @param id - An unfinished requirement.
+ * @param excluded - True to leave new runs and stage advancement to the owner, false to restore stage policy.
+ */
+@Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void>
+
+/** Replace repository associations before the first claim, or bind a checkout after a repository-free analysis.
+ * @param id - Unfinished requirement.
+ * @param repo - Primary checkout, or null to clear the selection before a claim.
+ * @param relatedRepos - Distinct registered checkouts excluding the primary.
+ * @param directoryName - Directory segment for a managed workspace. Omit it to retain the previous segment if applicable.
+ */
+@Remote async setRepositories( id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, ): Promise<void>
+
+/** Add a subtask and its acceptance criterion.
+ * @param id - Requirement to update.
+ * @param title - Subtask title.
+ * @param criteria - Observable acceptance criterion.
+ */
+@Remote async addCriterion(id: RequirementId, title: string, criteria: string): Promise<void>
+
+/** Block a requirement or clear its blocking reason.
+ * @param id - Requirement to update.
+ * @param reason - Blocking reason, or null to unblock.
+ */
+@Remote async block(id: RequirementId, reason: string | null): Promise<void>
+
+/** Confirm the current stage and advance the requirement.
+ * @param id - Requirement to advance.
+ */
+@Remote async confirm(id: RequirementId): Promise<void>
+
+/** Return a requirement from audit or acceptance to development rework.
+ * @param id - Requirement to return.
+ * @param reason - Changes required before the next audit.
+ */
+@Remote async sendBack(id: RequirementId, reason: string): Promise<void>
+
+/** Create a role function, or append a version to it.
+ * @param template - Role-function identifier.
+ * @param prompt - New prompt text.
+ */
+@Remote async saveTemplate(template: string, prompt: string): Promise<void>
+
+/** Set an automatic stage for every non-excluded requirement on the board.
+ * @param stage - Stage eligible for automatic execution.
+ * @param enabled - Enabling resumes a drained lane. An individual requirement can also enable an undrained stage.
+ */
+@Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>
+
+/** Set automatic execution for one requirement milestone. Audit still requires confirmation.
+ * @param id - Requirement to update.
+ * @param stage - Milestone to configure, including future visits.
+ * @param enabled - Whether this requirement enables the stage independently of its lane.
+ */
+@Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void>
+
+/** Bind a role trigger to a prompt version.
+ * @param stage - Stage whose role is configured.
+ * @param trigger - Trigger to configure.
+ * @param binding - Existing role-function version.
+ */
+@Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>
+
+/** Start an invocation, or retry one using its original prompt version and input.
+ * @param id - Requirement to run.
+ * @param trigger - Stage trigger to invoke.
+ * @param input - Additional input.
+ * @param retryOf - Previous unsuccessful invocation, or null for a new run.
+ */
+@Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void>
+```
+
+Source: [`packages/experimental/requirements-pipeline/src/index.ts`](../../packages/experimental/requirements-pipeline/src/index.ts)
+<!-- END GENERATED cordis-surface -->

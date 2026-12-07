@@ -1,0 +1,84 @@
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import { changeCheckout, checkoutRoot, scan, status } from '../src/git.ts'
+import { stateSchema } from '../src/storage.ts'
+import type { RepositoryId, Requirement, RequirementId } from '../src/types.ts'
+import { advance, initialState, reserve } from '../src/workflow.ts'
+
+it('requires a terminal role result, serializes a checkout, and pins retries across prompt edits', () => {
+  const state = initialState()
+  const repo = randomUUID() as RepositoryId
+  state.repositories.push({ id: repo, path: process.cwd() })
+  const item: Requirement = {
+    id: randomUUID() as RequirementId, title: 'Example', description: 'Example requirement', repo,
+    tasks: [{ title: 'Observe behavior', criteria: 'Behavior is observable' }], stage: 'analysis', visit: 1, block: '', feedback: '', automaticMilestones: [],
+  }
+  state.requirements.push(item)
+  const first = reserve(state, item, 'run', 'Original input', null)
+  expect(() => reserve(state, item, 'run', '', null)).toThrow(/active invocation/)
+  first.run.status = 'failed'
+  expect(() => advance(state, item)).toThrow(/Complete the current stage/)
+  state.templates[0]!.versions.push({ version: 2, prompt: 'Replacement prompt' })
+  state.roles.analysis.calls.run!.version = 2
+  const retried = reserve(state, item, 'run', 'Replacement input', first.run.id)
+  expect(retried.prompt).toBe(first.prompt)
+  expect(retried.run).toMatchObject({ version: 1, input: 'Original input', retryOf: first.run.id })
+  expect(retried.run.sessionId).not.toBe(first.run.sessionId)
+  retried.run.status = 'success'
+  advance(state, item)
+  reserve(state, item, 'chat', 'Compare options', null).run.status = 'success'
+  expect(() => advance(state, item)).toThrow(/Complete the current stage/)
+  reserve(state, item, 'finalize', '', null).run.status = 'success'
+  advance(state, item)
+  expect(item.stage).toBe('development')
+  expect(stateSchema.parse(JSON.parse(JSON.stringify(state)))).toEqual(state)
+  expect(stateSchema.safeParse({ ...state, roles: {} }).success).toBe(false)
+})
+
+it('inherits enabled legacy roles only for requirements without milestone settings', () => {
+  const state = initialState()
+  const legacy = {
+    id: randomUUID() as RequirementId, title: 'Existing requirement', description: '', repo: randomUUID() as RepositoryId,
+    tasks: [], stage: 'analysis', visit: 1, block: '', feedback: '',
+  }
+  const migrated = stateSchema.parse({
+    ...state,
+    roles: {
+      ...state.roles,
+      analysis: { ...state.roles.analysis, auto: true },
+      design: { ...state.roles.design, auto: true },
+      rework: { ...state.roles.rework, auto: true },
+    },
+    requirements: [legacy, { ...legacy, id: randomUUID(), automaticMilestones: [] }],
+  })
+  expect(migrated.requirements.map(item => item.automaticMilestones)).toEqual([['analysis', 'rework'], []])
+  expect(migrated.roles).toEqual(state.roles)
+  expect(stateSchema.parse(migrated)).toEqual(migrated)
+})
+
+it('discovers a checkout and only switches a clean working tree to an existing local branch', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-requirements-pipeline-'))
+  try {
+    const path = join(root, 'checkout')
+    await mkdir(path)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: path, stdio: 'pipe', timeout: 10_000 })
+    git('init', '--initial-branch=main')
+    git('-c', 'user.name=Pipeline test', '-c', 'user.email=pipeline-test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'Initial')
+    git('branch', 'review')
+    const signal = new AbortController().signal
+    expect(await scan(root, signal)).toEqual([await checkoutRoot(path, signal)])
+    expect(await status(path, signal)).toMatchObject({ branch: 'main', branches: ['main', 'review'], changes: [] })
+    await expect(changeCheckout(path, 'missing', signal)).rejects.toMatchObject({ reason: 'invalid' })
+    await changeCheckout(path, 'review', signal)
+    expect((await status(path, signal)).branch).toBe('review')
+    await writeFile(join(path, 'local.txt'), 'local work')
+    await expect(changeCheckout(path, 'main', signal)).rejects.toMatchObject({ reason: 'dirty' })
+    expect((await status(path, signal)).branch).toBe('review')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)

@@ -128,6 +128,68 @@ function tracks(frame: HTMLElement): number[] {
   return [Number(match[1]), rightbar]
 }
 
+describe('wide main panels', () => {
+  const panelId = 'wide-panel' as MainPanelId
+
+  it('fills the frame while preserving columns, preferences, and the shell seats', () => {
+    const { frame, instance, getByTestId } = mountFrame()
+    act(() => {
+      instance.actions.setSidebar(360)
+      instance.actions.openRightbar(true, false)
+      instance.actions.setRightbar(560)
+      instance.actions.setWidePanel(panelId, true)
+    })
+    const sidebar = getByTestId('sidebar-content')
+    const rightbar = getByTestId('rightbar-content')
+    const bottom = getByTestId('shell.bottom-content')
+    const overlay = getByTestId('shell.overlay-content')
+    expect(tracks(frame)).toEqual([360, 560])
+
+    act(() => { instance.actions.selectPanel(panelId) })
+    expect(getByTestId('main-content').dataset.entryKey).toBe(panelId)
+    expect(tracks(frame)).toEqual([0, 0])
+    expect(sidebar.closest('[hidden]')).not.toBeNull()
+    expect(rightbar.closest('[hidden]')).not.toBeNull()
+    expect(frame.querySelector('[data-side]')).toBeNull()
+    expect(getByTestId('shell.bottom-content')).toBe(bottom)
+    expect(getByTestId('shell.overlay-content')).toBe(overlay)
+    act(() => { instance.actions.toggleSidebar() })
+
+    act(() => { instance.actions.selectPanel(null) })
+    expect(getByTestId('main-content').dataset.entryKey).toBe('conversation')
+    expect(tracks(frame)).toEqual([360, 560])
+    expect(getByTestId('sidebar-content')).toBe(sidebar)
+    expect(getByTestId('rightbar-content')).toBe(rightbar)
+    expect(sidebar.closest('[hidden]')).toBeNull()
+    expect(rightbar.closest('[hidden]')).toBeNull()
+  })
+
+  it('releases the mobile drawer modal and restores its previous expansion on return', () => {
+    frameWidth = 390
+    const { frame, instance, getByTestId, sidebarOwner } = mountFrame()
+    act(() => {
+      instance.actions.toggleSidebar()
+      instance.actions.setWidePanel(panelId, true)
+    })
+    const main = getByTestId('main-content')
+    expect(main.closest('[inert]')).not.toBeNull()
+    expect(sidebarOwner().collapsed).toBe(false)
+
+    act(() => { instance.actions.selectPanel(panelId) })
+    expect(frame.querySelector('[data-shell-leading]')).toBeNull()
+    expect(frame.querySelector('[data-sidebar-mask]')).toBeNull()
+    expect(main.closest('[inert]')).toBeNull()
+    expect(sidebarOwner().collapsed).toBe(true)
+    expect(tracks(frame)).toEqual([0, 0])
+
+    act(() => { instance.actions.selectPanel(null) })
+    expect(frame.querySelector('[data-shell-leading]')).not.toBeNull()
+    expect(frame.querySelector('[data-sidebar-mask]')).not.toBeNull()
+    expect(main.closest('[inert]')).not.toBeNull()
+    expect(sidebarOwner().collapsed).toBe(false)
+  })
+})
+
 function handleFor(frame: HTMLElement, side: 'sidebar' | 'rightbar'): HTMLElement {
   const handle = frame.querySelector<HTMLElement>(`[data-side="${side}"]`)
   if (handle === null) throw new Error(`missing ${side} resize handle`)

@@ -1,0 +1,241 @@
+import { randomUUID } from 'node:crypto'
+import { Context } from '@deepseek-ai/cordis'
+import Storage from '@deepseek-ai/dsh-storage'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
+import { executeRole } from '../src/execute.ts'
+import RequirementsPipeline from '../src/index.ts'
+import { addScheduleRule, applyDueSchedules } from '../src/schedule.ts'
+import { stateSchema } from '../src/storage.ts'
+import type { PipelineScheduleRequest, PipelineState, RepositoryId, Requirement, RequirementId } from '../src/types.ts'
+import { initialState, nextAutomatic, queueInitialAnalysisRetry, reserve } from '../src/workflow.ts'
+
+vi.mock('../src/execute.ts', () => ({ executeRole: vi.fn() }))
+
+const unitName = 'requirements_pipeline'
+const clock = Date.parse('2026-12-04T05:59:30Z')
+const daily: PipelineScheduleRequest = { stage: 'analysis', action: 'start', frequency: 'daily', time: '06:00', timeZone: 'UTC' }
+const once: PipelineScheduleRequest = { ...daily, frequency: 'once', date: '2026-12-04' }
+const success = { status: 'success', outcome: 'completed', result: 'Analysis complete' } as const
+const cleanup: (() => Promise<unknown>)[] = []
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(clock)
+  vi.mocked(executeRole).mockResolvedValue(success)
+})
+
+afterEach(async () => {
+  try {
+    for (const close of cleanup.splice(0).reverse()) await close()
+  } finally {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.mocked(executeRole).mockReset()
+  }
+})
+
+async function mount(pool = new MemoryMediaPool()) {
+  const ctx = new Context()
+  cleanup.push(() => ctx.fiber.dispose())
+  await ctx.plugin(Storage)
+  const backend = new MemoryStorageBackend(pool)
+  const unregister = ctx.storage.backend.register('json', backend)
+  cleanup.push(async () => { unregister(); await backend.close() })
+  const fiber = await ctx.plugin({ inject: ['storage'], apply: (owner) => { new RequirementsPipeline(owner) } })
+  cleanup.push(() => fiber.dispose())
+  return { ctx, service: ctx.requirementsPipeline, close: () => fiber.dispose(), pool }
+}
+
+function addRequirement(state: PipelineState, settings: Partial<Requirement> = {}): Requirement {
+  const repo = randomUUID() as RepositoryId
+  state.repositories.push({ id: repo, path: process.cwd() })
+  const item: Requirement = {
+    id: randomUUID() as RequirementId, repo, stage: 'analysis', automaticMilestones: [], visit: 1,
+    title: 'Analyze requirement', description: '', tasks: [{ title: 'Find behavior', criteria: 'Document behavior' }], block: '', feedback: '',
+    ...settings,
+  }
+  state.requirements.push(item)
+  return item
+}
+
+function queueInitial(state: PipelineState): Requirement {
+  return addRequirement(state, {
+    analysis: { status: 'queued', workspace: { kind: 'repository', path: process.cwd(), repositories: [process.cwd()] } },
+  })
+}
+
+async function poolWithState(state: PipelineState): Promise<MemoryMediaPool> {
+  const pool = new MemoryMediaPool()
+  const backend = new MemoryStorageBackend(pool)
+  const unit = await backend.kv.open({ name: unitName, version: 1, tables: [], hasGlobal: true })
+  await unit.setGlobal(state)
+  await unit.close()
+  await backend.close()
+  return pool
+}
+
+it('commits simultaneous daily start and once drain before dispatch and consumes the one-time rule', async () => {
+  const state = initialState()
+  addRequirement(state)
+  const { service, pool } = await mount(await poolWithState(state))
+  await service.addSchedule({ ...once, action: 'drain' })
+  await service.addSchedule(daily)
+  await vi.advanceTimersByTimeAsync(30_000)
+  const drained = await service.snapshot()
+  expect(drained).toMatchObject({
+    stageAutomation: ['analysis'], drainedStages: ['analysis'], runs: [],
+    schedules: [{ ...daily, nextAt: Date.parse('2026-12-05T06:00:00Z') }],
+  })
+  expect(drained.schedules).toHaveLength(1)
+  expect(executeRole).not.toHaveBeenCalled()
+  expect(pool.media.get(unitName)?.global).toEqual(drained)
+  vi.setSystemTime(new Date('2026-12-05T05:59:00Z'))
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(await service.snapshot()).toMatchObject({ drainedStages: [], runs: [{ stage: 'analysis', status: 'success' }] })
+})
+
+it('reopens future rules, records missed one-time actions, and drops elapsed daily occurrences', async () => {
+  const { service, close, pool } = await mount()
+  await service.addSchedule(once)
+  await service.addSchedule({ ...daily, stage: 'development' })
+  await service.addSchedule({ ...once, stage: 'audit', time: '06:02' })
+  const before = await service.snapshot()
+  await vi.advanceTimersByTimeAsync(0)
+  await close()
+  expect(vi.getTimerCount()).toBe(0)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(pool.media.get(unitName)?.global).toEqual(before)
+  const restarted = await mount(pool)
+  const resumed = await restarted.service.snapshot()
+  expect(resumed).toEqual({
+    ...before, revision: before.revision + 1,
+    schedules: [
+      { ...before.schedules?.[0], nextAt: null, status: 'missed' },
+      { ...before.schedules?.[1], nextAt: Date.parse('2026-12-05T06:00:00Z') },
+      before.schedules?.[2],
+    ],
+  })
+  expect(pool.media.get(unitName)?.global).toEqual(resumed)
+  await vi.advanceTimersByTimeAsync(90_000)
+  expect(await restarted.service.snapshot()).toMatchObject({ stageAutomation: ['audit'] })
+  await restarted.service.removeSchedule(resumed.schedules![0]!.id)
+  expect((await restarted.service.snapshot()).schedules).toHaveLength(1)
+})
+
+it('lets reserved automatic work advance and manual work run while an analysis stage drains', async () => {
+  const state = initialState()
+  state.stageAutomation = ['analysis']
+  const active = addRequirement(state)
+  const waiting = addRequirement(state, { automaticMilestones: ['analysis'], block: 'Waiting for approval' })
+  const settle = Promise.withResolvers<typeof success>()
+  const entered = Promise.withResolvers<undefined>()
+  vi.mocked(executeRole).mockImplementationOnce(async () => { entered.resolve(undefined); return settle.promise })
+  const { service } = await mount(await poolWithState(state))
+  try {
+    await entered.promise
+    await service.addSchedule({ ...once, action: 'drain' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await service.block(waiting.id, null)
+    expect((await service.snapshot()).runs).toMatchObject([{ item: active.id, status: 'running' }])
+    expect(vi.mocked(executeRole).mock.calls[0]?.[6].aborted).toBe(false)
+    settle.resolve(success)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await service.snapshot()).toMatchObject({ requirements: [{ stage: 'design' }, { stage: 'analysis' }] })
+    await service.invoke(waiting.id, 'run', 'Manual analysis', null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await service.snapshot()).runs).toMatchObject([
+      { item: active.id, status: 'success' }, { item: waiting.id, input: 'Manual analysis', status: 'success' },
+    ])
+  } finally {
+    settle.resolve(success)
+  }
+})
+
+it('holds unclaimed initial analysis and admits both manual initial claims and requested retries', () => {
+  const state = initialState()
+  state.drainedStages = ['analysis']
+  const waiting = queueInitial(state)
+  expect(nextAutomatic(state)).toBeUndefined()
+  const attempt = reserve(state, waiting, 'run', '', null).run
+  expect(attempt.initialAnalysis).toBe(true)
+  attempt.status = 'failed'
+  attempt.ended = clock
+  waiting.analysis!.status = 'failed'
+  queueInitialAnalysisRetry(state, waiting, 'run', attempt.id)
+  expect(() => reserve(state, waiting, 'run', '', null)).toThrow('already queued')
+  expect(nextAutomatic(state)).toBe(waiting)
+  const retry = reserve(state, waiting, 'run', '', attempt.id, true).run
+  expect(retry).toMatchObject({ sessionId: attempt.sessionId, retryOf: attempt.id })
+})
+
+it('applies DST gaps and overlaps consistently using the rule zone', () => {
+  const state = initialState()
+  const eastern = { ...daily, timeZone: 'America/New_York' }
+  const beforeGap = Date.parse('2026-03-07T09:00:00Z')
+  expect(() => {
+    addScheduleRule(state, { ...eastern, frequency: 'once', date: '2026-03-08', time: '02:30' }, beforeGap)
+  }).toThrow('exists')
+  addScheduleRule(state, { ...eastern, time: '02:30' }, beforeGap)
+  expect(state.schedules?.[0]?.nextAt).toBe(Date.parse('2026-03-09T06:30:00Z'))
+  addScheduleRule(state, { ...eastern, time: '01:30' }, Date.parse('2026-11-01T00:00:00Z'))
+  const first = Date.parse('2026-11-01T05:30:00Z')
+  expect(state.schedules?.[1]?.nextAt).toBe(first)
+  expect(applyDueSchedules(state, first)).toBe(true)
+  expect(state.schedules?.[1]?.nextAt).toBe(Date.parse('2026-11-02T06:30:00Z'))
+  expect(applyDueSchedules(state, Date.parse('2026-11-01T06:30:00Z'))).toBe(false)
+  expect(stateSchema.parse(state)).toEqual(state)
+})
+
+it('validates rule limits, duplicates and consistency without committing invalid edits', async () => {
+  const { service } = await mount()
+  const invalid = { code: 'requirementsPipeline/refused', details: { reason: 'invalid' } }
+  const missing = { code: 'requirementsPipeline/refused', details: { reason: 'missing' } }
+  await service.addSchedule(daily)
+  const before = await service.snapshot()
+  await expect(service.addSchedule({ ...daily, timeZone: 'Etc/UTC' })).rejects.toMatchObject(invalid)
+  await expect(service.addSchedule({ ...daily, timeZone: '+08:00' })).rejects.toMatchObject(invalid)
+  await expect(service.addSchedule({ ...daily, timeZone: 'Mars/Olympus' })).rejects.toMatchObject(invalid)
+  await expect(service.addSchedule({ ...daily, time: '24:00' })).rejects.toMatchObject(invalid)
+  await expect(service.addSchedule({ ...daily, date: '2026-12-04' })).rejects.toMatchObject(invalid)
+  await expect(service.addSchedule({ ...once, time: '05:59' })).rejects.toMatchObject(invalid)
+  await expect(service.addSchedule({ ...once, date: '2026-12-32' })).rejects.toMatchObject(invalid)
+  await expect(service.addSchedule({ ...once, date: '2028-12-04' })).rejects.toMatchObject(invalid)
+  await expect(service.removeSchedule('invalid id')).rejects.toMatchObject(invalid)
+  await expect(service.removeSchedule(randomUUID())).rejects.toMatchObject(missing)
+  expect(await service.snapshot()).toEqual(before)
+  const rule = before.schedules![0]!
+  const invalidRecords = [
+    [rule, rule], [{ ...rule, nextAt: rule.nextAt! + 60_000 }], [{ ...rule, status: 'missed', nextAt: null }],
+    [{ ...rule, time: '25:99' }], [{ ...rule, frequency: 'once', date: '2026-12-32' }],
+  ]
+  for (const schedules of invalidRecords) {
+    expect(stateSchema.safeParse({ ...before, schedules }).success).toBe(false)
+  }
+  const full = { ...before, schedules: Array.from({ length: 100 }, (_, index) => ({
+    ...rule, id: randomUUID(), time: `${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}`,
+    nextAt: Date.parse('2026-12-05T00:00:00Z') + index * 60_000,
+  })) }
+  expect(stateSchema.safeParse(full).success).toBe(true)
+  expect(() => { addScheduleRule(full, once, clock) }).toThrow('100 rules')
+  expect(stateSchema.safeParse({ ...full, schedules: [...full.schedules, rule] }).success).toBe(false)
+  await service.removeSchedule(rule.id)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(await service.snapshot()).toMatchObject({ schedules: [] })
+  expect((await service.snapshot()).stageAutomation).toBeUndefined()
+})
+
+it('stops dispatch if committing the due action fails', async () => {
+  const state = initialState()
+  addRequirement(state)
+  const { ctx, service, pool } = await mount(await poolWithState(state))
+  const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+  await service.addSchedule(once)
+  const before = await service.snapshot()
+  pool.failNextWrites = 1
+  await vi.advanceTimersByTimeAsync(30_000)
+  await expect(service.snapshot()).rejects.toMatchObject({ code: 'requirementsPipeline/refused', details: { reason: 'storage' } })
+  expect(executeRole).not.toHaveBeenCalled()
+  expect(pool.media.get(unitName)?.global).toEqual(before)
+  expect(error).toHaveBeenCalledWith('requirements-pipeline: storage commit failed', expect.any(Error))
+})

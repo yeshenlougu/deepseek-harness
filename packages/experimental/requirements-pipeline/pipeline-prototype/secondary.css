@@ -1,0 +1,204 @@
+.secondary-page {
+  display: grid;
+  gap: 16px;
+  max-width: 1440px;
+  margin-inline: auto;
+}
+
+.secondary-heading,
+.secondary-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.secondary-heading {
+  padding-block: 2px 4px;
+}
+
+.secondary-heading h1 {
+  margin: 0 0 3px;
+  font-size: 24px;
+}
+
+.secondary-heading p,
+.secondary-section-heading p {
+  margin: 0;
+}
+
+.secondary-panel {
+  min-width: 0;
+  padding: 16px;
+}
+
+.secondary-section-heading {
+  margin-bottom: 12px;
+}
+
+.secondary-section-heading h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.phase-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.phase-total {
+  min-width: 0;
+  padding: 10px 12px;
+  border-top: 3px solid var(--stage-color);
+  border-radius: 7px;
+  background: var(--card);
+}
+
+.phase-total dt { color: var(--muted); }
+.phase-total dd {
+  margin: 2px 0 0;
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.phase-analysis { --stage-color: #64748b; }
+.phase-design { --stage-color: #8654e8; }
+.phase-development { --stage-color: #615df0; }
+.phase-rework { --stage-color: #ef4756; }
+.phase-audit { --stage-color: #eea118; }
+.phase-acceptance { --stage-color: #f48037; }
+.phase-done { --stage-color: #1fa956; }
+
+.detail-list {
+  display: grid;
+  gap: 6px;
+}
+
+.detail-list details {
+  min-width: 0;
+  border-radius: 7px;
+  background: var(--card);
+}
+
+.secondary-page summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.record-summary,
+.binding-summary {
+  display: grid;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  list-style: none;
+}
+
+.record-summary { grid-template-columns: minmax(0, 1fr) 8ch 12ch 6px; }
+.binding-summary { grid-template-columns: minmax(0, 17ch) minmax(0, 1fr) 5ch 6px; }
+
+.record-summary::-webkit-details-marker,
+.binding-summary::-webkit-details-marker {
+  display: none;
+}
+
+.record-summary::after,
+.binding-summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+  color: var(--muted);
+}
+
+details[open] > .record-summary::after,
+details[open] > .binding-summary::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+
+@media (hover: hover) {
+  .secondary-page summary:hover { color: var(--accent-ink); }
+}
+
+.record-title { font-weight: 500; }
+.record-subtitle {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.record-summary time { font-variant-numeric: tabular-nums; }
+
+.secondary-tag {
+  justify-self: start;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 2px 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.secondary-tag[data-tone='active'] { color: var(--accent-ink); }
+.secondary-tag[data-tone='success'] { color: var(--green); }
+.secondary-tag[data-tone='warning'] { color: var(--amber); }
+
+.detail-body {
+  display: grid;
+  gap: 10px;
+  margin-inline: 12px;
+  padding-block: 10px 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.detail-body p { margin: 0; }
+
+.secondary-meta {
+  display: grid;
+  gap: 6px 20px;
+  margin: 0;
+}
+
+.detail-body .secondary-meta {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), max-content));
+}
+
+.secondary-meta > div {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+}
+
+.secondary-meta dt { color: var(--muted); }
+.secondary-meta dd { margin: 0; overflow-wrap: anywhere; }
+
+.prompt-versions { margin: 0; }
+.prompt-versions > div + div { margin-top: 8px; }
+.prompt-versions dt { color: var(--muted); }
+.prompt-versions dd { margin: 3px 0 0; }
+.secondary-footnote { margin: 12px 0 0; }
+
+@media (max-width: 540px) {
+  .secondary-panel { padding: 12px; }
+  .record-summary,
+  .binding-summary { column-gap: 8px; }
+  .record-summary { grid-template-columns: minmax(0, 1fr) auto 6px; }
+  .record-summary time { grid-column: 1; grid-row: 2; }
+  .record-summary::after { grid-column: 3; grid-row: 1; }
+  .binding-summary { grid-template-columns: minmax(0, 1fr) auto 6px; }
+  .binding-summary code { grid-column: 1; grid-row: 2; }
+  .binding-summary::after { grid-column: 3; grid-row: 1; }
+}

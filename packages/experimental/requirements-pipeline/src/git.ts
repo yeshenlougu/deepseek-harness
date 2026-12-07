@@ -1,0 +1,116 @@
+/** Local checkout discovery and explicitly requested Git operations. */
+import { execFile } from 'node:child_process'
+import { readdir, realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative } from 'node:path'
+import { promisify } from 'node:util'
+import type { RepositoryStatus } from './types.ts'
+import { PipelineError, requireCondition } from './workflow.ts'
+
+const execute = promisify(execFile)
+
+async function git(cwd: string, args: string[], signal: AbortSignal): Promise<string> {
+  try {
+    const { stdout } = await execute('git', [
+      '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.ext.allow=never', ...args,
+    ], { cwd, signal, timeout: 45_000, maxBuffer: 1024 * 1024, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' } })
+    return stdout.trimEnd()
+  } catch (cause) {
+    signal.throwIfAborted()
+    throw new PipelineError('checkout', `Git ${args[0]} failed. Inspect the checkout and refresh its status.`, { cause })
+  }
+}
+
+/** Resolve a registered working tree without accepting a directory inside another checkout.
+ * @param path - Absolute checkout path.
+ * @param signal - Operation cancellation.
+ * @returns Canonical working tree root.
+ */
+export async function checkoutRoot(path: string, signal: AbortSignal): Promise<string> {
+  requireCondition(isAbsolute(path), 'invalid', 'Enter an absolute directory path.')
+  try {
+    const root = await realpath(path)
+    requireCondition(relative(root, await git(root, ['rev-parse', '--show-toplevel'], signal)) === '', 'checkout', 'Select a Git working tree root.')
+    return root
+  } catch (cause) {
+    signal.throwIfAborted()
+    if (cause instanceof PipelineError) throw cause
+    throw new PipelineError('checkout', 'The checkout is inaccessible.', { cause })
+  }
+}
+
+/** Discover working trees below a directory, without following directory symlinks.
+ * @param path - Absolute directory to search.
+ * @param signal - Operation cancellation.
+ * @returns Canonical checkout paths.
+ */
+export async function scan(path: string, signal: AbortSignal): Promise<string[]> {
+  requireCondition(isAbsolute(path), 'invalid', 'Enter an absolute directory path.')
+  try {
+    const pending = [await realpath(path)]
+    const roots: string[] = []
+    for (let count = 0; pending.length; count++) {
+      signal.throwIfAborted()
+      requireCondition(count < 15_000, 'scan', 'Select a narrower directory to scan.')
+      const dir = pending.pop()
+      if (dir === undefined) break
+      const entries = await readdir(dir, { withFileTypes: true })
+      if (entries.some(entry => entry.name === '.git' && (entry.isFile() || entry.isDirectory()))) {
+        roots.push(await checkoutRoot(dir, signal))
+        continue
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules') pending.push(join(dir, entry.name))
+      }
+    }
+    return roots.sort()
+  } catch (cause) {
+    signal.throwIfAborted()
+    if (cause instanceof PipelineError) throw cause
+    throw new PipelineError('scan', 'The selected directory could not be scanned.', { cause })
+  }
+}
+
+/** Read branch, worktree changes, and upstream divergence.
+ * @param path - Registered checkout.
+ * @param signal - Operation cancellation.
+ * @returns Current Git status based on local refs.
+ */
+export async function status(path: string, signal: AbortSignal): Promise<RepositoryStatus> {
+  const root = await checkoutRoot(path, signal)
+  const porcelain = await git(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=normal'], signal)
+  const lines = porcelain.split('\n')
+  const branch = lines.find(line => line.startsWith('# branch.head '))?.slice(14) ?? ''
+  const upstream = lines.find(line => line.startsWith('# branch.upstream '))?.slice(18) ?? ''
+  const divergence = /^# branch\.ab \+(\d+) -(\d+)$/mu.exec(porcelain)
+  const branches = await git(root, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], signal)
+  return {
+    branch: branch === '(detached)' ? '' : branch, branches: branches.split(/\r?\n/u).filter(Boolean), upstream,
+    changes: lines.filter(line => !line.startsWith('# ') && line !== ''), ahead: Number(divergence?.[1] ?? 0), behind: Number(divergence?.[2] ?? 0),
+  }
+}
+
+/** Refresh remote-tracking refs without merging.
+ * @param path - Registered checkout.
+ * @param signal - Operation cancellation.
+ */
+export async function fetchUpstream(path: string, signal: AbortSignal): Promise<void> {
+  await git(await checkoutRoot(path, signal), ['fetch', '--no-recurse-submodules'], signal)
+}
+
+/** Update a clean checkout by fast-forward only, or switch to an existing local branch.
+ * @param path - Registered checkout.
+ * @param branch - Local branch to switch to, or null to update the current branch.
+ * @param signal - Operation cancellation.
+ */
+export async function changeCheckout(path: string, branch: string | null, signal: AbortSignal): Promise<void> {
+  const current = await status(path, signal)
+  requireCondition(!current.changes.length, 'dirty', 'Commit or stash checkout changes before switching or updating.')
+  if (branch === null) {
+    requireCondition(current.branch && current.upstream, 'upstream', 'The current branch needs an upstream.')
+    await git(path, ['pull', '--ff-only', '--no-recurse-submodules'], signal)
+  } else {
+    requireCondition(current.branches.includes(branch), 'invalid', 'Select an existing local branch.')
+    await git(path, ['switch', '--no-guess', '--', branch], signal)
+  }
+}

@@ -2,13 +2,16 @@
 // managed scaffold profile: installed bundles, their rows, and bundle enablement. Zero
 // model calls: everything is client state, seeded Session state, profile files, and the settings
 // document, so there is no fixture and a stray stream would fail loud on the open llm seam.
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { FiberState } from '@deepseek-ai/cordis'
 import { readProfileManifest } from '@deepseek-ai/dsh-app-boot'
+import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { HIDDEN_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished, vi } from 'vitest'
 import { join } from 'node:path'
@@ -34,6 +37,23 @@ const { version: badgeVersion } = JSON.parse(await readFile(
 const MODE = webSnapshotMode()
 /** The profile manifest's bundles as the scaffold initializes them. */
 const SCAFFOLD_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', SCAFFOLD_DEFAULTS_BUNDLE]
+const REQUIREMENTS_PIPELINE = '@deepseek-ai/dsh-requirements-pipeline'
+
+class MilestoneAdapter extends LlmAdapter {
+  readonly inputs: string[] = []
+
+  override async *stream({ messages }: GenerateOptions): AsyncIterable<StreamChunk> {
+    for (const message of messages) {
+      if (message.role !== 'user') continue
+      for (const block of message.content) if (block.type === 'text') this.inputs.push(block.text)
+    }
+    const text = 'The quarterly report can be implemented as a CSV export.'
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
 
 describe('web e2e: plugin manager', () => {
   let scaffold: WebScaffold
@@ -889,6 +909,7 @@ describe('web e2e: plugin manager', () => {
       ['@deepseek-ai/dsh-experimental-session-titles-bundle', 1],
       ['@deepseek-ai/dsh-experimental-badge-skill-bundle', 1],
       ['@deepseek-ai/dsh-deepseek-chat-import', 1],
+      [REQUIREMENTS_PIPELINE, 1],
       ['@deepseek-ai/dsh-subagent-codex', 0],
       ['@deepseek-ai/dsh-subagent-claude-code', 0],
     ])
@@ -1671,9 +1692,376 @@ describe('web e2e: plugin manager', () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'manager.expected.md', 'terminal.expected.md', 'live-enabled.expected.md', 'missing-bundle.expected.md', 'exports.expected.md', 'exports-en.expected.md', 'icons.expected.md', 'loading.expected.md', 'refresh.expected.md',
       'ime-enter.expected.md', 'header-responsive.expected.md', 'header-natural-motion.expected.md', 'preview.expected.md',
-      'touch-tooltips.expected.md', 'forge-preview.expected.md', 'timeline-tracking.expected.md',
+      'touch-tooltips.expected.md', 'forge-preview.expected.md', 'timeline-tracking.expected.md', 'requirements-detail.expected.md',
     ])
   })
+})
+
+
+it('keeps sidebar navigation beside the requirements pipeline', async () => {
+  const scaffold = await launchWebScaffold({ profile: { packages: [], bundles: [REQUIREMENTS_PIPELINE] } })
+  let browser: Browser | undefined
+  try {
+    browser = await chromium.launch()
+    const page = await newEnglishPage(browser)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    const sidebar = page.getByRole('navigation', { name: 'Global panels', exact: true })
+    await sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
+    const panel = page.locator('[data-global-panel]').getByRole('main')
+    await panel.getByRole('heading', { name: 'Pipeline Manager', exact: true }).waitFor()
+    await panel.getByRole('searchbox', { name: 'Search requirements', exact: true }).waitFor({ timeout: 10_000 })
+    await sidebar.waitFor({ state: 'visible' })
+    const navigation = await sidebar.boundingBox()
+    const content = await panel.boundingBox()
+    expect(navigation).not.toBeNull()
+    expect(content).not.toBeNull()
+    if (!navigation || !content) throw new Error('The pipeline and sidebar must both have layout boxes')
+    expect(navigation.x + navigation.width).toBeLessThanOrEqual(content.x)
+    await sidebar.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await page.locator('[data-plugin-panel]').waitFor()
+  } finally {
+    try { await browser?.close() } finally { await scaffold.close() }
+  }
+})
+
+it('manages requirement stage schedules through the board and lane clocks', async () => {
+  const scaffold = await launchWebScaffold({ profile: { packages: [], bundles: [REQUIREMENTS_PIPELINE] } })
+  let browser: Browser | undefined
+  try {
+    browser = await chromium.launch()
+    const page = await newEnglishPage(browser)
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    const openBoard = () => page.getByRole('navigation', { name: 'Global panels', exact: true })
+      .getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Scheduled rules', exact: true })
+    const filter = dialog.getByRole('combobox', { name: 'Filter by stage', exact: true })
+    await openBoard()
+    await page.getByRole('button', { name: 'Schedule', exact: true }).click()
+    expect(await filter.inputValue()).toBe('all')
+    await dialog.getByText('No scheduled rules', { exact: true }).waitFor()
+    expect(await dialog.getByLabel('Run time', { exact: true }).inputValue()).toBe('21:00')
+    await dialog.getByRole('radio', { name: 'Drain', exact: true }).check()
+    expect(await dialog.getByLabel('Run time', { exact: true }).inputValue()).toBe('06:00')
+    await dialog.getByRole('button', { name: 'Add rule', exact: true }).click()
+    await dialog.getByText('Technical analysis · Drain', { exact: true }).waitFor()
+    await page.reload({ waitUntil: 'load' })
+    await openBoard()
+    await page.getByRole('button', { name: 'Schedule Technical analysis', exact: true }).click()
+    expect(await filter.inputValue()).toBe('analysis')
+    await dialog.getByText('Technical analysis · Drain', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: /^Remove Technical analysis/u }).click()
+    await dialog.getByText('No scheduled rules for this stage', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.getByRole('button', { name: 'Schedule Design', exact: true }).click()
+    expect(await filter.inputValue()).toBe('design')
+    expect(await dialog.getByRole('button', { name: 'Add rule', exact: true }).isDisabled()).toBe(true)
+  } finally {
+    try { await browser?.close() } finally { await scaffold.close() }
+  }
+})
+
+it('edits and simulates the settings workflow inside the central pane', async () => {
+  const scaffold = await launchWebScaffold({ profile: { packages: [], bundles: [REQUIREMENTS_PIPELINE] } })
+  let browser: Browser | undefined
+  try {
+    browser = await chromium.launch()
+    const page = await newEnglishPage(browser)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    const sidebar = page.getByRole('navigation', { name: 'Global panels', exact: true })
+    const entry = sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true })
+    const openSettings = async () => {
+      await entry.click()
+      await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+      await page.getByRole('heading', { name: 'Milestone workflow', exact: true }).waitFor()
+    }
+    await openSettings()
+    const canvas = page.getByRole('region', { name: 'Milestone canvas', exact: true })
+    const defaults = page.getByRole('form', { name: 'Defaults for new requirements', exact: true })
+    const concurrence = page.getByRole('form', { name: 'Auto-run concurrency', exact: true })
+    const previewBox = await canvas.boundingBox()
+    const defaultsBox = await defaults.boundingBox()
+    expect(previewBox?.x).toBeLessThan(defaultsBox?.x ?? 0)
+    await concurrence.getByRole('button', { name: 'Increase Analyst', exact: true }).click()
+    expect(await concurrence.getByRole('spinbutton', { name: 'Analyst', exact: true }).inputValue()).toBe('3')
+    await page.getByRole('button', { name: 'Expand canvas', exact: true }).click()
+    await canvas.waitFor()
+    await defaults.waitFor({ state: 'hidden' })
+    await sidebar.waitFor({ state: 'visible' })
+    const left = await sidebar.boundingBox()
+    const expanded = await canvas.boundingBox()
+    const main = await page.locator('[data-global-panel]').boundingBox()
+    if (!left || !expanded || !main || !previewBox) throw new Error('The canvas and sidebar must have layout boxes')
+    expect(left.x + left.width).toBeLessThanOrEqual(expanded.x)
+    expect(expanded.x + expanded.width).toBeLessThanOrEqual(main.x + main.width)
+    expect(expanded.width).toBeGreaterThan(previewBox.width)
+    await page.getByRole('button', { name: 'Fit diagram', exact: true }).click()
+    await page.getByRole('button', { name: 'Edit workflow', exact: true }).click()
+    await page.getByRole('button', { name: 'Finish editing', exact: true }).waitFor({ timeout: 5_000 })
+    const port = await canvas.locator('[data-source-node="analysis"][data-workflow-port="return"]').boundingBox()
+    const target = await canvas.locator('[data-workflow-node="rework"]').boundingBox()
+    if (!port || !target) throw new Error('The connection port and target must be visible')
+    await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 })
+    await page.mouse.up()
+    expect(await page.getByRole('combobox', { name: /^On return, go to/u }).inputValue()).toBe('rework')
+    await page.getByRole('combobox', { name: /^On return, go to/u }).selectOption('')
+    await page.getByLabel('Name', { exact: true }).fill('Initial investigation')
+    await page.getByRole('button', { name: 'Save workflow', exact: true }).click()
+    await page.getByText('Workflow saved', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Run simulation', exact: true }).click()
+    await page.getByText('Current node: Initial investigation', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Pass', exact: true }).click()
+    await page.getByText('Current node: Design', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Exit simulation', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Edit workflow', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await defaults.waitFor({ state: 'visible' })
+    expect(await concurrence.getByRole('spinbutton', { name: 'Analyst', exact: true }).inputValue()).toBe('3')
+    await page.reload({ waitUntil: 'load' })
+    await openSettings()
+    await canvas.locator('[data-workflow-node="analysis"]').getByText('Initial investigation', { exact: true }).waitFor()
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await concurrence.waitFor()
+    await expect.poll(async () => {
+      const narrowCanvas = await canvas.boundingBox()
+      const narrowDefaults = await defaults.boundingBox()
+      return !!narrowCanvas && !!narrowDefaults && narrowDefaults.y >= narrowCanvas.y + narrowCanvas.height
+    }).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  } finally {
+    try { await browser?.close() } finally { await scaffold.close() }
+  }
+})
+
+it('opens the requirements pipeline from Experimental plugins and unloads the board when disabled', async () => {
+  const scaffold = await launchWebScaffold()
+  const browserPromise = chromium.launch()
+  onTestFinished(async () => {
+    try {
+      await (await browserPromise).close()
+    } finally {
+      await scaffold.close()
+    }
+  })
+  const browser = await browserPromise
+  const plugins = await newEnglishPage(browser)
+  const pipeline = await newEnglishPage(browser)
+  const managerConsole = watchConsole(plugins)
+  const pipelineConsole = watchConsole(pipeline)
+  onTestFailed(async () => {
+    await saveFailureShot(plugins, 'web-e2e-requirements-pipeline-switch')
+    await saveFailureShot(pipeline, 'web-e2e-requirements-pipeline-board')
+  })
+  await Promise.all([
+    plugins.goto(scaffold.authenticatedUrl, { waitUntil: 'load' }),
+    pipeline.goto(scaffold.authenticatedUrl, { waitUntil: 'load' }),
+  ])
+
+  const panel = plugins.locator('[data-plugin-panel]')
+  const card = `[data-plugin-package="${REQUIREMENTS_PIPELINE}"]`
+  const more = panel.getByRole('button', { name: 'More', exact: true })
+  const sidebar = pipeline.getByRole('navigation', { name: 'Global panels', exact: true })
+  const entry = sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true })
+  const board = pipeline.getByRole('heading', { name: 'Pipeline Manager', level: 1, exact: true })
+  const boardTab = pipeline.getByRole('tab', { name: 'Board', exact: true })
+  const boardPanel = pipeline.getByRole('tabpanel', { name: 'Board', exact: true })
+  const stages = boardPanel.getByRole('navigation', { name: 'Stage', exact: true })
+  const manifest = () => readProfileManifest('dsh', join(scaffold.harnessHome, 'profiles', 'scaffold'))
+  const initialProfile = manifest()
+  const active = () => [...scaffold.ctx.loader.entries()].some(entry =>
+    entry.options.id === 'requirements-pipeline' && entry.fiber?.state === FiberState.ACTIVE)
+
+  await sidebar.waitFor()
+  await plugins.getByRole('navigation', { name: 'Global panels', exact: true })
+    .getByRole('button', { name: 'Plugins', exact: true }).click()
+  await more.waitFor()
+  expect(await panel.locator(card).count()).toBe(0)
+  expect(await entry.count()).toBe(0)
+  expect(active()).toBe(false)
+  expect(initialProfile.dsh?.profile?.bundles).not.toContain(REQUIREMENTS_PIPELINE)
+
+  await more.click()
+  await panel.getByRole('heading', { name: 'Experimental plugins', level: 1, exact: true }).waitFor()
+  const experimental = panel.locator(`[data-plugin-group="more"] ${card}`)
+  const toggle = experimental.getByRole('switch', { name: 'Enable Requirements pipeline', exact: true })
+  await toggle.waitFor()
+  expect(await experimental.getByText('Experimental', { exact: true }).count()).toBe(1)
+  expect(await toggle.getAttribute('aria-checked')).toBe('false')
+
+  await toggle.click()
+  await toggle.and(plugins.locator('[aria-checked="true"]')).waitFor({ timeout: PLUGIN_TOGGLE_SETTLE_MS })
+  await expect.poll(active, { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(true)
+  expect(manifest().dsh?.profile?.bundles).toContain(REQUIREMENTS_PIPELINE)
+  expect(manifest().dependencies).toEqual(initialProfile.dependencies)
+  await entry.click()
+  await board.waitFor()
+  await sidebar.waitFor({ state: 'visible' })
+  expect(await pipeline.locator('[data-main-wide]').count()).toBe(0)
+  expect(await pipeline.getByRole('tablist', { name: 'Requirements pipeline', exact: true }).getByRole('tab').allTextContents())
+    .toEqual(['Dashboard', 'Board', 'Repositories', 'Roles', 'Settings'])
+  expect(await boardTab.getAttribute('aria-selected')).toBe('true')
+  await pipeline.getByRole('button', { name: 'Exit requirements pipeline' }).click()
+  await sidebar.waitFor()
+  await entry.click()
+  await board.waitFor()
+  const newRequirement = pipeline.getByRole('button', { name: 'New requirement', exact: true })
+  const create = pipeline.getByRole('dialog', { name: 'New requirement', exact: true })
+  let detail = pipeline.getByRole('dialog', { name: 'Collect reporting ideas', exact: true })
+  const closeDetail = () => detail.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await newRequirement.click()
+  await create.getByText('No registered repositories', { exact: true }).waitFor()
+  await create.getByLabel('Requirement title', { exact: true }).fill('Collect reporting ideas')
+  await create.getByRole('button', { name: 'Add subtask', exact: true }).click()
+  await create.getByLabel('Subtask', { exact: true }).fill('List reporting requests')
+  await create.getByLabel('Acceptance criterion', { exact: true }).fill('Each request has a clear audience.')
+  await create.getByRole('button', { name: 'Create requirement', exact: true }).click()
+  await detail.getByRole('heading', { name: 'Collect reporting ideas', exact: true }).waitFor()
+  await detail.getByText('Choose a primary repository before running.', { exact: true }).waitFor()
+  expect(await detail.getByRole('button', { name: 'Run', exact: true }).count()).toBe(0)
+  await closeDetail()
+
+  const webCheckout = join(scaffold.workspaceCwd, 'web-app')
+  const apiCheckout = join(scaffold.workspaceCwd, 'service-api')
+  const exec = promisify(execFile)
+  for (const checkout of [apiCheckout, webCheckout]) {
+    await mkdir(checkout)
+    await exec('git', ['init', '--quiet', '--initial-branch=main'], { cwd: checkout })
+  }
+  await pipeline.getByRole('tab', { name: 'Repositories', exact: true }).click()
+  await pipeline.getByRole('button', { name: 'Add local repository', exact: true }).click()
+  await pipeline.getByLabel('Local directory', { exact: true }).fill(scaffold.workspaceCwd)
+  await pipeline.getByRole('button', { name: 'Scan for repositories', exact: true }).click()
+  await pipeline.getByRole('checkbox', { name: new RegExp(apiCheckout) }).check()
+  await pipeline.getByRole('checkbox', { name: new RegExp(webCheckout) }).check()
+  await pipeline.getByRole('button', { name: 'Add selected', exact: true }).click()
+  await pipeline.getByRole('dialog', { name: 'Add local repository', exact: true }).waitFor({ state: 'hidden' })
+  await boardTab.click()
+
+  await pipeline.getByRole('button', { name: /^Collect reporting ideas/u }).click()
+  await detail.getByRole('button', { name: 'Edit repositories', exact: true }).click()
+  const edit = pipeline.getByRole('dialog', { name: 'Edit repositories', exact: true })
+  await edit.getByRole('checkbox', { name: apiCheckout, exact: true }).check()
+  await edit.getByRole('button', { name: 'Save repositories', exact: true }).click()
+  await detail.getByText(apiCheckout, { exact: true }).waitFor()
+  await detail.getByRole('button', { name: 'Run', exact: true }).waitFor()
+  await closeDetail()
+
+  await newRequirement.click()
+  await create.getByLabel('Requirement title', { exact: true }).fill('Export quarterly reports')
+  await create.getByLabel('Description', { exact: true }).fill('Operations needs a downloadable report.')
+  const repositories = create.getByRole('group', { name: 'Associated repositories', exact: true })
+  await repositories.getByRole('checkbox', { name: apiCheckout, exact: true }).check()
+  await repositories.getByRole('checkbox', { name: webCheckout, exact: true }).check()
+  const primary = repositories.getByRole('combobox', { name: 'Primary repository', exact: true })
+  await primary.selectOption({ label: webCheckout })
+  await create.getByRole('button', { name: 'Add subtask', exact: true }).click()
+  await create.getByLabel('Subtask', { exact: true }).fill('Export a CSV')
+  await create.getByLabel('Acceptance criterion', { exact: true }).fill('The report includes a header and one row per order.')
+  await create.getByRole('button', { name: 'Create requirement', exact: true }).click()
+  detail = pipeline.getByRole('dialog', { name: 'Export quarterly reports', exact: true })
+  const detailTitle = detail.getByRole('heading', { name: 'Export quarterly reports', exact: true })
+  await detailTitle.waitFor()
+  await detail.getByText(webCheckout, { exact: true }).waitFor()
+  await detail.getByText(apiCheckout, { exact: true }).waitFor()
+  await pipeline.getByText('The report includes a header and one row per order.', { exact: true }).waitFor()
+  await detail.getByRole('button', { name: 'Run', exact: true }).waitFor()
+  expect(await detail.getByRole('button', { name: 'Confirm and advance', exact: true }).count()).toBe(0)
+  await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'requirements-detail.expected.md'),
+    await captureStableAria(pipeline, '[role="dialog"]', scaffold.workspaceCwd), MODE)
+
+  const screenshotDir = process.env.DSH_REQUIREMENTS_PIPELINE_SCREENSHOTS
+  if (screenshotDir) {
+    await mkdir(screenshotDir, { recursive: true })
+    await pipeline.screenshot({ path: join(screenshotDir, 'requirements-desktop.png'), animations: 'disabled' })
+  }
+  await pipeline.emulateMedia({ colorScheme: 'dark' })
+  await pipeline.setViewportSize({ width: 390, height: 844 })
+  await detailTitle.waitFor()
+  expect(await pipeline.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  if (screenshotDir) await pipeline.screenshot({ path: join(screenshotDir, 'requirements-narrow-dark.png'), animations: 'disabled' })
+  await closeDetail()
+  const search = pipeline.getByRole('searchbox', { name: 'Search requirements', exact: true })
+  const requirement = pipeline.getByRole('button', { name: /^Export quarterly reports/u })
+  await requirement.waitFor()
+  await search.fill('not a matching requirement')
+  await requirement.waitFor({ state: 'hidden' })
+  await search.fill('quarterly')
+  await requirement.waitFor()
+  await stages.getByRole('button', { name: /^Design /u }).click()
+  await requirement.waitFor({ state: 'hidden' })
+  await stages.getByRole('button', { name: /^Technical analysis /u }).click()
+  await requirement.click()
+  await detailTitle.waitFor()
+  await detail.locator('summary').filter({ hasText: /^Milestone settings/u }).click()
+  await detail.getByRole('switch', { name: 'Run Technical analysis automatically for this requirement', exact: true }).waitFor()
+  await closeDetail()
+  await boardPanel.getByRole('button', { name: 'Multi-select', exact: true }).click()
+  const selectReport = boardPanel.getByRole('button', { name: 'Select requirement: Export quarterly reports', exact: true })
+  await selectReport.press('Space')
+  expect(await selectReport.getAttribute('aria-pressed')).toBe('true')
+  await boardPanel.getByText('1 selected', { exact: true }).waitFor()
+  await boardPanel.getByRole('button', { name: 'Multi-select', exact: true }).click()
+  expect(await search.inputValue()).toBe('quarterly')
+  if (screenshotDir) await pipeline.screenshot({ path: join(screenshotDir, 'board-narrow-dark.png'), animations: 'disabled' })
+  await pipeline.emulateMedia({ colorScheme: 'light' })
+  await pipeline.setViewportSize({ width: 1440, height: 900 })
+  if (screenshotDir) await pipeline.screenshot({ path: join(screenshotDir, 'board-desktop.png'), animations: 'disabled' })
+
+  const adapter = new MilestoneAdapter()
+  scaffold.ctx.effect(() => scaffold.ctx.llm.registerAdapter(['milestone-test'], adapter))
+  await scaffold.ctx.agentDefaultModel.saveSelection({ provider: 'milestone-test', model: 'milestone' })
+  await pipeline.getByRole('tab', { name: 'Roles', exact: true }).click()
+  await pipeline.getByRole('heading', { name: 'Role management', exact: true }).waitFor()
+  const prompt = pipeline.getByRole('textbox', { name: 'Role prompt (Markdown)', exact: true })
+  await prompt.fill('A role draft that must survive switching tabs.')
+  if (screenshotDir) await pipeline.screenshot({ path: join(screenshotDir, 'roles-desktop.png'), animations: 'disabled' })
+  await pipeline.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await pipeline.getByRole('heading', { name: 'Milestone nodes (7)', exact: true }).waitFor()
+  await pipeline.getByRole('tab', { name: 'Roles', exact: true }).click()
+  expect(await prompt.inputValue()).toBe('A role draft that must survive switching tabs.')
+  await pipeline.getByRole('button', { name: 'Discard draft', exact: true }).click()
+  await pipeline.getByRole('tab', { name: 'Dashboard', exact: true }).click()
+  await pipeline.getByText('2 requirements', { exact: true }).waitFor()
+  await boardTab.click()
+  expect(await search.inputValue()).toBe('quarterly')
+  const actions = pipeline.getByRole('button', { name: 'Actions for Export quarterly reports', exact: true })
+  const chooseAction = async (name: string) => {
+    await actions.click()
+    await pipeline.getByRole('menuitem', { name, exact: true }).click()
+  }
+  await chooseAction('Exclude from automatic runs')
+  await requirement.getByText('Excluded', { exact: true }).waitFor()
+  await chooseAction('Set priority to Urgent')
+  await expect.poll(async () => (await requirement.innerText()).includes('Urgent')).toBe(true)
+  const automation = pipeline.getByRole('switch', { name: 'Run Technical analysis automatically', exact: true })
+  expect(await automation.getAttribute('aria-checked')).toBe('false')
+  await automation.click()
+  await expect.poll(() => automation.getAttribute('aria-checked')).toBe('true')
+  await chooseAction('Run')
+  await expect.poll(() => adapter.inputs.some(input => input.includes('Export quarterly reports')
+    && input.includes('The report includes a header and one row per order.'))).toBe(true)
+  await expect.poll(async () => (await requirement.innerText()).includes('Awaiting review')).toBe(true)
+  await chooseAction('Open conversation')
+  await expect.poll(async () => ({ errors: pipelineConsole.pageErrors,
+    opened: (await pipeline.locator('body').innerText()).includes('The quarterly report can be implemented as a CSV export.'),
+  })).toEqual({ errors: [], opened: true })
+  await pipeline.getByText(/在需求的主仓库中工作/u).waitFor()
+  await entry.click()
+  await board.waitFor()
+
+  await toggle.click()
+  await toggle.and(plugins.locator('[aria-checked="false"]')).waitFor({ timeout: PLUGIN_TOGGLE_SETTLE_MS })
+  await expect.poll(active, { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(false)
+  expect(manifest().dsh?.profile?.bundles).toEqual(initialProfile.dsh?.profile?.bundles)
+  await entry.waitFor({ state: 'detached' })
+  await board.waitFor({ state: 'detached' })
+  expect(managerConsole.pageErrors).toEqual([])
+  expect(pipelineConsole.pageErrors).toEqual([])
 })
 
 

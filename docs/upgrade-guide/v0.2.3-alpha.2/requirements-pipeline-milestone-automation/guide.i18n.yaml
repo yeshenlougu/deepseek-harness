@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.2/requirements-pipeline-milestone-automation/guide.md
+/:
+  en: 586419385ca9d9c0
+  zh: c3d08e33a64d79ee
+/requirements-pipeline-milestone-automation:
+  en: 00dd71ecadd73226
+  zh: fbefd53a579a45f8
+/requirements-pipeline-milestone-automation/change:
+  en: 45dcd3a1aba3ee30
+  zh: 6f0f40e9964e157c
+/requirements-pipeline-milestone-automation/migration:
+  en: 5dc6e2b4ef249900
+  zh: 37d60d4a3916b6c7
