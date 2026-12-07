@@ -1,0 +1,3 @@
+- insert:
+    - id: media-canvas
+      name: '@deepseek-ai/dsh-media-canvas'

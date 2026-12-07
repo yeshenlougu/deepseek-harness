@@ -28,6 +28,10 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@deepseek-ai/dsh-media-generation/src/*": ["./packages/llm/media-generation/src/*"],
+      "@deepseek-ai/dsh-media-generation/tools": ["./packages/llm/media-generation/src/tools.ts"],
+      "@deepseek-ai/dsh-media-generation/types": ["./packages/llm/media-generation/src/types.ts"],
+      "@deepseek-ai/dsh-media-generation/web": ["./packages/llm/media-generation/src/web.ts"],
       "@deepseek-ai/dsh-desktop-publisher/*": ["./apps/desktop-publisher/src/*"],
       "@deepseek-ai/dsh-client-script-realm": ["./packages/client/script-realm/src/index.ts"],
       "@deepseek-ai/dsh-client-script-realm/client": ["./packages/client/script-realm/src/client/index.ts"],
@@ -542,7 +546,8 @@
       "@deepseek-ai/dsh-mcp-client": ["./packages/mcp/mcp-client/src"],
       "@deepseek-ai/dsh-mcp-manager": ["./packages/mcp/mcp-manager/src"],
       "@deepseek-ai/dsh-mcp-resources": ["./packages/mcp/mcp-resources/src"],
-      "@deepseek-ai/dsh-media-generation": ["./packages/experimental/media-generation/src"],
+      "@deepseek-ai/dsh-media-canvas": ["./packages/experimental/media-canvas/src"],
+      "@deepseek-ai/dsh-media-generation": ["./packages/llm/media-generation/src"],
       "@deepseek-ai/dsh-message-feedback": ["./packages/feedback/message-feedback/src"],
       "@deepseek-ai/dsh-message-quotes": ["./packages/session/message-quotes/src"],
       "@deepseek-ai/dsh-native-command": ["./packages/util/native-command/src"],

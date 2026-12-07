@@ -53,6 +53,7 @@ import { expandOwningTurnProcess, hideSessionPanel, newEnglishPage, REPO_ROOT, s
 const DIST_ROOT = fileURLToPath(new URL('../dist', import.meta.url))
 /** Optional bundles that compose a profile of their own; the Web plugin page hides them, the Host inventory still reports them. */
 const STANDALONE_PROFILE_BUNDLES: readonly string[] = ['@deepseek-ai/dsh-cua-mcp']
+const CANVAS_BUNDLE = '@deepseek-ai/dsh-media-canvas'
 
 /** Where the client looks for the image: the runtime's own name, beside the page. */
 const IMAGE_FILE = join(DIST_ROOT, 'preview', IMAGE_FILE_NAME)
@@ -638,8 +639,9 @@ async function toggleOptionalBundles(page: Page): Promise<void> {
   expect(mask.url).toMatch(/^blob:/u)
   expect(mask.unresolved).toBe(false)
   expect(mask.width).toBeGreaterThan(0)
+  expect(listed).not.toContain(CANVAS_BUNDLE)
   const standalone = STANDALONE_PROFILE_BUNDLES
-  const result = await page.evaluate(async ({ standalone }) => {
+  const result = await page.evaluate(async ({ standalone, canvas }) => {
     type Result<T> = { result: { ok: true; value: T } | { ok: false; error: { message: string } } }
     const transport = (globalThis as typeof globalThis & {
       __DSH_TRANSPORT__?: { fetch(input: string, init: RequestInit): Promise<Response> }
@@ -666,6 +668,7 @@ async function toggleOptionalBundles(page: Page): Promise<void> {
     interface Plugin { entryId: string; moduleName: string; enabled: boolean; fiberPhase: string | null }
     interface Inventory { entries: Array<{ moduleName: string; meta?: { error?: unknown } }> }
     const bundles = await remote<Bundle[]>('pluginManager/listBundles', {})
+    const unsupportedCanvas = await remote<{ application: string }>('pluginManager/setBundleEnabled', { name: canvas, enabled: true })
     const inventory = await remote<Inventory>('pluginInventory/list', {})
     const stateOf = (plugin: Plugin): string => `${plugin.moduleName} ${String(plugin.enabled)} ${String(plugin.fiberPhase)}`
     const rowsOf = (plugins: Plugin[]): string[] => plugins.map(plugin => `${plugin.entryId} ${stateOf(plugin)}`).sort()
@@ -705,6 +708,8 @@ async function toggleOptionalBundles(page: Page): Promise<void> {
       })
     }
     return {
+      unsupportedCanvas: unsupportedCanvas.application,
+      activeMedia: baseline.filter(entry => entry.enabled && entry.moduleName.startsWith('@deepseek-ai/dsh-media-')),
       optional: bundles.filter(entry => entry.optional).map(entry => ({
         name: entry.name, enabled: entry.enabled, availability: entry.availability, error: entry.error ?? null,
         title: typeof entry.meta?.title, icon: typeof entry.meta?.icon, metaError: entry.meta?.error ?? null,
@@ -713,8 +718,10 @@ async function toggleOptionalBundles(page: Page): Promise<void> {
         .map(row => ({ moduleName: row.moduleName, error: row.meta?.error })),
       toggles,
     }
-  }, { standalone })
-  expect(result.optional.map(entry => entry.name).sort()).toEqual([...OPTIONAL_BUNDLES].sort())
+  }, { standalone, canvas: CANVAS_BUNDLE })
+  expect(result.activeMedia).toEqual([])
+  expect(result.unsupportedCanvas).toBe('failed')
+  expect(result.optional.map(entry => entry.name).sort()).toEqual(OPTIONAL_BUNDLES.filter(name => name !== CANVAS_BUNDLE).sort())
   // The Host inventory reports the standalone bundle with its metadata, switched off; no toggle targets it.
   expect(result.toggles.map(toggle => toggle.name).filter(name => standalone.includes(name))).toEqual([])
   expect(result.optional.filter(entry => entry.enabled || entry.availability !== 'installation')).toEqual([])

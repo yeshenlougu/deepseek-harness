@@ -17,9 +17,10 @@ import { installationManifest, platformHomePatch, profileRoster } from '../src/r
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 
 describe('profile roster', () => {
-  it('lists the template bundles, every optional bundle, and the packages their patch rows name', () => {
+  it('lists the template bundles and supported optional bundles with the packages their rows name', () => {
     const { bundles, roster } = profileRoster(repoRoot, 'web')
-    expect(bundles).toEqual([...PROFILE_TEMPLATES.web!.bundles, ...OPTIONAL_BUNDLES])
+    expect(bundles).toEqual([...PROFILE_TEMPLATES.web!.bundles, ...OPTIONAL_BUNDLES.filter(name => name !== '@deepseek-ai/dsh-media-canvas')])
+    expect(roster).not.toContain('@deepseek-ai/dsh-media-canvas')
     expect(roster).toEqual(expect.arrayContaining([
       ...bundles,
       // Rows inserted by the base and Web bundles.
@@ -45,11 +46,13 @@ describe('profile roster', () => {
 })
 
 describe('platform home patch', () => {
-  it('keeps the composed JSONL row config and sets the plaintext compression the Worker requires', () => {
-    expect(platformHomePatch(repoRoot, 'web')).toEqual([{
-      id: 'session-persistence-jsonl',
-      config: { root: { __jsExpr: "dshHomePath('sessions')" }, compression: 'none' },
-    }])
+  it('disables SQLite-backed media and keeps the composed JSONL config with plaintext compression', () => {
+    expect(platformHomePatch(repoRoot, 'web')).toEqual([
+      { id: 'media-generation', disabled: true },
+      { id: 'media-generation-tools', disabled: true },
+      { id: 'media-generation-web', disabled: true },
+      { id: 'session-persistence-jsonl', config: { root: { __jsExpr: "dshHomePath('sessions')" }, compression: 'none' } },
+    ])
   })
 })
 
@@ -80,6 +83,17 @@ describe('image layout', () => {
     expect(JSON.parse(new TextDecoder().decode(result.files[MANIFEST_PATH]))).toMatchObject({
       profile: 'web', installation: '@scope/app',
     })
+  })
+
+  it('omits unsupported dependencies from the packed installation manifest', (test) => {
+    const { root, installation } = subject(test)
+    const result = packVfsImage({
+      profile: 'web', roster: ['subject'],
+      installation: { name: '@scope/app', manifest: installation, omitDependencies: ['absent'] },
+      workspaces: new Map([['subject', join(root, 'subject')]]), resolveFrom: root, entries: [],
+    })
+    expect(JSON.parse(new TextDecoder().decode(result.files['node_modules/@scope/app/package.json'])))
+      .toEqual({ name: '@scope/app', dependencies: { subject: '1.0.0' } })
   })
 
   it('writes the home patch the image app-boot reads, keeping expression values', (test) => {

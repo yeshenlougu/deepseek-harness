@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-按工作区授权的[媒体服务](../../../../packages/experimental/media-generation/README.zh.md)为调用方的操作 ID 和固定请求保留一项任务。SQLite 账本先提交意图，再发送请求。提交中断后，若无法恢复供应商任务 ID 或完整结果，Host 将结果保留为未知。画布运行在预留媒体任务前持久化已解析的节点请求及其操作 ID。任务关联未提交时，画布可以再次执行本地预留。
+按工作区授权的[媒体服务](../../../../packages/llm/media-generation/README.zh.md)为调用方的操作 ID 和固定请求保留一项任务。SQLite 账本先提交意图，再发送请求。提交中断后，若无法恢复供应商任务 ID 或完整结果，Host 将结果保留为未知。画布运行在预留媒体任务前持久化已解析的节点请求及其操作 ID。任务关联未提交时，画布可以再次执行本地预留。
 
 ## Alternatives considered
 

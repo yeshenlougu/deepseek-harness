@@ -25,7 +25,7 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/webhook-github': '@deepseek-ai/dsh-webhook-github',
   'packages/experimental/forge-gitlab': '@deepseek-ai/dsh-forge-gitlab',
   'packages/experimental/deepseek-chat-import': '@deepseek-ai/dsh-deepseek-chat-import',
-  'packages/experimental/media-generation': '@deepseek-ai/dsh-media-generation',
+  'packages/experimental/media-canvas': '@deepseek-ai/dsh-media-canvas',
   'packages/experimental/requirements-pipeline': '@deepseek-ai/dsh-requirements-pipeline',
 } satisfies Record<`packages/experimental/${string}`, `@deepseek-ai/dsh-${string}`>
 

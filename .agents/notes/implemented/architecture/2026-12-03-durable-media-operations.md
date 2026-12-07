@@ -10,7 +10,7 @@ Media generation can charge the provider before the Host receives a response. Ch
 
 ## Decision
 
-The Workspace-scoped [media service](../../../../packages/experimental/media-generation/README.md) reserves one task for a caller operation ID and frozen request. Its SQLite ledger commits the intent before sending the request. If the Host cannot recover a provider task ID or a complete result after an interrupted submission, it keeps the outcome unknown. A Canvas run persists the resolved node request and its operation ID before reserving a media task. It can repeat the local reservation when the task link was not committed.
+The Workspace-scoped [media service](../../../../packages/llm/media-generation/README.md) reserves one task for a caller operation ID and frozen request. Its SQLite ledger commits the intent before sending the request. If the Host cannot recover a provider task ID or a complete result after an interrupted submission, it keeps the outcome unknown. A Canvas run persists the resolved node request and its operation ID before reserving a media task. It can repeat the local reservation when the task link was not committed.
 
 ## Alternatives considered
 

@@ -33,6 +33,10 @@ const CLI_PACKAGE = 'apps/cli'
 /** Diagnostic prefix for the app-boot readers this module calls. */
 const BIN_NAME = 'dsh-pack-vfs-image'
 
+// The Worker has no SQLite implementation for the media ledger and Canvas.
+const WORKER_DISABLED_ENTRIES = ['media-generation', 'media-generation-tools', 'media-generation-web']
+const WORKER_OMITTED_BUNDLES = ['@deepseek-ai/dsh-media-canvas']
+
 /** Repository-owned deterministic filesystem content offered by the preview. */
 const PREVIEW_EXAMPLE_ROOT = 'packages/experimental/webworker-runtime/tests/fixtures/vfs-example'
 
@@ -89,7 +93,7 @@ export function indexWorkspacePackages(repoRoot: string): Map<string, string> {
 
 /** The bundles one image offers and the packages it must materialize for them. */
 export interface ProfileRoster {
-  /** The profile template's bundles, then the installation's optional bundles. */
+  /** The profile template's bundles, then the installation's optional bundles supported by the Worker. */
   readonly bundles: readonly string[]
   /** Those bundle packages plus every package their patch rows name, deduplicated. */
   readonly roster: readonly string[]
@@ -97,7 +101,7 @@ export interface ProfileRoster {
 
 /**
  * Read what one shipped profile offers from the installation the launcher boots:
- * the template's bundles and every optional bundle, each resolved from the CLI
+ * the template's bundles and supported optional bundles, each resolved from the CLI
  * manifest as the launcher resolves them, and the packages their patch files name.
  * Machine state never contributes, so the same tree always packs the same roster.
  * @param repoRoot - Absolute repository root.
@@ -107,16 +111,16 @@ export interface ProfileRoster {
  */
 export function profileRoster(repoRoot: string, profile: string): ProfileRoster {
   const template = shippedTemplate(profile)
-  const bundles = [...new Set([...template.bundles, ...OPTIONAL_BUNDLES])]
+  const optional = OPTIONAL_BUNDLES.filter(name => !WORKER_OMITTED_BUNDLES.includes(name))
+  const bundles = [...new Set([...template.bundles, ...optional])]
   const names = new Set<string>(bundles)
   for (const bundle of bundles) collectModuleNames(bundlePatches(repoRoot, bundle), names)
   return { bundles, roster: [...names] }
 }
 
 /**
- * The home patch one shipped profile's image carries: every row `PLATFORM_ENTRY_CONFIG` names, with the config the
- * template's bundle layers compose for it and the Worker's required fields over that config. A patch replaces a row's
- * whole config, so the composed fields stay; the image carries the same bundle files read here.
+ * The Worker's home patch disables unsupported rows and sets the required fields in `PLATFORM_ENTRY_CONFIG`
+ * over each remaining row's composed config. The image carries the same bundle files read here.
  * @param repoRoot - Absolute repository root.
  * @param profile - Shipped profile template name.
  * @returns Home patch rows; a row the composition lacks contributes none.
@@ -124,12 +128,15 @@ export function profileRoster(repoRoot: string, profile: string): ProfileRoster 
  */
 export function platformHomePatch(repoRoot: string, profile: string): PatchOptions[] {
   const composed: unknown = composeEntries([shippedTemplate(profile).bundles.flatMap(bundle => bundlePatches(repoRoot, bundle))])
-  return Object.entries(PLATFORM_ENTRY_CONFIG).flatMap(([id, fields]) => {
-    const row = findRow(composed, id)
-    if (row === undefined) return []
-    const config = typeof row.config === 'object' && row.config !== null && !Array.isArray(row.config) ? row.config : {}
-    return [{ id, config: { ...config, ...fields } }]
-  })
+  return [
+    ...WORKER_DISABLED_ENTRIES.filter(id => findRow(composed, id) !== undefined).map(id => ({ id, disabled: true })),
+    ...Object.entries(PLATFORM_ENTRY_CONFIG).flatMap(([id, fields]) => {
+      const row = findRow(composed, id)
+      if (row === undefined) return []
+      const config = typeof row.config === 'object' && row.config !== null && !Array.isArray(row.config) ? row.config : {}
+      return [{ id, config: { ...config, ...fields } }]
+    }),
+  ]
 }
 
 /** Find one Loader row by id, inside group configs too. */
@@ -182,7 +189,7 @@ export function packRepositoryImage(repoRoot: string, profile: string, root?: st
   return packVfsImage({
     profile,
     roster: profileRoster(repoRoot, profile).roster,
-    installation: installationManifest(repoRoot),
+    installation: { ...installationManifest(repoRoot), omitDependencies: WORKER_OMITTED_BUNDLES },
     ...root === undefined ? {} : { root },
     workspaces: indexWorkspacePackages(repoRoot),
     resolveFrom: repoRoot,

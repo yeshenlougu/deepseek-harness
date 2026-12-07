@@ -90,6 +90,15 @@
     - id: workspace
       name: '@deepseek-ai/dsh-workspace'
 
+    - id: media-generation
+      name: '@deepseek-ai/dsh-media-generation'
+      config:
+        directory: !!js dshHomePath('profiles', ctx.get('profileContext')?.name ?? 'web', 'media-generation')
+    - id: media-generation-tools
+      name: '@deepseek-ai/dsh-media-generation/tools'
+    - id: media-generation-web
+      name: '@deepseek-ai/dsh-media-generation/web'
+
     - id: session-reference
       name: '@deepseek-ai/dsh-session-reference'
 

@@ -145,6 +145,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
   ): ConnectionFetchHandler {
     return {
       requestBodyMode: ({ method, url }) => {
+        if (method !== 'POST') return 'buffered'
         const route = this.fetchRoutes.get(url.pathname)
         return route?.methods.has(method) === true ? route.requestBody : 'buffered'
       },

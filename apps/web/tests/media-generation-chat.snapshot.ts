@@ -18,7 +18,6 @@ import { resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
 
 const repo = new URL('../../../', import.meta.url)
 const fixtureDir = fileURLToPath(new URL('snapshots/web/media-generation-chat/', repo))
-const mediaArtifacts = new URL('packages/experimental/media-generation/lib/', repo)
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGhcAAAAASUVORK5CYII=', 'base64')
 const credential = 'snapshot-media-key'
 
@@ -114,28 +113,24 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('replays an owner Chat image su
       { id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
       // The media tools mount globally. The test preset excludes unrelated tool and time context.
       { id: 'preset-standard', config: { id: 'standard', plugins: [] } },
-      { insert: [
-        {
-          name: new URL('packages/test-support/llm-replay/lib/index.js', repo).href,
-          config: { file: fixture, overrideFile: join(fixtureDir, 'replay.override.json'), providers: [
-            { id: 'deepseek-official', models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' }] },
-          ] },
+      {
+        id: 'media-generation',
+        config: {
+          directory: join(root, 'media'),
+          connections: [{ id: 'fixture', version: '1', baseUrl: `http://127.0.0.1:${address.port}`, credential: 'DSH_MEDIA_CHAT_FIXTURE_KEY' }],
+          models: [
+            { id: 'fixture-image', connectionId: 'fixture', model: 'fixture-image', operations: ['image.generate'], formats: ['png'] },
+            { id: 'fixture-video', connectionId: 'fixture', model: 'fixture-video', operations: ['video.from_image'] },
+          ],
+          defaults: { 'image.generate': 'fixture-image', 'video.from_image': 'fixture-video' },
         },
-        {
-          id: 'media-generation', name: new URL('index.js', mediaArtifacts).href,
-          config: {
-            directory: join(root, 'media'),
-            connections: [{ id: 'fixture', version: '1', baseUrl: `http://127.0.0.1:${address.port}`, credential: 'DSH_MEDIA_CHAT_FIXTURE_KEY' }],
-            models: [
-              { id: 'fixture-image', connectionId: 'fixture', model: 'fixture-image', operations: ['image.generate'], formats: ['png'] },
-              { id: 'fixture-video', connectionId: 'fixture', model: 'fixture-video', operations: ['video.from_image'] },
-            ],
-            defaults: { 'image.generate': 'fixture-image', 'video.from_image': 'fixture-video' },
-          },
-        },
-        { id: 'media-generation-tools', name: new URL('types/tools.js', mediaArtifacts).href },
-        { id: 'media-generation-web', name: new URL('types/web.js', mediaArtifacts).href },
-      ] },
+      },
+      { insert: [{
+        name: new URL('packages/test-support/llm-replay/lib/index.js', repo).href,
+        config: { file: fixture, overrideFile: join(fixtureDir, 'replay.override.json'), providers: [
+          { id: 'deepseek-official', models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' }] },
+        ] },
+      }] },
     ]))
     const launch = resolveExampleLaunch({
       srcBin: fileURLToPath(new URL('apps/cli/src/bin.ts', repo)),
@@ -189,6 +184,15 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('replays an owner Chat image su
       }
       const { workspace: { workspaceId } } = await rpc<{ workspace: { workspaceId: string } }>('workspace/create', { path: cwd })
       expect(workspaceId).toEqual(expect.any(String))
+      const models = await host(`/api/media.models?${new URLSearchParams({ workspaceId })}`)
+      expect(models.status).toBe(200)
+      expect(await models.json()).toMatchObject({
+        models: [
+          { id: 'fixture-image', operations: ['image.generate'], formats: ['png'] },
+          { id: 'fixture-video', operations: ['video.from_image'] },
+        ],
+        defaults: { 'image.generate': 'fixture-image', 'video.from_image': 'fixture-video' },
+      })
       const { sessionId } = await rpc<{ sessionId: string }>('session/create', { workspaceId })
       const submit = (text: string) => rpc('session/prompt', {
         sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'UTC',

@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/llm/media-generation/README.md
+/:
+  en: 6988f2d174e79221
+  zh: f39dbda841a6d98a
+/deepseek-ai-dsh-media-generation:
+  en: 55ec6a77b764bac6
+  zh: 45a39f3a1d193f0d
+/deepseek-ai-dsh-media-generation/summary:
+  en: 2ffc122fbc3adb77
+  zh: af9b3f825546d9d2
+/deepseek-ai-dsh-media-generation/table-of-contents:
+  en: bdb8cfa5810a35c1
+  zh: 3e0505858eaca281
+/deepseek-ai-dsh-media-generation/configure:
+  en: 184fc026ab7b0276
+  zh: 3493ebfad8007694
+/deepseek-ai-dsh-media-generation/recover-tasks:
+  en: 5ea8d1b55a9322d5
+  zh: 7c9557c9ea282588
+/deepseek-ai-dsh-media-generation/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-media-generation/model-experience/media-generation-tools:
+  en: 416a1ad419f41f66
+  zh: deacdfe526efe194
+/deepseek-ai-dsh-media-generation/model-experience/media-generation-tools/what-the-model-sees:
+  en: 0a32f827e453fd42
+  zh: 86fc7fe0ec6e2fe0
+/deepseek-ai-dsh-media-generation/model-experience/media-generation-tools/token-effect:
+  en: 02929d863521502e
+  zh: 4b3fa4b1fbb3e2f2
+/deepseek-ai-dsh-media-generation/model-experience/media-generation-tools/kv-cache-effect:
+  en: af974e83abb279b7
+  zh: 7c65cc9ce3cf8075
+/deepseek-ai-dsh-media-generation/known-limitations-and-deferred-work:
+  en: f20fb66750645a0e
+  zh: c37f5d7be693cfb7
+/deepseek-ai-dsh-media-generation/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

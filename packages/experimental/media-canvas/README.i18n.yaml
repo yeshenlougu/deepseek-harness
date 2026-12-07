@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/media-canvas/README.md
+/:
+  en: 08c44f34e0874529
+  zh: ae032300557f5048
+/deepseek-ai-dsh-media-canvas:
+  en: 811e2c140c711ab8
+  zh: 1640a0025b385b0e
+/deepseek-ai-dsh-media-canvas/summary:
+  en: c88d3a53101c68b9
+  zh: d651d30e59ded0e5
+/deepseek-ai-dsh-media-canvas/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 364c80ee00a374ff
+/deepseek-ai-dsh-media-canvas/use-this-package:
+  en: 07988b3453e111a6
+  zh: 1afa38f1c393fbea
+/deepseek-ai-dsh-media-canvas/understand-the-implementation:
+  en: 7ee1da96c2a091bc
+  zh: 21b2bc914ec37d7f
+/deepseek-ai-dsh-media-canvas/further-exploration:
+  en: 8b0bfff11c18a36c
+  zh: 1078ad7c3378b376
+/deepseek-ai-dsh-media-canvas/model-experience:
+  en: bef933e421b39313
+  zh: 0b5aa872b4fb8519
+/deepseek-ai-dsh-media-canvas/model-experience/kv-cache-effect:
+  en: a8b66bd3d7433932
+  zh: 63c2e19ab65495a6
+/deepseek-ai-dsh-media-canvas/known-limitations-and-deferred-work:
+  en: 5866d23e54f35af6
+  zh: 922737a2be5bacff
+/deepseek-ai-dsh-media-canvas/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

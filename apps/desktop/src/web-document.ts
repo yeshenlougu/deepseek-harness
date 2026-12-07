@@ -72,6 +72,7 @@ const PLUGIN_BUNDLE_PATH = /^\/plugins\//u
 
 /**
  * Forward local application requests to its authenticated Host, preserving streaming and cancellation.
+ * Translate an explicit same-origin application POST to the owned Host's HTTP origin.
  * Plugin bundle responses lose their `cache-control` for `no-store`: the Host marks them immutable
  * under a revision that changes every launch, so Chromium's disk cache would only accumulate bundles
  * no later launch can reuse.
@@ -88,7 +89,9 @@ export async function forwardWebRequest(request: Request, host: string, cookie: 
   target.pathname = source.pathname
   target.search = source.search
   const headers = new Headers(request.headers)
+  const sameOriginPost = request.method === 'POST' && origin === 'dsh-app://app' && headers.get('sec-fetch-site') !== 'cross-site'
   for (const name of ['host', 'origin', 'cookie', 'sec-fetch-site']) headers.delete(name)
+  if (sameOriginPost) headers.set('origin', target.origin)
   headers.set('cookie', cookie)
   const init = { method: request.method, headers, body: request.body, signal: request.signal, duplex: 'half', redirect: 'manual' as const }
   const response = await fetch(target, init)

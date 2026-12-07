@@ -242,6 +242,38 @@ Media execution and artifact authority for one Host composition.
 
 ```ts cordis-catalog
 /**
+ * Project the profile roster for an authenticated settings caller.
+ * @returns config values and credential presence without secret values or references.
+ */
+async readSettings(): Promise<MediaSettingsView>
+
+/**
+ * Commit a validated full roster to the active profile without restarting the media executor.
+ * A removed or changed connection remains protected while any task can still use it.
+ * @param edit - the caller's roster, observed revision, and optional write-only keys.
+ * @returns fulfillment once the profile editor reconciles the new values.
+ */
+async saveSettings(edit: MediaSettingsEdit): Promise<void>
+
+/**
+ * Check whether the validated roster can perform one of the requested operations.
+ * @param operations - operations to match, or none to match any.
+ * @returns whether the roster names an eligible model, without resolving a credential.
+ */
+hasConfiguredOperation(...operations: MediaOperation[]): boolean
+
+/** Decode a frozen media request from durable consumer storage.
+ * @param value - persisted request payload.
+ * @returns the validated request.
+ */
+decodeSpec(value: unknown): MediaSpec
+
+/** Check an authenticated Workspace selection before accessing its objects.
+ * @param scope - authenticated owner and requested Workspace.
+ */
+checkScope(scope: MediaScope): void
+
+/**
  * List configured model capabilities without credentials or connection URLs.
  * @param scope - authenticated Workspace owner.
  * @param operation - optional operation filter.
@@ -283,6 +315,13 @@ getTask(scope: MediaScope, id: string): MediaTask
 listTasks(scope: MediaScope, before?: { id: string; updatedAt: number }): MediaTask[]
 
 /**
+ * Check whether this Workspace has any saved media tasks.
+ * @param scope - authenticated Workspace owner.
+ * @returns whether a saved task belongs to this scope.
+ */
+hasTasks(scope: MediaScope): boolean
+
+/**
  * Cancel a queued task or record a supported remote cancellation request.
  * @param scope - authenticated Workspace owner.
  * @param id - task identifier.
@@ -307,7 +346,7 @@ retryFetch(scope: MediaScope, id: string): MediaTask
 openAsset(scope: MediaScope, id: string): MediaAsset & { read(offset: number, length: number): Uint8Array }
 ```
 
-Source: [`packages/experimental/media-generation/src/index.ts`](../../packages/experimental/media-generation/src/index.ts)
+Source: [`packages/llm/media-generation/src/index.ts`](../../packages/llm/media-generation/src/index.ts)
 
 <a id="ctxterminalcontroller--terminalcontroller"></a>
 

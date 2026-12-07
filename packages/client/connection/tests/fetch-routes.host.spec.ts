@@ -47,9 +47,9 @@ describe('Connection exact Fetch routes', () => {
     expect(shared.requestBodyMode({
       method: 'POST', url: new URL('http://host/api/session.export'),
     })).toBe('streaming')
-    expect(shared.requestBodyMode({
-      method: 'DELETE', url: new URL('http://host/api/session.export'),
-    })).toBe('buffered')
+    for (const method of ['GET', 'HEAD', 'DELETE']) {
+      expect(shared.requestBodyMode({ method, url: new URL('http://host/api/session.export') })).toBe('buffered')
+    }
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ query: 'session-1' })
     expect(route).toHaveBeenCalledOnce()

@@ -74,6 +74,8 @@ export interface ImageInstallation {
   readonly name: string
   /** Absolute path of the manifest to copy. */
   readonly manifest: string
+  /** Dependency names to omit from the image's copy of the installation manifest. */
+  readonly omitDependencies?: readonly string[]
 }
 
 /** Everything the packer needs that it cannot know by itself. */
@@ -693,7 +695,17 @@ export function packVfsImage(options: PackOptions): PackResult {
     if (packages.has(installation.name)) {
       throw new Error(`vfs image: installation ${installation.name} is also materialized; its manifest must enter the image alone`)
     }
-    files[`node_modules/${installation.name}/package.json`] = readFileSync(installation.manifest)
+    const source = readFileSync(installation.manifest)
+    if (installation.omitDependencies === undefined || installation.omitDependencies.length === 0) {
+      files[`node_modules/${installation.name}/package.json`] = source
+    } else {
+      const omitted = new Set(installation.omitDependencies)
+      const manifest = JSON.parse(source.toString('utf8')) as { dependencies?: Record<string, string> }
+      if (manifest.dependencies !== undefined) {
+        manifest.dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => !omitted.has(name)))
+      }
+      files[`node_modules/${installation.name}/package.json`] = encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`)
+    }
   }
   if (options.homePatch !== undefined && options.homePatch.length > 0) {
     files[HOME_PATCH_PATH] = encoder.encode(stringifyEntryYaml(options.homePatch))

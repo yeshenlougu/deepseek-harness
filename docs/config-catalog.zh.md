@@ -2894,6 +2894,23 @@ export interface McpManagedServerEntry {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-manager -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-media-canvas -->
+<a id="deepseek-aidsh-media-canvas"></a>
+
+## `@deepseek-ai/dsh-media-canvas`
+
+- `inject`: `mediaGeneration` · `mediaWeb`
+- `source`: [`packages/experimental/media-canvas/src/index.ts:18`](../packages/experimental/media-canvas/src/index.ts)
+
+```ts config-catalog
+/** Canvas scheduler configuration. */
+export interface Config {
+  /** Interval between observations of unsettled runs, in milliseconds. */
+  readonly pollIntervalMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-media-canvas -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-media-generation -->
 <a id="deepseek-aidsh-media-generation"></a>
 
@@ -2901,19 +2918,19 @@ export interface McpManagedServerEntry {
 
 - `inject`: `credentials` · `workspaceRegistry`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/experimental/media-generation/src/index.ts:49`](../packages/experimental/media-generation/src/index.ts)
+- `source`: [`packages/llm/media-generation/src/index.ts:62`](../packages/llm/media-generation/src/index.ts)
 
 ```ts config-catalog
 /** The profile-owned connection and model roster and execution limits. */
-export interface Config extends MediaSharedConfig {
+export interface Config {
   /** Absolute directory for the private task and asset databases. */
   readonly directory: string
   /** Configured provider connections. Change version when replacing a provider account. */
-  readonly connections: readonly ReturnType<typeof connectionSchema>[]
+  readonly connections: Volatile<Roster['connections']>
   /** Model capabilities confirmed for the configured connections. */
-  readonly models: readonly ReturnType<typeof modelSchema>[]
+  readonly models: Volatile<Roster['models']>
   /** Default model config ID by operation; absent entries require explicit selection. */
-  readonly defaults: Readonly<Record<string, string>>
+  readonly defaults: Volatile<Roster['defaults']>
   /** Maximum UTF-8 prompt bytes. */
   readonly maxPromptBytes: number
   /** Maximum bytes per output or input. */
@@ -2926,11 +2943,18 @@ export interface Config extends MediaSharedConfig {
   readonly maxReadAttempts: number
 }
 
-/** Configuration synchronized to the browser. */
-export interface MediaSharedConfig {
-  /** Enable the optional durable Workspace canvas. */
-  readonly enableCanvas: Volatile<boolean>
+type Roster = {
+  /** Available media provider connections. */
+  readonly connections: readonly Connection[]
+  /** Models and capabilities declared for those connections. */
+  readonly models: readonly Model[]
+  /** Default model configuration ID for each operation. */
+  readonly defaults: Readonly<Record<string, string>>
 }
+
+type Connection = ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>
+
+type Model = ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-media-generation -->
 

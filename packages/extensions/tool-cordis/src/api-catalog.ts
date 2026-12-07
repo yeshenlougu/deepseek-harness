@@ -2722,6 +2722,35 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Media execution and artifact authority for one Host composition.',
     methods: [
       {
+        signature: 'async readSettings(): Promise<MediaSettingsView>',
+        description: 'Project the profile roster for an authenticated settings caller.',
+        parameters: [],
+        returns: 'config values and credential presence without secret values or references.',
+      },
+      {
+        signature: 'async saveSettings(edit: MediaSettingsEdit): Promise<void>',
+        description: 'Commit a validated full roster to the active profile without restarting the media executor. A removed or changed connection remains protected while any task can still use it.',
+        parameters: [{ name: 'edit', description: 'the caller\'s roster, observed revision, and optional write-only keys.' }],
+        returns: 'fulfillment once the profile editor reconciles the new values.',
+      },
+      {
+        signature: 'hasConfiguredOperation(...operations: MediaOperation[]): boolean',
+        description: 'Check whether the validated roster can perform one of the requested operations.',
+        parameters: [{ name: 'operations', description: 'operations to match, or none to match any.' }],
+        returns: 'whether the roster names an eligible model, without resolving a credential.',
+      },
+      {
+        signature: 'decodeSpec(value: unknown): MediaSpec',
+        description: 'Decode a frozen media request from durable consumer storage.',
+        parameters: [{ name: 'value', description: 'persisted request payload.' }],
+        returns: 'the validated request.',
+      },
+      {
+        signature: 'checkScope(scope: MediaScope): void',
+        description: 'Check an authenticated Workspace selection before accessing its objects.',
+        parameters: [{ name: 'scope', description: 'authenticated owner and requested Workspace.' }],
+      },
+      {
         signature: 'listModels(scope: MediaScope, operation?: MediaOperation): { models: Omit<Model, \'connectionId\'>[]; defaults: Record<string, string> }',
         description: 'List configured model capabilities without credentials or connection URLs.',
         parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'operation', description: 'optional operation filter.' }],
@@ -2750,6 +2779,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'List visible tasks in newest-first order.',
         parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'before', description: 'preceding page\'s last task key, if any.' }],
         returns: 'up to 50 authorized task views.',
+      },
+      {
+        signature: 'hasTasks(scope: MediaScope): boolean',
+        description: 'Check whether this Workspace has any saved media tasks.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }],
+        returns: 'whether a saved task belongs to this scope.',
       },
       {
         signature: 'cancel(scope: MediaScope, id: string): \'cancelled\' | \'pending\' | \'unavailable\' | \'settled\'',
@@ -9024,6 +9059,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MediaScope',
     declaration: 'export interface MediaScope {\n    readonly workspaceId: string;\n    readonly actorId: string;\n}',
+  },
+  {
+    name: 'MediaSettingsEdit',
+    declaration: 'export type MediaSettingsEdit = z.infer<typeof mediaSettingsEditSchema>;',
+  },
+  {
+    name: 'MediaSettingsView',
+    declaration: 'export type MediaSettingsView = z.infer<typeof mediaSettingsViewSchema>;',
   },
   {
     name: 'MediaSpec',

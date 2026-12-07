@@ -49,6 +49,17 @@ it('forwards upload bytes and cancellation with Host credentials while keeping t
   expect(await response.text()).toBe('stream')
 })
 
+it('translates the explicit application Origin for a same-origin POST', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => new Response(null))
+  vi.stubGlobal('fetch', fetch)
+  const url = 'dsh-app://app/api/media.settings'
+  const host = 'http://127.0.0.1:1234/'
+  await forwardWebRequest(new Request(url, { method: 'POST', headers: { origin: 'dsh-app://app' } }), host, 'session=owned')
+  await forwardWebRequest(new Request(url, { method: 'POST' }), host, 'session=owned')
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('origin')).toBe('http://127.0.0.1:1234')
+  expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('origin')).toBeNull()
+})
+
 it('drops connection-level headers the Host wrote for its own transport', async () => {
   const fetch = vi.fn().mockResolvedValue(new Response('body', { headers: {
     'transfer-encoding': 'chunked', connection: 'keep-alive', 'keep-alive': 'timeout=5', trailer: 'x', te: 'trailers',
