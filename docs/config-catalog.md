@@ -2298,7 +2298,7 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:257`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:268`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -2318,17 +2318,16 @@ export interface PiAiProviderProfile {
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
-   * Wire protocol every model on this route speaks. Omission keeps each
-   * installed catalog model's own protocol, which is why a catalog route needs
-   * no protocol at all; a route the catalog does not ship must name one.
+   * Chat wire protocol. Omission keeps each installed chat model's protocol.
+   * A hand-declared route with LLM rows must name one.
    */
   api?: string
   /** Endpoint for this route's models; defaults to the installed catalog's endpoint. */
   baseURL?: string
   /**
-   * This route's model catalog. Omission serves the installed catalog for the
-   * route unchanged; an explicit list replaces it, each entry defaulting its
-   * unset fields from the installed model of the same id.
+   * Explicit model rows. Omission or an empty list uses the installed chat catalog.
+   * A nonempty list replaces that catalog. LLM rows inherit unset chat fields
+   * from installed models with the same ID.
    */
   models?: PiAiModelProfile[]
   /**
@@ -2422,11 +2421,13 @@ export interface PiAiProviderProfile {
   retryPolicy?: RetryPolicyConfig
 }
 
-/** One configured model entry: an id plus the catalog fields it overrides. */
+/** One explicit provider model row. */
 export interface PiAiModelProfile {
-  /** Model id sent to the provider and accepted by {@link GenerateOptions.model}. */
+  /** Model ID sent to the provider. */
   id: string
-  /** Display name for selectors; defaults to the catalog name, then the id. */
+  /** Operation family. Omission treats the row as an LLM. */
+  type?: PiAiModelType
+  /** Display name for selectors; defaults to the catalog name for LLMs, then the ID. */
   name?: string
   /** Maximum combined request and response context in tokens. */
   contextWindow?: number
@@ -2462,13 +2463,10 @@ export interface PiAiModelProfile {
 }
 
 /**
- * Customization of one installed catalog model, keyed by its id in the
- * route's `modelOverrides` dict — the same fields a `models` entry may set,
- * with the id living in the key. Unlike a `models` list, overrides leave the
- * rest of the catalog serving untouched, which is what makes "correct one
- * model, keep the other thirty-seven" a three-line edit.
+ * Customization of one installed chat model, keyed by model ID in `modelOverrides`.
+ * Unspecified fields and the remaining installed models keep their catalog values.
  */
-export type PiAiModelOverride = Omit<PiAiModelProfile, 'id'>
+export type PiAiModelOverride = Omit<PiAiModelProfile, 'id' | 'type'>
 
 /**
  * pi-ai wire-compatibility switches, set on the route (its models' default) or
@@ -2564,6 +2562,9 @@ export interface PiAiCompatProfile {
 
 /** One request modality a pi-ai model may accept. */
 export type PiAiModality = Model<Api>['input'][number]
+
+/** Operation family of a configured model row. */
+export type PiAiModelType = typeof MODEL_TYPES[number]
 
 /**
  * Selectable reasoning efforts for one model: each key is a level the model
@@ -2916,7 +2917,7 @@ export interface Config {
 
 - `inject`: `credentials` · `workspaceRegistry`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/media-generation/src/index.ts:62`](../packages/llm/media-generation/src/index.ts)
+- `source`: [`packages/llm/media-generation/src/index.ts:68`](../packages/llm/media-generation/src/index.ts)
 
 ```ts config-catalog
 /** The profile-owned connection and model roster and execution limits. */
@@ -2927,7 +2928,7 @@ export interface Config {
   readonly connections: Volatile<Roster['connections']>
   /** Model capabilities confirmed for the configured connections. */
   readonly models: Volatile<Roster['models']>
-  /** Default model config ID by operation; absent entries require explicit selection. */
+  /** Legacy default model ID by operation. An absent entry uses the first eligible provider row, if available. */
   readonly defaults: Volatile<Roster['defaults']>
   /** Maximum UTF-8 prompt bytes. */
   readonly maxPromptBytes: number
@@ -2950,9 +2951,11 @@ type Roster = {
   readonly defaults: Readonly<Record<string, string>>
 }
 
-type Connection = ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>
+type Connection = Pick<ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>,
+  'id' | 'version' | 'baseUrl' | 'credential' | 'downloadOrigins' | 'remoteCancellation'>
 
-type Model = ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>
+type Model = Pick<ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>,
+  'id' | 'connectionId' | 'model' | 'operations' | 'sizes' | 'formats' | 'seconds' | 'ratios' | 'resolutions'>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-media-generation -->
 

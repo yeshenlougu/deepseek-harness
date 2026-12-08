@@ -6,6 +6,7 @@ import { IconPlusOutlineRegular, IconTrashOutlineRegular, Switch, Tooltip } from
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import { modelDrafts } from './DeepSeekModelsEditor.tsx'
 import type { ModelsKey } from './locales.ts'
+import { modelTypeOf } from './model-type.ts'
 import styles from './ModelsSection.module.css'
 
 /** Declared levels in stored order, each with the value stored for it, whatever a hand edit left there. */
@@ -90,6 +91,7 @@ function outsideLevels(only: readonly string[], level: string, wire: unknown): b
  */
 export function validateReasoningEfforts(value: unknown, only?: readonly string[]): ReasoningEffortsFailure | undefined {
   for (const [index, model] of modelDrafts(value).entries()) {
+    if (modelTypeOf(model['type']) !== 'llm') continue
     const entries = readEfforts(model)
     if (entries === undefined) continue
     if (only !== undefined && entries.some(([level, wire]) => outsideLevels(only, level, wire))) {

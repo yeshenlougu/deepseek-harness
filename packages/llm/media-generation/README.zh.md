@@ -21,11 +21,11 @@ kind: "package-reference"
 <a id="configure"></a>
 ## 配置
 
-Web 自带媒体服务、工具和设置。打开**设置 → 模型 → 媒体生成模型 → 编辑媒体设置**，填写 BeeAPI 的 HTTPS 源地址和 API 密钥，再添加供应商模型 ID，选择它支持的操作。为要在工作区聊天中使用的各项操作指定默认模型。DSH 将密钥保存在 Host 凭据库，在 profile 补丁中保存引用。
+在**设置 → 模型**中编辑兼容 BeeAPI 的提供商。将模型列表中相应的模型类型设为**生图模型**或**视频模型**，再保存提供商。模型复用该提供商的 API 地址和已配置的密钥引用。使用 HTTPS 源地址或其 `/v1` 地址，例如 `https://beeapi.dev/v1`。
 
-[BeeAPI 覆盖层](src/examples/beeapi.patch.yml)展示了使用环境变量凭据的同类配置，其中包含图片操作。为视频添加模型和操作默认值时，请使用当前账号可用的模型 ID 和选项。[无限画布](../../experimental/media-canvas/README.zh.md)可单独启用，并复用同一套媒体模型。
+各媒体操作默认使用按提供商及模型顺序排列的首个可用模型。要指定其他模型，请使用 `pi-ai:<提供商>/<模型>` 配置 ID。[BeeAPI 覆盖层](src/examples/beeapi.patch.yml)展示了如何直接配置默认模型、模型参数范围和额外下载源。显式默认值优先。[无限画布](../../experimental/media-canvas/README.zh.md)使用同一套模型。
 
-每个连接都显式设置 `version`。替换供应商账号时需要更新版本，包括沿用同一凭据名保存另一个账号密钥的情况。Host 不会用已变更的连接处理原有任务。`downloadOrigins` 列出允许无凭据下载图片的精确 HTTPS 来源。目标渠道确认支持远端取消后，可以启用 `remoteCancellation`。
+通过提供商列表配置的模型仍有待处理任务时，请保持密钥引用对应同一账号。使用直接配置时，替换账号需更新连接的 `version`。Host 不会用已变更的连接处理原有任务。`downloadOrigins` 列出允许无凭据下载图片的精确 HTTPS 来源。目标渠道确认支持远端取消后，可以启用 `remoteCancellation`。
 
 媒体 Web 插件管理需认证的 `media.*` 路由。画布通过 `ctx.mediaWeb` 注册路由，复用媒体路由的所有者检查、JSON 正文大小限制和写请求同源检查。
 

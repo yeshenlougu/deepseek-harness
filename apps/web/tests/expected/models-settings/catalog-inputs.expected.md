@@ -4,6 +4,8 @@
     - button "通用设置"
     - button "模型"
     - button "插件管理"
+    - button "MCP 服务器"
+    - button "技能"
     - button "Agent 预设"
     - button "远程连接"
   - button "打开配置文件"
@@ -39,10 +41,16 @@
           - text: 模型目录 已自定义模型目录
           - button "恢复默认模型"
           - button "获取可用模型"
+          - text: 模型类型
           - button "调整模型顺序 1"
           - textbox "模型 ID 1":
             - /placeholder: 模型 ID
             - text: gpt-6-astra
+          - combobox "模型类型 1":
+            - option "LLM 模型" [selected]
+            - option "生图模型"
+            - option "Embedding 模型"
+            - option "视频模型"
           - button "模型选项 1" [expanded]
           - button "删除模型 1"
           - textbox "显示名称 1":

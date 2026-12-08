@@ -93,7 +93,7 @@ export function useModelRows(
       setRows(rows.map((row, at) => at === index ? { ...row, expanded: !row.expanded } : row))
     },
     edit: (index: number, field: CapacityField, text: string | undefined): void => {
-      setRows(rows.map((row, at) => {
+      setRows(current => current.map((row, at) => {
         if (at !== index) return row
         const editing = new Map(row.editing)
         if (text === undefined) editing.delete(field)

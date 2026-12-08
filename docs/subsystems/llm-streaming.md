@@ -1199,6 +1199,28 @@ Types: [FileAttachmentRef](attachment.md) · [ImageAttachmentRef](attachment.md)
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 
+<a id="ctxprovidermodelcatalog--providermodelcatalog"></a>
+
+### `ctx.providerModelCatalog` — `ProviderModelCatalog`
+
+Read media routing metadata from the current provider configuration.
+
+```ts cordis-catalog
+/**
+ * Read explicitly typed image and video models whose routes have media connections.
+ * @returns The current rows in configured provider and model order.
+ */
+listMediaModels(): readonly ProviderMediaModel[]
+
+/**
+ * Read current connections, including routes whose media rows were removed or retyped.
+ * @returns Configured routes with an eligible endpoint and explicit credential reference, in provider order.
+ */
+listMediaConnections(): readonly ProviderMediaConnection[]
+```
+
+Source: [`packages/llm/llm-pi-ai/src/types.ts`](../../packages/llm/llm-pi-ai/src/types.ts)
+
 <a id="llm-events"></a>
 
 ### `llm/*` events

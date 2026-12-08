@@ -1,7 +1,6 @@
 /** Same-origin media reads and explicit recovery of existing tasks. */
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { z } from 'zod'
-import { mediaSettingsViewSchema, type MediaSettingsEdit } from '../settings-schema.ts'
 import { recordSchema } from '../schema.ts'
 
 const assetSchema = z.object({ id: z.uuid(), mime: z.string(), size: z.number().int().positive() })
@@ -62,34 +61,6 @@ async function readTask(workspaceId: WorkspaceId, taskId: string, signal: AbortS
   return result
 }
 
-const settingsURL = '/api/media.settings'
-
-function readSettings(signal: AbortSignal) {
-  return request(settingsURL, mediaSettingsViewSchema, signal)
-}
-
-const saveFailure = z.object({ error: z.enum([
-  'MEDIA_BAD_REQUEST', 'MEDIA_SETTINGS_INVALID', 'MEDIA_SETTINGS_ORIGIN', 'MEDIA_SETTINGS_KEY_REQUIRED',
-  'MEDIA_SETTINGS_CONNECTION_IN_USE', 'MEDIA_SETTINGS_READ_ONLY', 'MEDIA_CONFLICT',
-]) })
-const savedSchema = z.object({ saved: z.literal(true) })
-
-async function saveSettings(edit: MediaSettingsEdit) {
-  try {
-    const response = await fetch(settingsURL, {
-      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify(edit),
-    })
-    const payload: unknown = await response.json()
-    if (response.ok && savedSchema.safeParse(payload).success) return { kind: 'success' } as const
-    const failure = saveFailure.safeParse(payload)
-    if (failure.success) return { kind: 'invalid', code: failure.data.error } as const
-  } catch (_requestFailed) {
-    return { kind: 'unconfirmed' } as const
-  }
-  return { kind: 'unconfirmed' } as const
-}
-
 /** Recovery addresses the current task only; this client has no submission callback. */
 export type MediaRecovery = 'cancel' | 'retryFetch'
 
@@ -105,5 +76,5 @@ async function recoverTask(
   return result.kind === 'success' ? { kind: 'success', value: result.value.disposition } : result
 }
 
-/** Narrow transport injected into Chat and Models views. */
-export const mediaRequests = { readTask, readSettings, recoverTask, saveSettings }
+/** Narrow transport injected into Chat task cards. */
+export const mediaRequests = { readTask, recoverTask }

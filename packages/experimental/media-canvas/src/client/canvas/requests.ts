@@ -4,8 +4,8 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { z } from 'zod'
 import { CanvasPlanError, parseCanvasGraph, type CanvasGraph, type CanvasNodeId } from '../../canvas-graph.ts'
 import type { CanvasRunId } from '../../canvas-graph.ts'
-import { canvasMediaAction, canvasMediaState } from '../../canvas-media-schema.ts'
-import type { MediaAssetId, MediaTaskId } from '@deepseek-ai/dsh-media-generation/types'
+import { canvasMediaAction, canvasMediaState, canvasOperationSchema, canvasOptionsSchema } from '../../canvas-media-schema.ts'
+import type { MediaAssetId, MediaRequest, MediaTaskId } from '@deepseek-ai/dsh-media-generation/types'
 
 const nodeId = z.string().min(1).max(128).transform(id => brandString<CanvasNodeId>(id))
 const runId = z.string().min(1).max(128).transform(id => brandString<CanvasRunId>(id))
@@ -45,12 +45,47 @@ export type RunView = z.infer<typeof runSchema>
 export type CanvasFailure = 'denied' | 'conflict' | 'invalid' | 'unavailable'
 type Result<T> = { readonly kind: 'success'; readonly value: T } | { readonly kind: CanvasFailure }
 
-type Route = 'canvasGraph' | 'canvasRuns' | 'canvasRun' | 'canvasStart' | 'canvasStop'
+type Route = 'canvasGraph' | 'canvasRuns' | 'canvasRun' | 'canvasStart' | 'canvasStop' | 'models' | 'tasks' | 'submission' | 'submit'
+
+const mediaModelSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().optional(),
+  model: z.string().min(1),
+  operations: z.array(canvasOperationSchema),
+  sizes: z.array(z.string().min(1)),
+  formats: z.array(canvasOptionsSchema.shape.format.unwrap()),
+  seconds: z.array(z.int().positive()),
+  ratios: z.array(z.string().min(1)),
+  resolutions: z.array(z.string().min(1)),
+})
+const mediaCatalogSchema = z.object({
+  models: z.array(mediaModelSchema),
+  defaults: z.partialRecord(canvasOperationSchema, z.string().min(1)),
+})
+const mediaTaskSchema = z.object({
+  id: z.uuid().transform(id => brandString<MediaTaskId>(id)),
+  operation: canvasOperationSchema,
+  state: canvasMediaState,
+  updatedAt: z.number().nonnegative(),
+  assets: z.array(z.object({
+    id: z.uuid().transform(id => brandString<MediaAssetId>(id)), mime: z.string(), size: z.int().positive(),
+  })),
+  failure: z.object({ code: z.string(), stage: canvasMediaState, action: canvasMediaAction }).optional(),
+})
+const mediaTasksSchema = z.array(mediaTaskSchema).max(50)
+
+/** An available generating model and its declared parameter choices. */
+export type CanvasMediaModel = z.infer<typeof mediaModelSchema>
+/** Workspace media model choices and defaults by generation operation. */
+export type CanvasMediaCatalog = z.infer<typeof mediaCatalogSchema>
+/** Workspace-authorized generation status and published artifacts. */
+export type CanvasMediaTask = z.infer<typeof mediaTaskSchema>
 
 async function request<T>(
-  route: Route, workspaceId: WorkspaceId, signal: AbortSignal, decode: (value: unknown) => T, payload?: object, id?: CanvasRunId,
+  route: Route, workspaceId: WorkspaceId, signal: AbortSignal, decode: (value: unknown) => T, payload?: object,
+  coordinates: Readonly<Record<string, string>> = {},
 ): Promise<Result<T>> {
-  const query = new URLSearchParams({ workspaceId, ...(id === undefined ? {} : { runId: id }) })
+  const query = new URLSearchParams({ workspaceId, ...coordinates })
   try {
     const response = await fetch(`/api/media.${route}?${query}`, {
       signal, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
@@ -88,9 +123,17 @@ export const canvasRequests = {
   readHistory: (workspaceId: WorkspaceId, signal: AbortSignal) =>
     request('canvasRuns', workspaceId, signal, raw => summaries.parse(raw)),
   readRun: (workspaceId: WorkspaceId, id: CanvasRunId, signal: AbortSignal) =>
-    request('canvasRun', workspaceId, signal, raw => runSchema.refine(run => run.id === id).parse(raw), undefined, id),
+    request('canvasRun', workspaceId, signal, raw => runSchema.refine(run => run.id === id).parse(raw), undefined, { runId: id }),
   startRun: (workspaceId: WorkspaceId, revision: number, targetNodeId: CanvasNodeId | undefined, id: CanvasRunId, signal: AbortSignal) =>
     request('canvasStart', workspaceId, signal, raw => runSchema.refine(run => run.id === id).parse(raw), { expectedRevision: revision, targetNodeId, runId: id }),
   stopRun: (workspaceId: WorkspaceId, id: CanvasRunId, signal: AbortSignal) =>
-    request('canvasStop', workspaceId, signal, raw => runSchema.refine(run => run.id === id).parse(raw), {}, id),
+    request('canvasStop', workspaceId, signal, raw => runSchema.refine(run => run.id === id).parse(raw), {}, { runId: id }),
+  readMediaModels: (workspaceId: WorkspaceId, signal: AbortSignal) =>
+    request('models', workspaceId, signal, raw => mediaCatalogSchema.parse(raw)),
+  readMediaTasks: (workspaceId: WorkspaceId, signal: AbortSignal) =>
+    request('tasks', workspaceId, signal, raw => mediaTasksSchema.parse(raw)),
+  readMediaSubmission: (workspaceId: WorkspaceId, operationId: string, signal: AbortSignal) =>
+    request('submission', workspaceId, signal, raw => raw === null ? undefined : mediaTaskSchema.parse(raw), undefined, { operationId }),
+  submitMedia: (workspaceId: WorkspaceId, operationId: string, input: MediaRequest, signal: AbortSignal) =>
+    request('submit', workspaceId, signal, raw => mediaTaskSchema.parse(raw), { operationId, request: input }),
 }

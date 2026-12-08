@@ -6,7 +6,7 @@ import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { CanvasGraph } from '../../canvas-graph.ts'
 import type { CanvasRunId } from '../../canvas-graph.ts'
-import { canvasRequests, type CanvasFailure, type RunSummary, type RunView } from './requests.ts'
+import { canvasRequests, type CanvasFailure, type CanvasMediaCatalog, type CanvasMediaTask, type RunSummary, type RunView } from './requests.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -22,10 +22,14 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'media-canvas-history': readonly RunSummary[]
     /** A selected run's current state. */
     'media-canvas-run': RunView
+    /** Available models and their parameter choices in this workspace. */
+    'media-canvas-media-models': CanvasMediaCatalog
+    /** Recent media task receipts and their published outputs. */
+    'media-canvas-media-tasks': readonly CanvasMediaTask[]
   }
 }
 
-type CanvasResource = 'graph' | 'history' | 'run'
+type CanvasResource = 'graph' | 'history' | 'run' | 'media-models' | 'media-tasks'
 
 /**
  * Make a resource address scoped to the current workspace and optionally a run.
@@ -104,4 +108,12 @@ export function registerCanvasResources(ctx: Context): void {
         run => run.state === 'running' || run.state === 'stopping' ? 1400 : undefined)
     },
   }), 'media canvas: run resource')
+  ctx.effect(() => ctx.resources.register({
+    protocol: 'media-canvas-media-models',
+    open: (address, { signal }) => watch(signal, () => canvasRequests.readMediaModels(coordinates(address)[0], signal), () => 4000),
+  }), 'media canvas: models resource')
+  ctx.effect(() => ctx.resources.register({
+    protocol: 'media-canvas-media-tasks',
+    open: (address, { signal }) => watch(signal, () => canvasRequests.readMediaTasks(coordinates(address)[0], signal), () => 2000),
+  }), 'media canvas: tasks resource')
 }

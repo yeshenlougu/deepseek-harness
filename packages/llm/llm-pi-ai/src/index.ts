@@ -75,11 +75,11 @@ import { discoverModels } from './discovery.ts'
 import type { StoredModelDiscoveryProfile } from './discovery.ts'
 import { registerPiAiFlows } from './login.ts'
 import { providerDefaultsOf } from './provider-data.ts'
-import type { PiAiRequestHeaderContext } from './types.ts'
+import type { PiAiRequestHeaderContext, ProviderMediaConnection, ProviderMediaModel, ProviderModelCatalog } from './types.ts'
 
 export { PiAiAdapter } from './adapter.ts'
 export type { PiAiAdapterOptions } from './adapter.ts'
-export type { PiAiRequestHeaderContext } from './types.ts'
+export type { PiAiRequestHeaderContext, ProviderMediaConnection, ProviderMediaModel, ProviderModelCatalog } from './types.ts'
 export { Config } from './config.ts'
 export type {
   Options,
@@ -87,6 +87,7 @@ export type {
   PiAiModality,
   PiAiModelOverride,
   PiAiModelProfile,
+  PiAiModelType,
   PiAiProviderProfile,
   PiAiReasoningEfforts,
   PiAiThinkingFormat,
@@ -98,6 +99,11 @@ export const name = 'llm-pi-ai'
 export const inject = ['llm']
 
 declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Explicit provider model and connection metadata for Host media consumers. */
+    providerModelCatalog: ProviderModelCatalog
+  }
+
   interface Events {
     /**
      * Prepare headers for one pi-ai inference call, excluding model discovery.
@@ -123,16 +129,12 @@ const NS = 'llm-pi-ai'
  * Sorted by provider so a settings document that merely reorders its keys is
  * not mistaken for a route change.
  */
-function registrationFacts(profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>): unknown {
-  return [...profiles.entries()]
+function registrationFacts(profiles: readonly ResolvedPiAiProviderProfile[]): unknown {
+  return profiles
     // `displayName` rides along because the registry hands it to every selector
     // through `providerInfo()`: a rename that did not re-register would leave
     // the old label showing until some unrelated fact happened to change.
-    .map(([provider, profile]) => ({
-      provider,
-      displayName: profile.displayName,
-      retryPolicy: profile.retryPolicy,
-    }))
+    .map(({ provider, displayName, retryPolicy }) => ({ provider, displayName, retryPolicy }))
     .sort((left, right) => left.provider.localeCompare(right.provider))
 }
 
@@ -177,25 +179,27 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settingsNs = ctx.fiber.entry?.options.id ?? NS
   let lastRaw: ReturnType<Config['providers']['get']> | undefined
-  let memoized: ReadonlyMap<string, ResolvedPiAiProviderProfile> | undefined
-  /**
-   * The resolved profiles for the current configuration, memoized by the raw
-   * snapshot's identity — which is also what makes the adapter's own snapshot
-   * stable across operations that observe no change.
-   *
-   * Catalog diagnostics stay in the snapshot beside serviceable models, so
-   * stored configuration remains visible after an installed catalog changes.
-   * Scalar configuration errors still reject resolution.
-   */
-  const profiles = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => {
+  let memoized: {
+    profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>
+    mediaConnections: readonly ProviderMediaConnection[]
+    mediaModels: readonly ProviderMediaModel[]
+  } | undefined
+  /** Resolve once per Config snapshot and retain catalog diagnostics for editing. */
+  const current = (): NonNullable<typeof memoized> => {
     const raw = config.providers.get()
     if (raw === lastRaw && memoized !== undefined) return memoized
-    const next = resolveProfiles(structuredClone(raw) as import('./config.ts').Options['providers'], 'deferred')
+    const profiles = resolveProfiles(structuredClone(raw) as import('./config.ts').Options['providers'], 'deferred')
+    const routes = [...profiles.values()]
+    memoized = {
+      profiles,
+      mediaConnections: routes.flatMap(({ mediaConnection }) => mediaConnection === undefined ? [] : [mediaConnection]),
+      mediaModels: routes.flatMap(({ mediaModels }) => mediaModels),
+    }
     lastRaw = raw
-    memoized = next
-    return next
+    return memoized
   }
-  profiles()
+  const profiles = () => current().profiles
+  current()
   ctx.on('internal/config', (fiber, next) => {
     const raw: unknown = next()
     if (fiber !== ctx.fiber) return raw
@@ -327,7 +331,8 @@ export function apply(ctx: Context, config: Config): void {
   let registration: AdapterRegistrationHandle | undefined
   let registeredFacts: unknown
   const ensureRegistrationFacts = (): void => {
-    const facts = registrationFacts(profiles())
+    const llmProfiles = [...profiles().values()].filter(({ llmEnabled }) => llmEnabled)
+    const facts = registrationFacts(llmProfiles)
     if (deepEqualJson(facts, registeredFacts)) return
     // The registry captures the route set and each route's retry policy at
     // registration, so a change to either must re-register. The swap is
@@ -335,7 +340,7 @@ export function apply(ctx: Context, config: Config): void {
     // conflicting route leaves the previous routes serving requests, and
     // `registeredFacts` only advances once the registry actually holds the
     // new set — so returning to a working configuration always re-applies.
-    const routes = [...profiles().keys()]
+    const routes = llmProfiles.map(({ provider }) => provider)
     if (registration === undefined) {
       // Dormant bare mount: nothing is registered until a section supplies
       // profiles, and an empty section keeps it that way.
@@ -350,6 +355,11 @@ export function apply(ctx: Context, config: Config): void {
     registeredFacts = facts
   }
   ensureRegistrationFacts()
+
+  ctx.provide('providerModelCatalog', {
+    listMediaModels: () => current().mediaModels,
+    listMediaConnections: () => current().mediaConnections,
+  })
 
   ctx.on('loader/volatile-update', () => {
     try { ensureRegistrationFacts(); ensureDirectory() }

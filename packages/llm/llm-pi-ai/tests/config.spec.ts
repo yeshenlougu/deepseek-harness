@@ -57,6 +57,44 @@ describe('reasoning schema boundary', () => {
   })
 })
 
+describe('model type schema boundary', () => {
+  it.each(['llm', 'image', 'embedding', 'video'] as const)('preserves %s as an explicit model type', (type) => {
+    const config = configWith({ type })() as Options
+    expect(config.providers?.['acme-gateway']?.models?.[0]?.type).toBe(type)
+    expect(() => { assertServiceable(config) }).not.toThrow()
+  })
+
+  it('rejects unknown and valueless types and types on installed overrides', () => {
+    expect(configWith({ type: 'classifier' })).toThrow()
+    expect(() => { assertServiceable(configWith({ type: null })() as Options) }).toThrow(/type must be one of/)
+    expect(() => { assertServiceable({ providers: { openai: {
+      modelOverrides: { 'gpt-4.1': { type: 'image' } },
+    } } } as Options) }).toThrow(/sets "type"; declare the model in the models list/)
+  })
+
+  it('rejects duplicate model IDs across types', () => {
+    const config = routeWith({ models: [{ id: 'm' }, { id: 'm', type: 'image' }] })() as Options
+    expect(() => { assertServiceable(config) }).toThrow(/lists model "m" more than once/)
+  })
+
+  it('keeps image rows editable without a valid media connection', () => {
+    const imageModel = { id: 'image', type: 'image' } as const
+    const rejected = [
+      'https://gateway.test/path/v1', 'https://gateway.test/old/../v1', 'https://gateway.test/v1?',
+      'https://gateway.test/v1#', 'https://user:secret@gateway.test/v1', 'https://{GATEWAY}/v1',
+      'http://gateway.test/v1', 'https://bad:port/v1', 'https://gateway.test/v1\n',
+    ]
+    for (const baseURL of rejected) {
+      const provider = resolveProfiles({ gateway: { apiKeyEnv: 'TEST_KEY', baseURL, models: [imageModel] } }).get('gateway')
+      expect(provider).toMatchObject({ llmEnabled: false, mediaModels: [] })
+      expect(provider?.mediaConnection).toBeUndefined()
+    }
+    const provider = resolveProfiles({ gateway: { baseURL: 'https://gateway.test/v1', models: [imageModel] } }).get('gateway')
+    expect(provider).toMatchObject({ llmEnabled: false, mediaModels: [] })
+    expect(provider?.mediaConnection).toBeUndefined()
+  })
+})
+
 describe('modality schema boundary', () => {
   it('rejects a modality pi-ai does not know, at either level', () => {
     expect(configWith({ input: ['audio'] })).toThrow(/expected/)

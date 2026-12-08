@@ -24,14 +24,17 @@ import type { ResolvedRetryPolicy, RetryPolicyConfig } from '@deepseek-ai/dsh-ll
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import {
   CACHE_CONTROL_FORMATS,
+  catalogProvider,
   CHAT_TEMPLATE_VARS,
   MAX_TOKENS_FIELDS,
   MODALITIES,
+  MODEL_TYPES,
   PiAiCatalogError,
   resolveRouteModels,
   SUPPORTED_THINKING_FORMATS,
   THINKING_LEVELS,
   THINKING_TOKEN_BUDGET_FIELDS,
+  usesLlmCatalog,
 } from './catalog.ts'
 import type {
   PiAiCompatProfile,
@@ -42,6 +45,8 @@ import type {
   RouteCatalog,
 } from './catalog.ts'
 import { buildProvider, supportedProtocols } from './provider.ts'
+import { providerDefaultsOf } from './provider-data.ts'
+import type { ProviderMediaConnection, ProviderMediaModel } from './types.ts'
 
 /** Default maximum idle interval while an adapter stream read is outstanding. */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000
@@ -96,6 +101,7 @@ export type {
   PiAiModality,
   PiAiModelOverride,
   PiAiModelProfile,
+  PiAiModelType,
   PiAiReasoningEfforts,
   PiAiThinkingFormat,
 } from './catalog.ts'
@@ -107,17 +113,16 @@ export interface PiAiProviderProfile {
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
-   * Wire protocol every model on this route speaks. Omission keeps each
-   * installed catalog model's own protocol, which is why a catalog route needs
-   * no protocol at all; a route the catalog does not ship must name one.
+   * Chat wire protocol. Omission keeps each installed chat model's protocol.
+   * A hand-declared route with LLM rows must name one.
    */
   api?: string
   /** Endpoint for this route's models; defaults to the installed catalog's endpoint. */
   baseURL?: string
   /**
-   * This route's model catalog. Omission serves the installed catalog for the
-   * route unchanged; an explicit list replaces it, each entry defaulting its
-   * unset fields from the installed model of the same id.
+   * Explicit model rows. Omission or an empty list uses the installed chat catalog.
+   * A nonempty list replaces that catalog. LLM rows inherit unset chat fields
+   * from installed models with the same ID.
    */
   models?: PiAiModelProfile[]
   /**
@@ -236,9 +241,15 @@ export interface ResolvedPiAiProviderProfile
   maxImageBytes?: number
   /** Immutable retry policy captured with this provider route. */
   retryPolicy: ResolvedRetryPolicy
+  /** Whether the configuration requests this route in the LLM runtime. */
+  llmEnabled: boolean
+  /** Eligible media endpoint and explicit credential reference, when configured. */
+  mediaConnection?: ProviderMediaConnection
+  /** Explicit image and video rows available to the media consumer. */
+  mediaModels: readonly ProviderMediaModel[]
   /**
-   * The pi-ai provider containing this route's serviceable models. Absent when
-   * a stored route cannot be constructed; its configuration remains editable.
+   * The pi-ai provider containing this route's serviceable LLM models. Absent
+   * for media-only and embedding-only routes, or if a stored chat route cannot be constructed.
    */
   piProvider?: Provider
   /** First model diagnostic, or the route failure when no model diagnostic is available. */
@@ -352,6 +363,7 @@ const modelFields = {
 
 const modelProfile: z<PiAiModelProfile> = z.object({
   id: z.string().required(),
+  type: z.union(MODEL_TYPES),
   ...modelFields,
 })
 
@@ -438,6 +450,24 @@ function assertValidHeaders(provider: string, headers: Readonly<Record<string, s
   }
 }
 
+/** Resolve a fixed media origin without rewriting gateway paths or sending native credentials. */
+function resolveMediaConnection(
+  provider: string,
+  configuredBaseURL: string | undefined,
+  credentialRef: CredentialRef | undefined,
+): ProviderMediaConnection | undefined {
+  if (credentialRef === undefined) return undefined
+  const installed = catalogProvider(provider)
+  const baseURL = configuredBaseURL ?? (installed === undefined ? undefined : providerDefaultsOf(installed).defaultBaseURL)
+  // Check the raw URL before parsing so path normalization cannot turn it into an eligible media origin.
+  if (baseURL === undefined || baseURL.trim() !== baseURL
+    || !/^https?:\/\/[^/?#\\@{}\s\p{Cc}]+(?:\/(?:v1\/?)?)?$/iu.test(baseURL)) return undefined
+  const url = URL.parse(baseURL)
+  if (url === null) return undefined
+  if (url.protocol === 'http:' && url.hostname !== '127.0.0.1' && url.hostname !== '[::1]') return undefined
+  return { provider, baseURL: url.origin, credentialRef }
+}
+
 /**
  * Resolve scalar defaults and materialize each route's serviceable models.
  * Deferred catalog validation retains diagnostics without deleting configured
@@ -521,6 +551,9 @@ export function resolveProfiles(
     // always shown route keys, and a catalog route must not silently rename
     // itself on every configuration surface just because it gained a profile.
     const displayName = source.displayName ?? provider
+    const llmEnabled = usesLlmCatalog(source.models)
+    const ref = source.apiKeyEnv === undefined ? undefined : credentialRef(source.apiKeyEnv)
+    const mediaConnection = resolveMediaConnection(provider, source.baseURL, ref)
     let catalog: RouteCatalog | undefined
     let piProvider: Provider | undefined
     let catalogError: string | undefined
@@ -537,25 +570,30 @@ export function resolveProfiles(
         defaultMaxTokens: source.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
       }, validation)
       catalogError = catalog.modelErrors.values().next().value
-      piProvider = buildProvider({
-        provider,
-        displayName,
-        ...source.api === undefined ? {} : { api: source.api },
-        ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
-        models: catalog.models,
-        namesCredential: source.apiKeyEnv !== undefined,
-      })
+      if (llmEnabled) {
+        piProvider = buildProvider({
+          provider,
+          displayName,
+          ...source.api === undefined ? {} : { api: source.api },
+          ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
+          models: catalog.models,
+          namesCredential: ref !== undefined,
+        })
+      }
     } catch (error) {
       if (validation === 'strict' || !(error instanceof PiAiCatalogError)) throw error
       catalogError ??= error.message
     }
-    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source
+    const { apiKeyEnv: _apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source
     resolved.set(provider, {
       ...rest,
       ...requestImageMaxBytes === undefined ? {} : { maxImageBytes: requestImageMaxBytes },
       provider,
       displayName,
-      ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
+      llmEnabled,
+      ...ref === undefined ? {} : { apiKeyEnv: ref },
+      ...mediaConnection === undefined ? {} : { mediaConnection },
+      mediaModels: mediaConnection === undefined ? [] : (catalog?.mediaModels ?? []).map(row => ({ ...mediaConnection, ...row })),
       streamIdleTimeoutMs,
       maxRequestImageBytes,
       maxRequestImages,

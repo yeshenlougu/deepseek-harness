@@ -121,10 +121,24 @@ export class MediaLedger {
       RETURNING *
     `).get(randomUUID(), scope.workspaceId, scope.actorId, operationId, fingerprint, JSON.stringify(record), record.state, record.nextAt, Date.now())
     if (row) return taskFromRow(row)
-    const existing = this.db.prepare('SELECT * FROM tasks WHERE workspace = ? AND actor = ? AND operation_id = ?')
-      .get(scope.workspaceId, scope.actorId, operationId)
+    const existing = this.submissionRow(scope, operationId)
     if (!existing || existing.fingerprint !== fingerprint) throw new MediaError('MEDIA_CONFLICT', 'This operation ID already belongs to a different request')
     return taskFromRow(existing)
+  }
+
+  private submissionRow(scope: MediaScope, operationId: string) {
+    return this.db.prepare('SELECT * FROM tasks WHERE workspace = ? AND actor = ? AND operation_id = ?')
+      .get(scope.workspaceId, scope.actorId, operationId)
+  }
+
+  /** Read an existing reservation without enqueuing another request.
+   * @param scope - validated owner.
+   * @param operationId - stable key originally used for submission.
+   * @returns the matching task or undefined.
+   */
+  findSubmission(scope: MediaScope, operationId: string): StoredTask | undefined {
+    const row = this.submissionRow(scope, operationId)
+    return row && taskFromRow(row)
   }
 
   /**

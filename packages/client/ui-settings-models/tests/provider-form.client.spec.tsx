@@ -35,6 +35,7 @@ const PiAiConfig = Schema.object({
     baseURL: Schema.string(),
     models: Schema.array(Schema.object({
       id: Schema.string().required(),
+      type: Schema.union(['llm', 'image', 'embedding', 'video']),
       name: Schema.string(),
       contextWindow: Schema.number(),
       maxTokens: Schema.number(),
@@ -287,6 +288,27 @@ describe('reasoningLevelChoices', () => {
 })
 
 describe('model list editing', () => {
+  it('saves a new model type and preserves the rest of the model list', async () => {
+    const chat = { id: 'chat', contextWindow: 65_536, reasoningEfforts: { high: 'high' } }
+    const embedding = { id: 'embedding', type: 'embedding' }
+    const { mutate } = await mountSection({
+      providers: {
+        openai: { baseURL: 'https://proxy.example/v1/', apiKeyEnv: 'OPENAI_API_KEY', models: [chat, embedding] },
+      },
+    })
+    openEditor('openai')
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: `${en.modelType} 2` }).value).toBe('embedding')
+    fireEvent.change(screen.getByRole('combobox', { name: `${en.modelType} 1` }), { target: { value: 'video' } })
+    expect(screen.queryByText(en.mediaModelsNeedKey)).toBeNull()
+    expect(screen.queryByText(en.mediaModelsNeedBaseUrl)).toBeNull()
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops).toEqual([{
+      op: 'set', path: ['providers', 'openai', 'models'], value: [{ ...chat, type: 'video' }, embedding],
+    }])
+  })
+
   it('changes image input without rewriting a neighboring model declaration', async () => {
     const neighbor = { id: 'vision', input: ['image'], name: 'Kept vision model' }
     const { mutate } = await mountSection({
@@ -1006,6 +1028,32 @@ describe('hand-declared providers', () => {
     expect(mutate).toHaveBeenCalledOnce()
     expect(set).toHaveBeenCalledOnce()
     expect(initialize).not.toHaveBeenCalled()
+  })
+
+  it('shows media setup warnings without blocking a custom provider save', async () => {
+    const { mutate, onClose } = mountCard()
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.example/chat' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'model' } })
+    const type = screen.getByRole('combobox', { name: `${en.modelType} 1` })
+    fireEvent.change(type, { target: { value: 'embedding' } })
+    expect(screen.queryByText(en.mediaModelsNeedKey)).toBeNull()
+    expect(screen.queryByText(en.mediaModelsNeedBaseUrl)).toBeNull()
+
+    fireEvent.change(type, { target: { value: 'image' } })
+    expect(screen.getByText(en.mediaModelsNeedKey)).toBeDefined()
+    expect(screen.getByText(en.mediaModelsNeedBaseUrl)).toBeDefined()
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'http://127.0.0.1:54321/v1' } })
+    expect(screen.queryByText(en.mediaModelsNeedBaseUrl)).toBeNull()
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'test-key' } })
+    expect(screen.queryByText(en.mediaModelsNeedKey)).toBeNull()
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: '' } })
+    expect(screen.getByText(en.mediaModelsNeedKey)).toBeDefined()
+    fireEvent.click(screen.getByText(en.create))
+
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(firstMutate(mutate).ops[0]?.value).toMatchObject({ models: [{ id: 'model', type: 'image' }] })
   })
 
   it('writes the whole profile and the key under the derived reference', async () => {

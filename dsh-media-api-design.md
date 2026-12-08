@@ -116,7 +116,7 @@ Session 日志通过工具调用与结果记录模型看见的任务、产物引
 
 ## 3. 模型设置与聊天
 
-在「设置 → 模型」的 `settings.models.footer` 增加「媒体生成模型」。供应商连接保存协议、站点地址及凭据引用。图片和视频模型关联连接，保存上游 ID、操作能力及参数范围。用户可导入目录或手动录入模型 ID，分别为 `image.generate`、`image.edit`、`video.generate`、`video.from_image` 设置默认模型及参数。表单只显示当前操作支持的尺寸、格式、时长等选项。连接检测走目录等只读请求，凭据只回显配置状态。 [模型设置插槽](packages/client/ui-settings-models/src/client/ModelsSection.tsx#L722)
+在「设置 → 模型」的提供商模型列表逐行选择类型。生图和视频模型复用该提供商的 API 地址和凭据引用。直接媒体配置可声明操作默认值、模型参数范围及下载源。 [媒体配置](packages/llm/media-generation/README.zh.md#configure)
 
 | 用户消息 | 聊天行为 |
 | --- | --- |

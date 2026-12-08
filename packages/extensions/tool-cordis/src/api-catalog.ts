@@ -2751,10 +2751,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'scope', description: 'authenticated owner and requested Workspace.' }],
       },
       {
-        signature: 'listModels(scope: MediaScope, operation?: MediaOperation): { models: Omit<Model, \'connectionId\'>[]; defaults: Record<string, string> }',
+        signature: 'listModels(scope: MediaScope, operation?: MediaOperation): { models: (Omit<Model, \'connectionId\'> & { readonly name?: string })[] defaults: Record<string, string> }',
         description: 'List configured model capabilities without credentials or connection URLs.',
         parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'operation', description: 'optional operation filter.' }],
-        returns: 'admitted model configuration entries and operation defaults.',
+        returns: 'model configuration entries, projected display names when supplied, and operation defaults.',
       },
       {
         signature: 'resolve(scope: MediaScope, request: MediaRequest): MediaSpec',
@@ -2773,6 +2773,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Get an authorized task without acquiring or resubmitting it.',
         parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'id', description: 'task identifier.' }],
         returns: 'current task and published assets.',
+      },
+      {
+        signature: 'findSubmission(scope: MediaScope, operationId: string): MediaTask | undefined',
+        description: 'Read a submission receipt without reserving another task.',
+        parameters: [{ name: 'scope', description: 'authenticated Workspace owner.' }, { name: 'operationId', description: 'client operation key used for the original submission.' }],
+        returns: 'the authorized task, or undefined when no reservation currently exists.',
       },
       {
         signature: 'listTasks(scope: MediaScope, before?: { id: string; updatedAt: number }): MediaTask[]',
@@ -3205,6 +3211,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'readonly telemetryDisabledEnv: string | undefined',
         description: 'Launch-time DSH_TELEMETRY_DISABLED value; any non-empty value opts out.',
         parameters: [],
+      },
+    ],
+  },
+  {
+    key: 'providerModelCatalog',
+    summary: 'Read media routing metadata from the current provider configuration.',
+    description: 'Read media routing metadata from the current provider configuration.',
+    methods: [
+      {
+        signature: 'listMediaModels(): readonly ProviderMediaModel[]',
+        description: 'Read explicitly typed image and video models whose routes have media connections.',
+        parameters: [],
+        returns: 'The current rows in configured provider and model order.',
+      },
+      {
+        signature: 'listMediaConnections(): readonly ProviderMediaConnection[]',
+        description: 'Read current connections, including routes whose media rows were removed or retyped.',
+        parameters: [],
+        returns: 'Configured routes with an eligible endpoint and explicit credential reference, in provider order.',
       },
     ],
   },
@@ -9751,6 +9776,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PromptSubmitResult',
     declaration: 'export type PromptSubmitResult = {\n    text: string;\n    context?: readonly string[];\n    drop?: undefined;\n} | {\n    drop: string;\n    text?: undefined;\n    context?: undefined;\n};',
+  },
+  {
+    name: 'ProviderMediaConnection',
+    declaration: 'export interface ProviderMediaConnection {\n    readonly provider: string;\n    readonly baseURL: string;\n    readonly credentialRef: CredentialRef;\n}',
+  },
+  {
+    name: 'ProviderMediaModel',
+    declaration: 'export interface ProviderMediaModel extends ProviderMediaConnection {\n    readonly model: string;\n    readonly name: string;\n    readonly type: \'image\' | \'video\';\n}',
   },
   {
     name: 'ProviderRequestId',

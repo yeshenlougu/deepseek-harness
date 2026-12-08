@@ -1,18 +1,19 @@
-/** Workspace selection, durable graph editing, and explicit run controls. */
+/** Workspace selection, generation modes, and durable graph editing. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import { Button, IconLayersOutlineRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconLayersOutlineRegular, SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { CANVAS_GRAPH_LIMITS, canvasPortsByKind, CanvasPlanError, parseCanvasGraph, type CanvasEdge, type CanvasGraph, type CanvasNode, type CanvasNodeId } from '../../canvas-graph.ts'
 import type { CanvasRunId } from '../../canvas-graph.ts'
 import type { MediaAssetId } from '@deepseek-ai/dsh-media-generation/types'
 import { CanvasStatus, NodeInspector, RunDetails } from './CanvasDetails.tsx'
 import { CanvasScene } from './CanvasScene.tsx'
+import { GenerationWorkbench, type GenerationMode } from './GenerationWorkbench.tsx'
 import { connect, createNode, defaultNodePosition, inspectRun, type Point } from './graphEditor.ts'
 import type { CANVAS_NS } from './locale.ts'
 import type { canvasRequests, CanvasFailure, RunView } from './requests.ts'
@@ -20,7 +21,7 @@ import { canvasAddress } from './resources.ts'
 import css from './Canvas.module.css'
 
 type LocaleProps = PropsLocale<typeof CANVAS_NS>
-type PageProps = PropsRuntime<'main'> & LocaleProps & { requests: typeof canvasRequests }
+type PageProps = Pick<PropsRuntime<'main'>, 'useWorkspaces' | 'useResource'> & LocaleProps & { requests: typeof canvasRequests }
 type EditorProps = Pick<PageProps, 't' | 'requests' | 'useResource'> & {
   workspaceId: WorkspaceId
   initial: CanvasGraph
@@ -32,36 +33,63 @@ type Message = 'denied' | 'conflict' | 'invalidGraph' | 'saveFailed' | 'startUnk
 const kinds = Object.keys(canvasPortsByKind) as Array<CanvasNode['kind']>
 
 /**
- * Present the workspace's saved canvas. The editor mounts separately for each workspace ID.
+ * Present media generation and keep the graph editor mounted after its first open.
  * @param props - slot hooks, authorized requests, and the locale formatter.
- * @returns the main canvas page.
+ * @returns the workspace canvas page.
  */
 export function CanvasPage({ useWorkspaces, useResource, requests, t }: PageProps): ReactNode {
   const workspaces = useWorkspaces(snapshot => snapshot.items)
   const [chosen, choose] = useState<WorkspaceId>()
   const [protectedDraft, protectWorkspace] = useState(false)
+  const [generationWorkspace, protectGeneration] = useState<WorkspaceId>()
+  const [mode, setMode] = useState<GenerationMode>('image')
+  const [graphOpen, openGraph] = useState(false)
+  const [graphVisited, visitGraph] = useState(false)
+  const id = useId()
   const workspaceId = workspaces.find(item => item.workspaceId === chosen)?.workspaceId ?? workspaces[0]?.workspaceId
-  const graph = useResource<'media-canvas-graph'>(workspaceId ? canvasAddress('graph', workspaceId) : '')
+  const tabId = (value: GenerationMode) => `${id}-${value}-tab`
+  const panelId = (value: GenerationMode) => `${id}-${value}-panel`
+  const graphId = `${id}-graph`
   return <section className={css.page}>
     <header className={css.header}>
       <div className={css.title}><IconLayersOutlineRegular size={20} /><h1>{t('title')}</h1></div>
-      {workspaceId && <label className={css.workspace}>
-        {t('workspace')}
-        <select value={workspaceId} disabled={protectedDraft} onChange={(event) => {
-          choose(brandString<WorkspaceId>(event.target.value))
-        }}>
-          {workspaces.map(workspace => <option key={workspace.workspaceId} value={workspace.workspaceId}>
-            {workspace.title || workspace.path}
-          </option>)}
-        </select>
-      </label>}
+      {workspaceId && !graphOpen && <SegmentedTabs className={css.modeTabs} value={mode} onChange={setMode} label={t('generationModes')} items={[
+        { value: 'image', label: t('pictures'), id: tabId('image'), panelId: panelId('image') },
+        { value: 'video', label: t('videos'), id: tabId('video'), panelId: panelId('video') },
+      ]} />}
+      <div className={css.headerActions}>
+        {workspaceId && <label className={css.workspace}>
+          {t('workspace')}
+          <select value={workspaceId} disabled={protectedDraft || generationWorkspace === workspaceId} onChange={(event) => {
+            choose(brandString<WorkspaceId>(event.target.value))
+          }}>
+            {workspaces.map(workspace => <option key={workspace.workspaceId} value={workspace.workspaceId}>
+              {workspace.title || workspace.path}
+            </option>)}
+          </select>
+        </label>}
+        {workspaceId && <Button size="sm" variant="outline" aria-expanded={graphOpen} aria-controls={graphId} onClick={() => {
+          visitGraph(true)
+          openGraph(!graphOpen)
+        }}>{t(graphOpen ? 'backToGeneration' : 'openGraph')}</Button>}
+      </div>
     </header>
-    {!workspaceId ? <p className={css.center}>{t('noWorkspace')}</p> :
-      graph.status === 'live' && graph.value ? <CanvasEditor key={workspaceId} workspaceId={workspaceId} initial={graph.value}
-        useResource={useResource} requests={requests} protectWorkspace={protectWorkspace} t={t} /> :
-        graph.status === 'failed' ? <p className={css.center} role="alert">{t(graph.failure?.code === 'media-canvas/denied' ? 'denied' : 'loadFailed')}</p> :
-          <div className={css.center} role="status" aria-label={t('loading')}><StateDot state="ongoing" size={28} /></div>}
+    {workspaceId && <GenerationWorkbench key={workspaceId} workspaceId={workspaceId} mode={mode} visible={!graphOpen}
+      scopeId={id} useResource={useResource} requests={requests} protectGeneration={protectGeneration} t={t} />}
+    {!workspaceId && <p className={css.center}>{t('noWorkspace')}</p>}
+    <div id={graphId} hidden={!graphOpen}>
+      {workspaceId && graphVisited && <WorkspaceGraph key={workspaceId} workspaceId={workspaceId} useResource={useResource}
+        requests={requests} protectWorkspace={protectWorkspace} t={t} />}
+    </div>
   </section>
+}
+
+function WorkspaceGraph({ workspaceId, useResource, requests, protectWorkspace, t }: Omit<EditorProps, 'initial'>): ReactNode {
+  const graph = useResource<'media-canvas-graph'>(canvasAddress('graph', workspaceId))
+  if (graph.value) return <CanvasEditor workspaceId={workspaceId} initial={graph.value}
+    useResource={useResource} requests={requests} protectWorkspace={protectWorkspace} t={t} />
+  if (graph.status === 'failed') return <p className={css.center} role="alert">{t(graph.failure?.code === 'media-canvas/denied' ? 'denied' : 'loadFailed')}</p>
+  return <div className={css.center} role="status" aria-label={t('loading')}><StateDot state="ongoing" size={28} /></div>
 }
 
 /**

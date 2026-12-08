@@ -80,9 +80,9 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
 |---|---|---|
 | `apiKeyEnv` | absent | Credential reference resolved per request; omission defers to pi-ai ambient discovery |
 | `displayName` | provider name | Label shown by selector surfaces |
-| `api` | catalog protocol | Wire protocol; only needed for routes the catalog does not supply |
-| `baseURL` | catalog endpoint | Endpoint of every model on the route |
-| `models` | installed catalog | Replaces the route's catalog wholesale; each entry defaults from the installed model |
+| `api` | catalog protocol | Chat wire protocol. Required for custom LLM routes |
+| `baseURL` | catalog endpoint | Endpoint override for models on the route |
+| `models` | installed chat catalog | A nonempty list replaces the installed catalog |
 | `modelOverrides` | none | Reshapes individual installed-catalog models without replacing the rest |
 | `compat` | catalog detection | Wire-compatibility switches for unrecognized endpoints |
 | `defaultContextWindow` | `1,000,000` | Capacity fallback for undescribed models |
@@ -108,7 +108,11 @@ A provider pi-ai ships a login for can be signed into through the harness author
 
 ### Resolve the model catalog
 
-A profile's `models` list replaces the route's installed catalog rather than extending it; each entry defaults its unset fields from the installed model of the same id, so narrowing a route to two models, correcting one capacity, or adding a model newer than the installed catalog are one-line edits. `modelOverrides` reshapes individual installed-catalog models without that cost — correct one model, keep the other thirty-seven — and is refused when set beside a `models` list, on a hand-declared route, or naming a model the catalog does not describe, because a silently unchanged model would be a typo someone hunts for later.
+A nonempty `models` list replaces the route's installed model catalog. Omitting `models` or leaving the list empty uses the installed chat catalog. Each LLM row inherits unset fields from the installed model with the same ID. Use `modelOverrides` to edit individual installed chat models while keeping the rest of the catalog. A provider can use overrides only when it has an installed chat catalog and an empty or omitted `models` list.
+
+Set a model row's `type` to `llm`, `image`, `embedding`, or `video`. A row without `type` is an LLM. Only LLM rows appear in chat selectors and accept chat requests. A provider with only other model types stays editable in Models and needs no chat `api`.
+
+Image and video rows are available to media generation when the route sets an explicit `apiKeyEnv` and its `baseURL` is an HTTPS origin with an optional `/v1` path. HTTP is also accepted at the loopback addresses `127.0.0.1` and `[::1]`. A fixed installed endpoint can supply an omitted `baseURL`. Rows without an eligible connection remain editable in Models. The media generator uses the route's credential reference and supports endpoints that implement OpenAI-compatible image and video generation.
 
 ### Run with reasoning and wire compatibility
 
@@ -128,7 +132,7 @@ The plugin answers "which models can this provider serve?" for a route a configu
 
 ### Failures and recovery
 
-A route pi-ai does not ship needs `api`, `baseURL`, and a non-empty `models` list; an unserviceable profile is refused where it is written, naming the route and model. Failures carry stable codes: a credential that cannot be used fails with `INVALID_CREDENTIAL` naming the route and reference, a route whose `apiKeyEnv` reference resolves to nothing fails with `MISSING_CREDENTIAL`, an unconfigured model fails with `UNKNOWN_MODEL`, and terminal provider failures distinguish `QUOTA` from transient `RATE_LIMIT`. `GenerateOptions.stop` is rejected with `UNSUPPORTED_OPTION` because pi-ai's common streaming UI cannot guarantee it across providers.
+A hand-declared chat route needs `api`, `baseURL`, and at least one LLM model row. An unserviceable profile is refused where it is written, naming the route and model. Failures carry stable codes. An unusable credential fails with `INVALID_CREDENTIAL` naming the route and reference. A missing `apiKeyEnv` value fails with `MISSING_CREDENTIAL`. An unconfigured model fails with `UNKNOWN_MODEL`. Terminal provider failures distinguish `QUOTA` from transient `RATE_LIMIT`. `GenerateOptions.stop` fails with `UNSUPPORTED_OPTION` because pi-ai's common streaming API cannot guarantee it across providers.
 
 Config updates strictly validate changed providers. Initial loading retains stored catalog failures as editable provider diagnostics; unchanged failed providers do not block edits elsewhere. Serviceable models remain selectable, and unresolved models fail before network I/O. Repairing or deleting the offending configuration clears its diagnostic.
 
@@ -180,6 +184,8 @@ This event covers inference calls with or without a Session id, including auxili
 ### Registration and directory
 
 The plugin declares every installed catalog provider it can authenticate in the configurable-provider directory, joined with every route the current profiles declare, so configuration surfaces can offer the full catalog before any route exists. A catalog provider whose catalog lists models but no chat model, such as one of classifier models alone, is left out and gets no sign-in flow, because this adapter dispatches chat requests only. Each entry carries `declared` — whether pi-ai ships nothing under that key — because only the adapter can distinguish a hand-declared route from a narrowed catalog route. A catalog entry carries `defaultBaseURL` for a fixed provider endpoint or a fixed endpoint shared by all its models, `baseURLEnv` for endpoint configuration variables, and `nativeAuth` for authentication variables and OAuth availability. Different model endpoints and unresolved URL templates are not presented as one fixed default. Route registration is atomic: a candidate set that collides with another adapter leaves the previous routes serving. A bare mount with zero routes is the dormant posture: nothing registers until the Config supplies profiles, and routes drop when it empties.
+
+Host media consumers can read `ctx.get('providerModelCatalog')`. Its `ProviderModelCatalog` interface exposes explicitly configured image and video rows and their eligible connections from the current configuration. Connections stay available to consumers that resume media work after a row is removed or retyped, as long as the route still supplies the endpoint and credential reference. The read does not load API keys or contact the provider.
 
 <a id="generated-provider-metadata"></a>
 ### Generated provider metadata

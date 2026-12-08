@@ -21,11 +21,11 @@ Generate an image or video in a Workspace, then reuse a published image as the s
 <a id="configure"></a>
 ## Configure
 
-Web includes the media service, tools, and settings. Open **Settings → Models → Media generation models → Edit media settings**. Add a connection with the BeeAPI HTTPS origin and API key, then add the provider's model ID and select its supported operations. Set a default model for each operation you want to use from Workspace chat. DSH stores keys in the Host credential store and keeps their references in the profile patch.
+In **Settings → Models**, edit a provider that uses the BeeAPI protocol. In its model list, choose **Image generation** or **Video generation** for each applicable model, then save the provider. These rows use the provider’s API address and configured key reference. Use an HTTPS origin or its `/v1` address, for example `https://beeapi.dev/v1`.
 
-The [BeeAPI overlay](src/examples/beeapi.patch.yml) shows the same configuration with an environment credential. It configures image operations. Add a video model and operation defaults using the IDs and options available to your account. [Infinite canvas](../../experimental/media-canvas/README.md) is enabled independently and uses the same media models.
+The first eligible row in provider and model order supplies the default for each media operation. To select a different row explicitly, use its `pi-ai:<provider>/<model>` configuration ID. The [BeeAPI overlay](src/examples/beeapi.patch.yml) shows direct configuration for an explicit default, model option limits, or additional download origins. An explicit default takes priority. [Infinite canvas](../../experimental/media-canvas/README.md) uses the same models.
 
-Each connection has an explicit `version`. Change it when replacing the provider account, including when a new credential for a different account is saved under the same name. The Host refuses to use a changed connection for an existing task. `downloadOrigins` lists exact HTTPS origins for credential-free image downloads. Remote cancellation is off unless `remoteCancellation` is confirmed for the configured channel and enabled.
+For a model configured in the provider list, keep its credential reference bound to the same account while tasks are pending. In direct configuration, update the connection’s explicit `version` when replacing the account. The Host refuses to use a changed connection for an existing task. `downloadOrigins` lists exact HTTPS origins for credential-free image downloads. Remote cancellation is off unless `remoteCancellation` is confirmed for the configured channel and enabled.
 
 The media Web plugin owns the authenticated `media.*` routes. Canvas registers its routes through `ctx.mediaWeb` and shares the media routes' owner check, JSON body limit, and same-origin requirement for writes.
 

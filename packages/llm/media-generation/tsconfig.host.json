@@ -16,6 +16,7 @@
     { "path": "../../settings/settings" },
     { "path": "../../util/brand" },
     { "path": "../../util/error" },
-    { "path": "../../workspace/workspace" }
+    { "path": "../../workspace/workspace" },
+    { "path": "../llm-pi-ai" }
   ]
 }

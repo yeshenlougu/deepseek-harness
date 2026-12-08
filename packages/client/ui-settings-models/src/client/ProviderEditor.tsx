@@ -631,6 +631,13 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                   reasoningLevels={reasoning.levels}
                   reasoningLevelsOnly={reasoning.levelsOnly}
                   defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
+                  mediaSetup={{
+                    baseURL: stringAt(draft, 'baseURL')
+                      ?? stringAt(schema.getPath(namespace.base, settingsPath), 'baseURL') ?? props.defaultBaseURL,
+                    hasCredential: (keyValue.length > 0 && shownKeyFailure === undefined)
+                      || (!clearsDerivedRef && stringAt(draft, 'apiKeyEnv') !== undefined)
+                      || stringAt(schema.getPath(namespace.base, settingsPath), 'apiKeyEnv') !== undefined,
+                  }}
                   probe={probe}
                   probeBlocked={keyRemoval !== undefined ? 'keyRemovePending' : shownKeyFailure}
                   operations={operations}

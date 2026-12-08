@@ -46,7 +46,7 @@ The sign-in page presents token entry and pairing in separate cards. Paste eithe
 
 **Settings → Models** displays **DeepSeek API**, using `DEEPSEEK_API_KEY`. The default is `deepseek-official` / `deepseek-flash` (DeepSeek-V4.1-Flash). The [DeepSeek plugin](../../llm/llm-deepseek/README.md#endpoint-and-wire-format) uses the Messages API.
 
-Saved model selections override the composition default. The settings card accepts a Messages-compatible API address and a credential reference. The same page links [image and video model setup](../../llm/media-generation/README.md#configure) for use in Workspace chat.
+Saved model selections override the composition default. The settings card accepts a Messages-compatible API address and a credential reference. The provider’s model list also configures [image and video models](../../llm/media-generation/README.md#configure) for Workspace chat.
 
 ### Configuration
 

@@ -29,6 +29,17 @@ import type {
   Provider,
   ThinkingLevelMap,
 } from '@earendil-works/pi-ai'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
+import type { ProviderMediaModel } from './types.ts'
+
+/** Model types accepted in an explicit provider `models` list. */
+export const MODEL_TYPES = ['llm', 'image', 'embedding', 'video'] as const
+
+/** Operation family of a configured model row. */
+export type PiAiModelType = typeof MODEL_TYPES[number]
+
+/** A media model before the provider connection is attached. */
+type MediaModelRow = Pick<ProviderMediaModel, 'type' | 'model' | 'name'>
 
 /**
  * Pricing for a model the installed catalog does not describe. The harness
@@ -600,11 +611,13 @@ function assertOfferedCompatFields(
   }
 }
 
-/** One configured model entry: an id plus the catalog fields it overrides. */
+/** One explicit provider model row. */
 export interface PiAiModelProfile {
-  /** Model id sent to the provider and accepted by {@link GenerateOptions.model}. */
+  /** Model ID sent to the provider. */
   id: string
-  /** Display name for selectors; defaults to the catalog name, then the id. */
+  /** Operation family. Omission treats the row as an LLM. */
+  type?: PiAiModelType
+  /** Display name for selectors; defaults to the catalog name for LLMs, then the ID. */
   name?: string
   /** Maximum combined request and response context in tokens. */
   contextWindow?: number
@@ -640,13 +653,19 @@ export interface PiAiModelProfile {
 }
 
 /**
- * Customization of one installed catalog model, keyed by its id in the
- * route's `modelOverrides` dict — the same fields a `models` entry may set,
- * with the id living in the key. Unlike a `models` list, overrides leave the
- * rest of the catalog serving untouched, which is what makes "correct one
- * model, keep the other thirty-seven" a three-line edit.
+ * Customization of one installed chat model, keyed by model ID in `modelOverrides`.
+ * Unspecified fields and the remaining installed models keep their catalog values.
  */
-export type PiAiModelOverride = Omit<PiAiModelProfile, 'id'>
+export type PiAiModelOverride = Omit<PiAiModelProfile, 'id' | 'type'>
+
+/**
+ * Determine whether a route requests LLM models before resolving its catalog.
+ * @param models - the explicit model rows, when configured.
+ * @returns True for an inherited catalog or a list containing an LLM row.
+ */
+export function usesLlmCatalog(models: readonly PiAiModelProfile[] | undefined): boolean {
+  return models === undefined || models.length === 0 || models.some(({ type }) => type === undefined || type === 'llm')
+}
 
 /** The route-level facts model materialization reads. */
 export interface RouteCatalogRequest {
@@ -829,8 +848,10 @@ function resolveModelCompat(
 
 /** One route's materialized catalog, plus the request caps its profile chose. */
 export interface RouteCatalog {
-  /** The materialized models in configuration order. */
+  /** Materialized LLM rows in configuration order. */
   models: readonly Model<Api>[]
+  /** Explicit image and video rows in configuration order. */
+  mediaModels: readonly MediaModelRow[]
   /** Models that cannot be resolved, retained as diagnostics during stored-config reads. */
   modelErrors: ReadonlyMap<string, string>
   /**
@@ -885,11 +906,12 @@ export function resolveRouteModels(
       if (validation === 'strict') invalid(provider, message)
       modelErrors.set(id, `llm-pi-ai: provider "${provider}" ${message}`)
     }
-    // The id lives in the dict key; a value carrying its own would quietly
-    // rename the model it meant to customize. The static shape already omits
-    // it — this guards the schema boundary, which passes unknown keys through.
+    // Schemastery retains unknown keys, including these explicit-row fields.
     if ('id' in override) {
       invalid(provider, `modelOverrides entry "${id}" sets "id", which is the dict key`)
+    }
+    if ('type' in override) {
+      invalid(provider, `modelOverrides entry "${id}" sets "type"; declare the model in the models list`)
     }
   }
   // An override becomes the catalog entry's configuration, so everything a
@@ -902,18 +924,13 @@ export function resolveRouteModels(
     invalid(provider, 'resolves no models; the installed catalog does not describe this route, so its models'
       + ' must be listed in configuration')
   }
-  const routeApi = sharedCatalogApi(defaults)
-  // Vocabulary before protocols: a withheld or undeclared switch is refused
-  // wherever it is written, so it cannot look applied on a route whose models
-  // never reach the protocol that would have taken it.
-  assertOfferedCompatFields(provider, 'route', request.compat)
+  const llmEnabled = usesLlmCatalog(configured)
+  const routeApi = llmEnabled ? sharedCatalogApi(defaults) : undefined
+  if (llmEnabled) assertOfferedCompatFields(provider, 'route', request.compat)
   const seen = new Set<string>()
   const configuredMaxTokens = new Map<string, number>()
-  const resolveEntry = (entry: PiAiModelProfile): Model<Api> => {
+  const resolveLlmEntry = (entry: PiAiModelProfile): Model<Api> => {
     assertOfferedCompatFields(provider, `model "${entry.id}"`, entry.compat)
-    if (entry.id.length === 0) invalid(provider, 'has a model with an empty id')
-    if (seen.has(entry.id)) invalid(provider, `lists model "${entry.id}" more than once`)
-    seen.add(entry.id)
     const base = defaults.get(entry.id)
     const api = request.api ?? base?.api ?? routeApi
     if (api === undefined) {
@@ -960,28 +977,44 @@ export function resolveRouteModels(
     }
   }
   const models: Model<Api>[] = []
+  const mediaModels: MediaModelRow[] = []
   for (const entry of entries) {
-    let model: Model<Api>
     try {
-      model = resolveEntry(entry)
+      if (entry.id.length === 0) invalid(provider, 'has a model with an empty id')
+      if (seen.has(entry.id)) invalid(provider, `lists model "${entry.id}" more than once`)
+      seen.add(entry.id)
+      const type = entry.type === undefined ? 'llm' : entry.type
+      if (!MODEL_TYPES.includes(type)) {
+        invalid(provider, `model "${entry.id}" type must be one of ${MODEL_TYPES.join(', ')}`)
+      }
+      switch (type) {
+        case 'llm':
+          models.push(resolveLlmEntry(entry))
+          break
+        case 'image':
+        case 'video':
+          mediaModels.push({ type, model: entry.id, name: entry.name || entry.id })
+          break
+        case 'embedding':
+          break
+        default:
+          assertNever(type, 'configured provider model type')
+      }
     } catch (error) {
       if (validation === 'strict' || !(error instanceof PiAiCatalogError)) throw error
       modelErrors.set(entry.id, error.message)
-      continue
     }
-    models.push(model)
   }
   // A later duplicate invalidates the id, including an earlier resolved entry.
   const serviceableModels = models.filter(model => !modelErrors.has(model.id))
-  // Per field, not per block: a route may default a switch its completions
-  // models take beside one only its anthropic models do, and neither should
-  // fail for the other's sake. What is refused is a route default no model on
-  // the route could ever read, which is a route that will not behave as written.
-  for (const [field] of configuredCompatEntries(request.compat)) {
-    const takers = compatProtocols(field)
-    if (serviceableModels.some(model => takers.includes(model.api))) continue
-    invalid(provider, `sets compat "${field}", but no model on the route speaks a protocol that takes it;`
-      + ` it exists on ${takers.join(', ')}`)
+  const serviceableMedia = mediaModels.filter(row => !modelErrors.has(row.model))
+  if (llmEnabled) {
+    for (const [field] of configuredCompatEntries(request.compat)) {
+      const takers = compatProtocols(field)
+      if (serviceableModels.some(model => takers.includes(model.api))) continue
+      invalid(provider, `sets compat "${field}", but no model on the route speaks a protocol that takes it;`
+        + ` it exists on ${takers.join(', ')}`)
+    }
   }
-  return { models: serviceableModels, configuredMaxTokens, modelErrors }
+  return { models: serviceableModels, mediaModels: serviceableMedia, configuredMaxTokens, modelErrors }
 }

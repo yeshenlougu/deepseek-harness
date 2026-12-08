@@ -38,6 +38,7 @@ const emptyBody = z.strictObject({})
 const modelsQuery = z.strictObject({ workspaceId: id, operation: operationSchema.optional() })
 const workspaceQuery = z.strictObject({ workspaceId: id })
 const taskQuery = z.strictObject({ workspaceId: id, taskId: id })
+const submissionQuery = z.strictObject({ workspaceId: id, operationId: id })
 const assetQuery = z.strictObject({ workspaceId: id, assetId: id, download: z.literal('1').optional() })
 type Asset = ReturnType<MediaGeneration['openAsset']>
 const assetExtensions = new Map([
@@ -270,6 +271,14 @@ export function apply(ctx: Context): void {
   register('models', ['GET'], (request) => {
     const input = query(request, modelsQuery)
     return json(media.listModels(ownerScope(input.workspaceId), input.operation))
+  })
+  register('tasks', ['GET'], (request) => {
+    const { workspaceId } = query(request, workspaceQuery)
+    return json(media.listTasks(ownerScope(workspaceId)))
+  })
+  register('submission', ['GET'], (request) => {
+    const { workspaceId, operationId } = query(request, submissionQuery)
+    return json(media.findSubmission(ownerScope(workspaceId), operationId) ?? null)
   })
   register('task', ['GET'], (request) => {
     const input = query(request, taskQuery)

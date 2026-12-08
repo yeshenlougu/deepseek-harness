@@ -3,10 +3,13 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
 import { boot, initProfile, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
 import ConfigEditor from '@deepseek-ai/dsh-config-editor'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
+import type { ProviderMediaConnection, ProviderMediaModel, ProviderModelCatalog } from '@deepseek-ai/dsh-llm-pi-ai'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import MediaGeneration from '../src/index.ts'
 import { MediaLedger } from '../src/ledger.ts'
@@ -28,7 +31,7 @@ const imageModel = {
   sizes: [], formats: [], seconds: [], ratios: [], resolutions: [],
 }
 
-async function fixture(beforeBoot?: (directory: string) => void) {
+async function fixture(catalog?: ProviderModelCatalog) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'media-settings-')))
   const dir = join(home, 'profiles', 'test')
   const directory = join(home, 'media')
@@ -38,7 +41,6 @@ async function fixture(beforeBoot?: (directory: string) => void) {
     try { await root?.fiber.dispose() }
     finally { rmSync(home, { recursive: true, force: true }) }
   })
-  beforeBoot?.(directory)
   initProfile(dir, ['media-fixture'])
   const bundle = join(dir, 'node_modules', 'media-fixture')
   mkdirSync(bundle, { recursive: true })
@@ -65,6 +67,7 @@ async function fixture(beforeBoot?: (directory: string) => void) {
       ctx.provide('profileContext', profile)
       ctx.provide('appReady', { onReady: (listener: () => void) => { listener(); return () => {} } })
       ctx.provide('workspaceRegistry', { list: () => [{ id: scope.workspaceId }] })
+      if (catalog) ctx.provide('providerModelCatalog', catalog)
       Object.assign(ctx.loader.builtins, {
         editor: ConfigEditor, credentials: LocalCredentials, connection: Connection, media: MediaGeneration, mediaWeb: Web,
       })
@@ -76,10 +79,17 @@ async function fixture(beforeBoot?: (directory: string) => void) {
     const read = () => shared.fetch(new Request(new URL(route, origin)), peer)
     const tryGuest = () => shared.fetch(new Request(new URL(route, origin)), guest)
     const settings = async () => mediaSettingsViewSchema.parse(await (await read()).json())
+    const models = async (): Promise<unknown> => {
+      const url = new URL('/api/media.models', origin)
+      url.searchParams.set('workspaceId', scope.workspaceId)
+      const response = await shared.fetch(new Request(url), peer)
+      expect(response.status).toBe(200)
+      return response.json()
+    }
     const post = (edit: MediaSettingsEdit, requestOrigin = origin) => shared.fetch(new Request(new URL(route, origin), {
       method: 'POST', headers: { 'content-type': 'application/json', host: '127.0.0.1:3080', origin: requestOrigin }, body: JSON.stringify(edit),
     }), peer)
-    return { ctx, settings, post, tryGuest }
+    return { ctx, settings, models, post, tryGuest }
   }
   return { start, patchPath, existing }
 }
@@ -178,4 +188,169 @@ it('keeps a connection for an unfinished task while allowing model-only edits', 
   expect((await reopened.post({ revision: configured.revision, connections: [provider], models: [{ ...model, model: 'provider-image-v2' }], defaults })).status).toBe(200)
   expect(reopened.ctx.mediaGeneration.getTask(scope, taskId).state).toBe('remote_running')
   expect(reopened.ctx.mediaGeneration.resolve(scope, { operation: 'image.generate', prompt: 'A river' })).toMatchObject({ model: 'provider-image-v2', connectionVersion: original.connectionVersion })
+})
+
+const firstRoute = { provider: 'first', baseURL: 'https://first.example', credentialRef: credentialRef('FIRST_MEDIA_KEY') }
+const secondRoute = { provider: 'second', baseURL: 'https://second.example', credentialRef: credentialRef('SECOND_MEDIA_KEY') }
+const firstImage = { ...firstRoute, model: 'acme/image', name: 'First image', type: 'image' } as const
+const secondImage = { ...secondRoute, model: 'acme/image', name: 'Second image', type: 'image' } as const
+const video = { ...secondRoute, model: 'acme-video', name: 'Second video', type: 'video' } as const
+
+it('uses provider and model order for defaults alongside the legacy settings roster', async () => {
+  const alternate = { ...firstImage, model: 'alternative', name: 'Other image' }
+  const routes = [firstRoute, secondRoute]
+  let rows: readonly ProviderMediaModel[] = [firstImage, alternate, video, secondImage]
+  const { start } = await fixture({ listMediaModels: () => rows, listMediaConnections: () => routes })
+  const { ctx, settings, models, post } = await start()
+  const media = ctx.mediaGeneration
+  const legacyId = 'pi-ai:first/acme%2Fimage'
+  const firstId = `${legacyId}~`
+  const secondId = 'pi-ai:second/acme%2Fimage'
+  const videoId = 'pi-ai:second/acme-video'
+  const initial = await settings()
+  expect(initial).toMatchObject({ models: [], connections: [], defaults: {} })
+  expect(media.listModels(scope).defaults['image.generate']).toBe(legacyId)
+  expect(media.hasConfiguredOperation('image.generate', 'video.generate')).toBe(true)
+
+  const edit: MediaSettingsEdit = {
+    revision: initial.revision,
+    connections: [{ ...provider, apiKey: 'legacy-test-key' }],
+    models: [{ ...imageModel, id: legacyId, operations: [...imageModel.operations] }],
+    defaults: { 'image.generate': legacyId },
+  }
+  expect((await post(edit)).status).toBe(200)
+  const published = await models()
+  expect(published).toMatchObject({
+    models: [
+      { id: legacyId, model: imageModel.model }, { id: firstId, model: firstImage.model, name: firstImage.name },
+      { id: 'pi-ai:first/alternative' }, { id: videoId, model: video.model, name: video.name },
+      { id: secondId, model: secondImage.model, name: secondImage.name },
+    ],
+    defaults: { 'image.generate': legacyId, 'image.edit': firstId, 'video.generate': videoId, 'video.from_image': videoId },
+  })
+  const publicJson = JSON.stringify(published)
+  for (const privateValue of ['first.example', 'second.example', 'FIRST_MEDIA_KEY', 'SECOND_MEDIA_KEY', 'connectionId', 'legacy-test-key']) {
+    expect(publicJson).not.toContain(privateValue)
+  }
+  expect((await settings()).models).toEqual(edit.models)
+  expect((await settings()).defaults).toEqual(edit.defaults)
+  expect(media.resolve(scope, { operation: 'image.generate', prompt: 'A river' }).model).toBe(imageModel.model)
+  expect(media.resolve(scope, { operation: 'image.generate', modelConfigId: firstId, prompt: 'A river' }).model).toBe(firstImage.model)
+  expect(media.resolve(scope, { operation: 'video.generate', prompt: 'A river' }).model).toBe(video.model)
+  expect(() => media.resolve(scope, { operation: 'video.generate', prompt: 'A river', options: { seconds: 5 } }))
+    .toThrow(expect.objectContaining({ code: 'MEDIA_BAD_REQUEST' }))
+  expect(media.listModels(scope, 'image.edit').models.map(model => model.id)).toEqual([firstId, 'pi-ai:first/alternative', secondId])
+
+  rows = [video, secondImage, firstImage, alternate]
+  const updated = media.listModels(scope)
+  expect(updated.defaults).toMatchObject({ 'image.generate': legacyId, 'image.edit': secondId, 'video.generate': videoId })
+  expect(updated.models.find(model => model.name === firstImage.name)?.id).toBe(firstId)
+})
+
+it('recovers a saved provider task using its reference after the last media row is removed', async () => {
+  let rows: readonly ProviderMediaModel[] = [video]
+  const routes = [secondRoute]
+  const { start } = await fixture({ listMediaModels: () => rows, listMediaConnections: () => routes })
+  const { ctx, settings, post } = await start()
+  const media = ctx.mediaGeneration
+  const spec = media.resolve(scope, { operation: 'video.generate', prompt: 'A river' })
+  await ctx.credentials.set(secondRoute.credentialRef, 'test-provider-key')
+  const current = await settings()
+  expect((await post({
+    revision: current.revision,
+    connections: [{ ...provider, id: spec.connectionId, apiKey: 'other-test-key', remoteCancellation: true }],
+    models: [], defaults: {},
+  })).status).toBe(200)
+  await ctx.fiber.dispose()
+  const ledger = new MediaLedger(media.storageDirectory)
+  let taskId: string
+  try {
+    taskId = ledger.enqueue(scope, 'previous-generation', 'fingerprint', {
+      spec, state: 'remote_running', reference: { kind: 'remote', id: 'provider-task' }, attempts: 0, nextAt: 0,
+    }).id
+  } finally { ledger.close() }
+
+  rows = []
+  const calls: string[] = []
+  const remoteFetch = vi.fn<typeof fetch>(async (input, init) => {
+    const url = input instanceof Request ? input.url : typeof input === 'string' ? input : input.href
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-provider-key')
+    expect(init).toMatchObject({ method: 'GET', redirect: 'error' })
+    calls.push(url)
+    return url.endsWith('/content')
+      ? new Response(Uint8Array.from([0, 0, 0, 0, 102, 116, 121, 112]), { headers: { 'content-type': 'video/mp4' } })
+      : Response.json({ status: 'completed' })
+  })
+  vi.stubGlobal('fetch', remoteFetch)
+  let reopened: Context | undefined
+  try {
+    reopened = (await start()).ctx
+    const recovered = reopened.mediaGeneration
+    expect(recovered.hasConfiguredOperation('video.generate')).toBe(false)
+    await vi.waitFor(() => {
+      expect(recovered.getTask(scope, taskId)).toMatchObject({ state: 'succeeded', assets: [{ mime: 'video/mp4' }] })
+    })
+    expect(calls).toEqual(['https://second.example/v1/videos/provider-task', 'https://second.example/v1/videos/provider-task/content'])
+  } finally {
+    try { await reopened?.fiber.dispose() } finally { vi.unstubAllGlobals() }
+  }
+})
+
+it('fences a queued request during a provider change and routes a freshly resolved request', async () => {
+  let routes: readonly ProviderMediaConnection[] = [firstRoute]
+  let rows: readonly ProviderMediaModel[] = [firstImage]
+  const { start } = await fixture({ listMediaModels: () => rows, listMediaConnections: () => routes })
+  const { ctx } = await start()
+  const release = Promise.withResolvers<undefined>()
+  const lookup = vi.spyOn(ctx.credentials, 'resolve').mockImplementationOnce(async () => {
+    await release.promise
+    return { value: 'test-provider-key', source: 'fixture' }
+  })
+  const remoteFetch = vi.fn<typeof fetch>(async (input, init) => {
+    const url = input instanceof Request ? input.url : typeof input === 'string' ? input : input.href
+    expect(url).toBe('https://replacement.example/v1/images/generations')
+    expect(init).toMatchObject({ method: 'POST', redirect: 'error' })
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer replacement-test-key')
+    expect(init?.body).toBe(JSON.stringify({ model: firstImage.model, prompt: 'A river', n: 1 }))
+    return Response.json({ data: [{ b64_json: 'iVBORw0KGgo=' }] })
+  })
+  vi.stubGlobal('fetch', remoteFetch)
+  try {
+    const media = ctx.mediaGeneration
+    const request = { operation: 'image.generate', prompt: 'A river' } as const
+    const spec = media.resolve(scope, request)
+    const task = media.submit(scope, 'one-generation', spec)
+    await vi.waitFor(() => { expect(lookup).toHaveBeenCalledExactlyOnceWith(firstRoute.credentialRef) })
+    const updated = { ...firstRoute, baseURL: 'https://replacement.example' }
+    routes = [updated]
+    rows = [{ ...firstImage, ...updated }]
+    release.resolve(undefined)
+    await vi.waitFor(() => {
+      expect(media.getTask(scope, task.id)).toMatchObject({
+        state: 'failed', failure: { code: 'MEDIA_UNAVAILABLE', stage: 'queued', action: 'review_configuration' },
+      })
+    })
+    expect(remoteFetch).not.toHaveBeenCalled()
+    const changedEndpoint = media.resolve(scope, request)
+    expect(changedEndpoint.connectionVersion).not.toBe(spec.connectionVersion)
+
+    const changedRoute = { ...updated, credentialRef: credentialRef('REPLACEMENT_MEDIA_KEY') }
+    await ctx.credentials.set(changedRoute.credentialRef, 'replacement-test-key')
+    routes = [changedRoute]
+    rows = [{ ...firstImage, ...changedRoute }]
+    const fresh = media.resolve(scope, request)
+    expect(fresh.connectionVersion).not.toBe(changedEndpoint.connectionVersion)
+    const generated = media.submit(scope, 'another-generation', fresh)
+    await vi.waitFor(() => {
+      expect(media.getTask(scope, generated.id)).toMatchObject({ state: 'succeeded', assets: [{ mime: 'image/png' }] })
+    })
+    expect(lookup).toHaveBeenLastCalledWith(changedRoute.credentialRef)
+    expect(remoteFetch).toHaveBeenCalledOnce()
+  } finally {
+    release.resolve(undefined)
+    try { await ctx.fiber.dispose() } finally {
+      lookup.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  }
 })

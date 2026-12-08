@@ -7,6 +7,8 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import type { ModelsKey } from './locales.ts'
+import { MODEL_TYPES, modelTypeOf } from './model-type.ts'
+import type { ModelType } from './model-type.ts'
 import { ModelInputTypes } from './ModelInputTypes.tsx'
 import { ModelReasoningEfforts } from './ModelReasoningEfforts.tsx'
 import type { ModelRowOrder } from './useModelRows.ts'
@@ -20,9 +22,17 @@ interface CapacityInput {
   onBlur?: () => void
 }
 
+const MODEL_TYPE_LABELS: Record<ModelType, ModelsKey> = {
+  llm: 'modelTypeLlm',
+  image: 'modelTypeImage',
+  embedding: 'modelTypeEmbedding',
+  video: 'modelTypeVideo',
+}
+
 /** Adapter-owned data and actions for one model row. */
 interface ModelRowProps {
   model: DeepSeekModelDraft
+  typeSelector?: { value: ModelType; onChange: (type: ModelType) => void }
   rowKey: number
   position: number
   order: ModelRowOrder
@@ -56,10 +66,11 @@ function rowHalf(event: DragEvent<HTMLElement>): 'before' | 'after' {
  * @returns one expandable model entry.
  */
 export function ModelRow(props: ModelRowProps): ReactNode {
-  const { model, position, t, disabled } = props
+  const { model, position, t, disabled, typeSelector } = props
+  const showLanguageOptions = typeSelector === undefined || typeSelector.value === 'llm'
   const preview = useRowDragPreview(styles['modelDragPreview'] as string)
   const modelField = (field: 'id' | 'name') => (
-    <label className={`${styles['modelField']} ${field === 'name' ? styles['modelName'] : ''}`}>
+    <label className={`${styles['modelField']} ${styles[field === 'name' ? 'modelName' : 'modelId']}`}>
       {field === 'name'
         ? <span className={`${styles['modelFieldLabel']} ${styles['modelNameLabel']}`}>{t('modelName')}</span>
         : null}
@@ -82,6 +93,7 @@ export function ModelRow(props: ModelRowProps): ReactNode {
   return (
     <div
       className={styles['modelEntry']}
+      data-type-select={typeSelector !== undefined || undefined}
       data-row-key={props.rowKey}
       data-dragging={props.order.dragging || undefined}
       data-drop-target={props.order.dragging ? undefined : props.order.target}
@@ -129,6 +141,17 @@ export function ModelRow(props: ModelRowProps): ReactNode {
           </button>
         </Tooltip>
         {modelField('id')}
+        {typeSelector === undefined ? null : (
+          <select
+            className={`${styles['input']} ${styles['selectInput']} ${styles['modelTypeSelect']}`}
+            value={typeSelector.value}
+            aria-label={`${t('modelType')} ${String(position)}`}
+            disabled={disabled}
+            onChange={(event) => { typeSelector.onChange(modelTypeOf(event.currentTarget.value)) }}
+          >
+            {MODEL_TYPES.map(type => <option key={type} value={type}>{t(MODEL_TYPE_LABELS[type])}</option>)}
+          </select>
+        )}
         <button
           type="button"
           className={styles['iconButton']}
@@ -150,7 +173,7 @@ export function ModelRow(props: ModelRowProps): ReactNode {
           <IconTrashOutlineRegular size={14} />
         </button>
         {modelField('name')}
-        {props.expanded
+        {props.expanded && showLanguageOptions
           ? (
             <div className={styles['modelAdvanced']}>
               {(['contextWindow', 'maxTokens'] as const).map(field => (

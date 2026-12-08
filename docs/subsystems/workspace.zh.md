@@ -277,9 +277,9 @@ checkScope(scope: MediaScope): void
  * List configured model capabilities without credentials or connection URLs.
  * @param scope - authenticated Workspace owner.
  * @param operation - optional operation filter.
- * @returns admitted model configuration entries and operation defaults.
+ * @returns model configuration entries, projected display names when supplied, and operation defaults.
  */
-listModels(scope: MediaScope, operation?: MediaOperation): { models: Omit<Model, 'connectionId'>[]; defaults: Record<string, string> }
+listModels(scope: MediaScope, operation?: MediaOperation): { models: (Omit<Model, 'connectionId'> & { readonly name?: string })[] defaults: Record<string, string> }
 
 /**
  * Resolve a request against configured model capabilities and asset access.
@@ -305,6 +305,13 @@ submit(scope: MediaScope, operationId: string, spec: MediaSpec): MediaTask
  * @returns current task and published assets.
  */
 getTask(scope: MediaScope, id: string): MediaTask
+
+/** Read a submission receipt without reserving another task.
+ * @param scope - authenticated Workspace owner.
+ * @param operationId - client operation key used for the original submission.
+ * @returns the authorized task, or undefined when no reservation currently exists.
+ */
+findSubmission(scope: MediaScope, operationId: string): MediaTask | undefined
 
 /**
  * List visible tasks in newest-first order.

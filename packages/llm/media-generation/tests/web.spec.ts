@@ -70,7 +70,12 @@ async function mounted() {
   const submit = vi.fn<Context['mediaGeneration']['submit']>(() => task)
   const cancel = vi.fn<Context['mediaGeneration']['cancel']>((input, id) => { getTask(input, id); return 'settled' })
   const retryFetch = vi.fn<Context['mediaGeneration']['retryFetch']>((input, id) => getTask(input, id))
-  ctx.provide('mediaGeneration', { listModels, getTask, openAsset, resolve, submit, cancel, retryFetch })
+  const listTasks = vi.fn<Context['mediaGeneration']['listTasks']>((input) => { assertStudio(input); return [task] })
+  const findSubmission = vi.fn<Context['mediaGeneration']['findSubmission']>((input, id) => {
+    assertStudio(input)
+    return id === 'once' ? task : undefined
+  })
+  ctx.provide('mediaGeneration', { listModels, listTasks, findSubmission, getTask, openAsset, resolve, submit, cancel, retryFetch })
   const fiber = await ctx.plugin(Web)
   const shared = ctx.connection.createSharedFetchHandler('/api')
   function dispatch(path: string, init?: RequestInit): Promise<Response> {
@@ -78,6 +83,19 @@ async function mounted() {
   }
   return { ctx, fiber, shared, dispatch, read, openAsset, getTask, listModels, models, resolve, submit, cancel, retryFetch }
 }
+
+it('lists Workspace tasks and checks unconfirmed reservations without submitting', async () => {
+  const { dispatch, submit } = await mounted()
+  const tasks = await dispatch('/api/media.tasks?workspaceId=studio')
+  expect(await tasks.json()).toEqual([task])
+  const found = await dispatch('/api/media.submission?workspaceId=studio&operationId=once')
+  expect(await found.json()).toEqual(task)
+  const absent = await dispatch('/api/media.submission?workspaceId=studio&operationId=absent')
+  expect(await absent.json()).toBeNull()
+  expect((await dispatch('/api/media.submission?workspaceId=elsewhere&operationId=once')).status).toBe(404)
+  expect((await dispatch('/api/media.tasks?workspaceId=elsewhere')).status).toBe(404)
+  expect(submit).not.toHaveBeenCalled()
+})
 
 it('requires an admitted owner and removes all endpoints with their plugin', async () => {
   const { ctx, fiber, shared, getTask, openAsset, submit, dispatch } = await mounted()

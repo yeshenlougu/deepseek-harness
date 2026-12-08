@@ -15,15 +15,11 @@
   line-height: 20px;
 }
 
-.taskBody,
-.settings {
+.taskBody {
   display: grid;
   gap: 12px;
   min-width: 0;
   color: var(--dsw-alias-label-primary);
-}
-
-.taskBody {
   padding: 8px 0 8px calc(22px + var(--dsh-content-font-delta, 0px));
 }
 
@@ -53,9 +49,7 @@
   gap: 8px;
 }
 
-.assets,
-.modelList,
-.operations {
+.assets {
   display: grid;
   gap: 12px;
   padding: 0;
@@ -90,121 +84,4 @@
   line-height: 20px;
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-.settingsHeader {
-  display: grid;
-  gap: 4px;
-}
-
-.settingsTitle,
-.modelTitle {
-  margin: 0;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.model {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  padding: 12px 14px;
-  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
-  border-radius: var(--dsw-radius-xl);
-  background: var(--dsw-alias-settings-card-fill);
-}
-
-.modelTitle {
-  font-size: 14px;
-  line-height: 22px;
-}
-
-.operations {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-
-.operation,
-.options {
-  margin: 0;
-  font-size: 13px;
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-
-.options {
-  display: grid;
-  gap: 4px;
-}
-
-.option {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
-}
-
-.optionLabel {
-  color: var(--dsw-alias-label-secondary);
-}
-
-.optionValues {
-  margin: 0;
-}
-
-.fields {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.fields > .modelTitle {
-  padding: 0 0 6px;
-}
-
-.field {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.select {
-  min-width: 0;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-}
-
-.select:focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 1px;
-}
-
-.advanced {
-  min-width: 0;
-}
-
-.advanced > .field,
-.advanced > .hint {
-  margin-block: 8px;
-}
-
-.summary {
-  width: fit-content;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-  line-height: 20px;
-  cursor: pointer;
 }

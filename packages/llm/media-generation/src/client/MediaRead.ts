@@ -1,8 +1,7 @@
-/** Client resource providers for the two scoped media read endpoints. */
+/** Client resource provider for workspace media tasks. */
 import type { ResourceProvider } from '@deepseek-ai/dsh-client-resources/client'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
-import type { MediaSettingsView } from '../settings-schema.ts'
 import { type MediaTaskView, mediaRequests } from './MediaRequests.ts'
 
 /** An in-flight read may retain the prior data, but cannot authorize a recovery action. */
@@ -14,14 +13,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface ResourceProtocolMap {
     /** Live task for one Workspace and authorized task ID. */
     'media-task': MediaRead<MediaTaskView>
-    /** Media settings for the current Host profile. */
-    'media-settings': MediaRead<MediaSettingsView>
   }
 }
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
-    /** The task or roster was refused or is no longer visible. */
+    /** The task was refused or is no longer visible. */
     'media/denied': Record<string, never>
     /** The authorized read failed without a usable result. */
     'media/unavailable': Record<string, never>
@@ -38,14 +35,10 @@ export function mediaTaskAddress(workspaceId: WorkspaceId, taskId: string): stri
   return `dsh-resource://media-task/?${new URLSearchParams({ workspaceId, taskId })}`
 }
 
-/** Resource address for settings owned by the active Host profile. */
-export const mediaSettingsAddress = 'dsh-resource://media-settings/'
-
 const activeStates = new Set<MediaTaskView['state']>(['queued', 'submitting', 'remote_running', 'fetching', 'cancelling'])
 
 interface MediaReads {
   readonly task: ResourceProvider<'media-task'>
-  readonly settings: ResourceProvider<'media-settings'>
   readonly refresh: (address: string) => void
 }
 
@@ -54,7 +47,7 @@ interface MediaReads {
  * @param requests - read-only transport callbacks used by the providers.
  * @returns resource provider definitions and a refresh command for held addresses.
  */
-export function createMediaReads(requests: Pick<typeof mediaRequests, 'readTask' | 'readSettings'>): MediaReads {
+export function createMediaReads(requests: Pick<typeof mediaRequests, 'readTask'>): MediaReads {
   const refreshers = new Map<string, () => void>()
   async function* follow<T>(
     address: string, signal: AbortSignal,
@@ -116,11 +109,5 @@ export function createMediaReads(requests: Pick<typeof mediaRequests, 'readTask'
         ? deny() : requests.readTask(workspaceId, taskId, requestSignal), result => activeStates.has(result.state))
     },
   }
-  const settings: ResourceProvider<'media-settings'> = {
-    protocol: 'media-settings',
-    open(address, { signal }) {
-      return follow(address, signal, requests.readSettings)
-    },
-  }
-  return { task, settings, refresh: (address: string) => { refreshers.get(address)?.() } }
+  return { task, refresh: (address: string) => { refreshers.get(address)?.() } }
 }

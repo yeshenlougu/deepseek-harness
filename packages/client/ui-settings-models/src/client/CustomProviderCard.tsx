@@ -317,6 +317,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         probeBlocked={baseUrlInvalid
           ? 'customBaseUrlInvalid'
           : keyFailure === 'keyBlank' ? 'keyBlankNew' : keyFailure}
+        mediaSetup={{ baseURL: normalizedBaseURL, hasCredential: keyValue.length > 0 && keyFailure === undefined }}
         operations={operations}
         t={t}
         disabled={profileDisabled}

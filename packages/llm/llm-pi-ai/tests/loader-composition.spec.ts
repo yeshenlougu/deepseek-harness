@@ -143,6 +143,63 @@ describe('llm-pi-ai real dormant composition', () => {
     expect(server.headers[0]?.authorization).toBe('Bearer key-from-store')
   })
 
+  it('publishes media models and keeps them out of LLM selection and dispatch', async () => {
+    const { ctx, settingsPath } = await loadComposition()
+    const catalog = ctx.get('providerModelCatalog')!
+    expect(catalog.listMediaModels()).toEqual([])
+
+    const providers = {
+      openai: {
+        apiKeyEnv: 'PI_COMPOSITION_KEY',
+        models: [{ id: 'gpt-4.1', type: 'image', name: 'Image label' }],
+      },
+      mixed: {
+        api: 'openai-responses', baseURL: 'http://127.0.0.1:43210/v1/', apiKeyEnv: 'PI_COMPOSITION_KEY',
+        models: [
+          { id: 'legacy-chat' }, { id: 'typed-chat', type: 'llm' },
+          { id: 'mixed-video', type: 'video' }, { id: 'mixed-embedding', type: 'embedding' },
+        ],
+      },
+      'video-only': {
+        baseURL: 'https://video.example/v1', apiKeyEnv: 'PI_COMPOSITION_KEY',
+        models: [{ id: 'media-video', type: 'video' }],
+      },
+      'embedding-only': { models: [{ id: 'embeddings', type: 'embedding' }] },
+    } satisfies Record<string, LlmPiAi.PiAiProviderProfile>
+    await writeFile(settingsPath, JSON.stringify([{ id: 'llm-pi-ai', config: { providers } }]))
+
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['mixed'])
+      expect(ctx.llm.listConfigurableProviders().find(entry => entry.provider === 'video-only'))
+        .toMatchObject({ declared: true, settingsPath: ['providers', 'video-only'] })
+    }, { timeout: 5000 })
+    const rows = catalog.listMediaModels()
+    expect(rows).toEqual([
+      { provider: 'openai', model: 'gpt-4.1', name: 'Image label', type: 'image', baseURL: 'https://api.openai.com', credentialRef: 'PI_COMPOSITION_KEY' },
+      { provider: 'mixed', model: 'mixed-video', name: 'mixed-video', type: 'video', baseURL: 'http://127.0.0.1:43210', credentialRef: 'PI_COMPOSITION_KEY' },
+      { provider: 'video-only', model: 'media-video', name: 'media-video', type: 'video', baseURL: 'https://video.example', credentialRef: 'PI_COMPOSITION_KEY' },
+    ])
+    expect(catalog.listMediaModels()).toBe(rows)
+    const connections = catalog.listMediaConnections()
+    expect(connections).toEqual(rows.map(({ provider, baseURL, credentialRef }) => ({ provider, baseURL, credentialRef })))
+    expect(catalog.listMediaConnections()).toBe(connections)
+    expect((await ctx.llm.listModels('mixed')).map(model => model.id)).toEqual(['legacy-chat', 'typed-chat'])
+    await expect(ctx.llm.prepareCall({ provider: 'mixed', model: 'mixed-video' })).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
+    await expect(ctx.llm.resolveModelInfo('mixed', 'mixed-embedding')).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
+    await expect(ctx.llm.resolveModelInfo('openai', 'gpt-4.1')).rejects.toMatchObject({ code: 'NO_ADAPTER' })
+    await expect(ctx.llm.listModels('embedding-only')).rejects.toMatchObject({ code: 'NO_ADAPTER' })
+
+    await writeFile(settingsPath, JSON.stringify([{ id: 'llm-pi-ai', config: {
+      providers: { ...providers, openai: { ...providers.openai, models: [] } },
+    } }]))
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai', 'mixed'])
+    }, { timeout: 5000 })
+    await expect(ctx.llm.resolveModelInfo('openai', 'gpt-4.1')).resolves.toMatchObject({ id: 'gpt-4.1' })
+    expect(catalog.listMediaModels()).toEqual(rows.slice(1))
+    expect(catalog.listMediaConnections()).toEqual(connections)
+  })
+
   it('offers OpenAI sign-in by API key only, while other subscription logins stay', async () => {
     const { ctx } = await loadComposition()
     const methods = (provider: string): string[] | undefined => ctx.authorization.list()

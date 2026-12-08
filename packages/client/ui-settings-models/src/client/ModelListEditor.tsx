@@ -28,6 +28,8 @@ import type { ModelsOperations } from './operations.ts'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import type { en } from './locales.ts'
 import { ModelRow } from './ModelRow.tsx'
+import { modelTypeOf, supportsMediaBaseURL } from './model-type.ts'
+import type { ModelType } from './model-type.ts'
 import { useModelRows } from './useModelRows.ts'
 import type { CapacityField } from './useModelRows.ts'
 import styles from './ModelsSection.module.css'
@@ -98,6 +100,8 @@ export interface ModelListEditorProps {
    * told what the field already says.
    */
   probeBlocked?: keyof typeof en | undefined
+  /** Provider setup the media catalog can read after saving this draft. */
+  mediaSetup?: { baseURL: string | undefined; hasCredential: boolean }
   /** The Host operations whose interrogation answers the fetch action. */
   operations: ModelsOperations
   /** Section copy. */
@@ -208,6 +212,20 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     }))
   }
 
+  const setType = (model: ModelDraft, index: number, type: ModelType): void => {
+    const next: Record<string, string | undefined> = { type }
+    if (type !== 'llm') {
+      for (const field of ['contextWindow', 'maxTokens'] as const) {
+        const value = numberOf(model, field)
+        if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
+          next[field] = undefined
+          rowState.edit(index, field, undefined)
+        }
+      }
+    }
+    patch(index, next)
+  }
+
   const fetchModels = async (): Promise<void> => {
     setBusy(true)
     setFailure(undefined)
@@ -308,8 +326,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   // A route the adapter already describes answers without an endpoint; only a
   // draft with neither has nothing to ask about.
   const askable = probe.provider !== undefined || (probe.baseURL !== undefined && probe.baseURL.length > 0)
+  const mediaSetup = models.some(model => model['type'] === 'image' || model['type'] === 'video') ? props.mediaSetup : undefined
   return (
-    <section className={styles['modelCatalog']} aria-label={t('models')}>
+    <section className={`${styles['modelCatalog']} ${styles['typedModelCatalog']}`} aria-label={t('models')}>
       <div className={styles['modelListHead']}>
         <div className={styles['modelCatalogHeading']}>
           <span className={styles['modelCatalogTitle']}>{t('models')}</span>
@@ -345,7 +364,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
           {busy ? t('fetching') : t('fetchModels')}
         </button>
       </div>
-      {models.length === 0 ? <p className={styles['modelEmpty']}>{t('modelsEmpty')}</p> : null}
+      {models.length === 0
+        ? <p className={styles['modelEmpty']}>{t('modelsEmpty')}</p>
+        : <div className={styles['modelTypeHeading']}>{t('modelType')}</div>}
       <AnimatedRows className={styles['modelList'] as string} rowKeys={rowState.rows.map(row => String(row.key))} ready resetKey="">
         {rowState.rows.map(({ model, key, expanded, order }, index) => (
           <ModelRow
@@ -353,6 +374,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
             rowKey={key}
             order={order}
             model={model}
+            typeSelector={{ value: modelTypeOf(model['type']), onChange: (type) => { setType(model, index, type) } }}
             position={index + 1}
             inputField="input"
             inputFallback={inputDefaults.get(textOf(model, 'id')) ?? props.defaultInput}
@@ -391,6 +413,10 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         <IconPlusOutlineRegular size={14} />
         {t('addModel')}
       </button>
+      {mediaSetup?.hasCredential === false ? <p className={styles['notice']} role="status">{t('mediaModelsNeedKey')}</p> : null}
+      {mediaSetup !== undefined && !supportsMediaBaseURL(mediaSetup.baseURL)
+        ? <p className={styles['notice']} role="status">{t('mediaModelsNeedBaseUrl')}</p>
+        : null}
       {failure !== undefined ? <p className={styles['error']}>{failure}</p> : null}
       <Modal
         open={candidates !== undefined}

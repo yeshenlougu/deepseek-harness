@@ -25,9 +25,11 @@ Connect prompts, images, and video generation steps on an infinite Workspace can
 <a id="use-this-package"></a>
 ## Use this package
 
-Open **Plugins** in the Web sidebar, then select **More** beside **Experimental plugins**. Enable **Infinite canvas** and open it from the sidebar. Configure a provider connection and compatible models under **Settings → Models → Media generation models** before running generation nodes.
+Open **Plugins** in the Web sidebar, then select **More** beside **Experimental plugins**. Enable **Infinite canvas** and open it from the sidebar. Before running generation nodes, [configure image or video models](../../llm/media-generation/README.md#configure) in the provider’s model list.
 
-Select a Workspace, connect your nodes, and save the draft. Canvas keeps one draft per Workspace and retains the exact saved revision for each run. Disabling Canvas hides the page and pauses node scheduling. Media tasks already accepted continue to run. Re-enabling Canvas restores the saved draft and resumes unfinished runs.
+Choose **Pictures** or **Videos**, select a model and operation, and enter a prompt. Image-based operations accept a published Workspace image. The form shows the options declared for the selected model and uses provider defaults for other parameters. Preview the result and reopen recent tasks from the same Workspace.
+
+Open **Open graph** to connect nodes and save a draft. Canvas keeps one draft per Workspace and retains the exact saved revision for each run. Disabling Canvas hides the page and pauses node scheduling. Media tasks already accepted continue to run. Re-enabling Canvas restores the saved draft and resumes unfinished runs.
 
 -----
 

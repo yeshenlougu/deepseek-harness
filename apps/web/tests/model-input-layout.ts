@@ -31,7 +31,10 @@ export async function assertModelInputLayout(page: Page, editor: Locator): Promi
           - Number.parseFloat(style.paddingRight) - Number.parseFloat(style.borderLeftWidth) - Number.parseFloat(style.borderRightWidth),
         rowWidth: row.getBoundingClientRect().width,
         gap: Number.parseFloat(getComputedStyle(row).columnGap),
-        buttons: [...row.querySelectorAll(':scope > button')].map(button => button.getBoundingClientRect().width),
+        controls: [...row.querySelectorAll(':scope > button, :scope > select')].map((control) => {
+          const { width, y, height } = control.getBoundingClientRect()
+          return { width, centerY: y + height / 2 }
+        }),
       }
     })
     expect(Math.abs(context.y - output.y)).toBeLessThan(1)
@@ -41,8 +44,8 @@ export async function assertModelInputLayout(page: Page, editor: Locator): Promi
       expect(name.y).toBeGreaterThanOrEqual(id.y + id.height)
       expect(name.width).toBeGreaterThan(id.width)
       expect(context.y).toBeGreaterThanOrEqual(name.y + name.height)
-      expect(geometry.buttons).toHaveLength(3)
-      const available = geometry.rowWidth - geometry.buttons.reduce((sum, width) => sum + width, 0) - 3 * geometry.gap
+      const rowControls = geometry.controls.filter(({ centerY }) => centerY >= id.y && centerY < id.y + id.height)
+      const available = geometry.rowWidth - rowControls.reduce((sum, control) => sum + control.width + geometry.gap, 0)
       expect(Math.abs(id.width - available)).toBeLessThan(1)
     } else {
       expect(Math.abs(id.y - name.y)).toBeLessThan(1)

@@ -32,6 +32,10 @@ Switch the card to **Custom model API** for a relay, a company gateway, a self-h
 
 The Provider ID is permanent because requests, saved sessions, model defaults, and credential references use it. To rename a provider, add a new provider and delete the old one. The display name, base URL, protocol, credential, and models remain editable.
 
+### Model type
+
+In a third-party or custom model API provider’s model list, choose **LLM**, **Image generation**, **Video generation**, or **Embedding** for each row. Existing entries and newly added rows default to **LLM**. The conversation picker lists LLM rows. Image and video rows configure [media generation](../../../packages/llm/media-generation/README.md#configure). Embedding rows can be saved for configuration and do not run from chat.
+
 ### Discover models
 
 Under **Model catalog**, choose **Fetch available models** to ask the endpoint which models it serves. The request uses the base URL, protocol, and key currently in the form, or a saved provider's stored key, and the reply opens a searchable picker: models already in the list start ticked, so search, tick the models to add, untick the ones to remove, and choose **Update list**. Configured models the endpoint does not list stay. Nothing is stored until you save or create the provider.

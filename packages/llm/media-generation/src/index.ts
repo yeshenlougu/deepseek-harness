@@ -5,7 +5,8 @@ import { Context, Service, type Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-config-editor'
 import type {} from '@deepseek-ai/dsh-settings'
-import { credentialKey, credentialRef, type CredentialKey } from '@deepseek-ai/dsh-credentials'
+import { credentialKey, credentialRef, normalizeApiKey, type CredentialKey, type CredentialRef } from '@deepseek-ai/dsh-credentials'
+import type { ProviderMediaConnection, ProviderMediaModel } from '@deepseek-ai/dsh-llm-pi-ai'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { createBeeApiProvider } from './beeapi.ts'
@@ -47,8 +48,13 @@ const modelSchema = z.object({
   resolutions: z.array(z.string()).default([]),
 })
 
-type Connection = ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>
-type Model = ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>
+type Connection = Pick<ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>,
+  'id' | 'version' | 'baseUrl' | 'credential' | 'downloadOrigins' | 'remoteCancellation'>
+type Model = Pick<ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>,
+  'id' | 'connectionId' | 'model' | 'operations' | 'sizes' | 'formats' | 'seconds' | 'ratios' | 'resolutions'>
+type ProjectedConnection = Omit<Connection, 'credential'> & { readonly credentialRef: CredentialRef }
+type ActiveConnection = Connection | ProjectedConnection
+type RuntimeModel = Model & { readonly name?: string; readonly projected?: ProjectedConnection }
 type Roster = {
   /** Available media provider connections. */
   readonly connections: readonly Connection[]
@@ -66,7 +72,7 @@ export interface Config {
   readonly connections: Volatile<Roster['connections']>
   /** Model capabilities confirmed for the configured connections. */
   readonly models: Volatile<Roster['models']>
-  /** Default model config ID by operation; absent entries require explicit selection. */
+  /** Legacy default model ID by operation. An absent entry uses the first eligible provider row, if available. */
   readonly defaults: Volatile<Roster['defaults']>
   /** Maximum UTF-8 prompt bytes. */
   readonly maxPromptBytes: number
@@ -93,8 +99,48 @@ function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
-function connectionVersion(connection: Connection): string {
-  return digest([1, connection.version, connection.baseUrl, connection.credential])
+function connectionVersion(connection: ActiveConnection): string {
+  return 'credentialRef' in connection
+    ? connection.version
+    : digest([1, connection.version, connection.baseUrl, connection.credential])
+}
+
+function projectedModelId(provider: string, model: string): string {
+  const segment = (value: string) => value.replaceAll('%', '%25').replaceAll('/', '%2F').replaceAll('~', '%7E')
+  return `pi-ai:${segment(provider)}/${segment(model)}`
+}
+
+function projectRoster(
+  configured: ReturnType<typeof validateRoster>,
+  rows: readonly ProviderMediaModel[] | undefined,
+  routes: readonly ProviderMediaConnection[] | undefined,
+) {
+  const byProvider = new Map<string, ProjectedConnection>()
+  const connections = new Map<string, ProjectedConnection>()
+  for (const { provider, baseURL, credentialRef } of routes ?? []) {
+    const id = `pi-ai-provider-${digest(provider)}`
+    const connection: ProjectedConnection = {
+      id, baseUrl: baseURL, credentialRef, version: digest([2, provider, baseURL, credentialRef]),
+      downloadOrigins: [], remoteCancellation: false,
+    }
+    byProvider.set(provider, connection)
+    connections.set(id, connection)
+  }
+  const models = new Map<string, RuntimeModel>(configured.models)
+  const defaults = { ...configured.roster.defaults }
+  for (const { provider, model, name, type } of rows ?? []) {
+    const projected = byProvider.get(provider)
+    if (projected === undefined) throw new MediaError('MEDIA_UNAVAILABLE', 'The provider catalog is missing a media connection')
+    let id = projectedModelId(provider, model)
+    while (models.has(id)) id += '~'
+    const operations: MediaOperation[] = type === 'image' ? ['image.generate', 'image.edit'] : ['video.generate', 'video.from_image']
+    models.set(id, {
+      id, name, model, operations, projected, connectionId: projected.id,
+      sizes: [], formats: [], seconds: [], ratios: [], resolutions: [],
+    })
+    for (const operation of operations) defaults[operation] ??= id
+  }
+  return { configured, rows, routes, models, connections, defaults }
 }
 
 const credentialScope = 'media-generation'
@@ -161,9 +207,10 @@ export default class MediaGeneration extends Service {
   })
 
   private configured: ReturnType<typeof validateRoster>
+  private projected: ReturnType<typeof projectRoster> | undefined
   private invalidConfig = false
   private editing = false
-  private readonly changingConnections = new Set<string>()
+  private readonly changingConnections = new Map<string, string>()
   private readonly ledger: MediaLedger
   private readonly runner: MediaRunner
 
@@ -182,12 +229,19 @@ export default class MediaGeneration extends Service {
       intervalMs: config.pollIntervalMs, maxBytes: config.maxAssetBytes,
       timeoutMs: config.requestTimeoutMs, maxAttempts: config.maxReadAttempts,
       provider: async (spec) => {
-        const connection = this.connection(spec.connectionId)
-        if (connectionVersion(connection) !== spec.connectionVersion) throw new MediaError('MEDIA_UNAVAILABLE', 'The original media connection has changed')
-        const ref = storedKey(connection.credential)
-        const stored = ref === undefined ? undefined : await ctx.credentials.readRecord(ref)
-        const key = ref === undefined ? (await ctx.credentials.resolve(credentialRef(connection.credential)))?.value
-          : stored?.kind === 'api-key' ? stored.key : undefined
+        const connection = this.requireConnection(spec)
+        let key: string | undefined
+        if ('credentialRef' in connection) {
+          const raw = (await ctx.credentials.resolve(connection.credentialRef))?.value
+          const checked = raw === undefined ? undefined : normalizeApiKey(raw)
+          if (checked?.ok) key = checked.value
+        } else {
+          const ref = storedKey(connection.credential)
+          const stored = ref === undefined ? undefined : await ctx.credentials.readRecord(ref)
+          key = ref === undefined ? (await ctx.credentials.resolve(credentialRef(connection.credential)))?.value
+            : stored?.kind === 'api-key' ? stored.key : undefined
+        }
+        this.requireConnection(spec)
         if (!key) throw new MediaError('MEDIA_UNAVAILABLE', 'Configure the media connection credential')
         return createBeeApiProvider({ ...connection, maxBytes: config.maxAssetBytes, apiKey: () => key })
       },
@@ -215,6 +269,16 @@ export default class MediaGeneration extends Service {
     return validateRoster({
       connections: connections.get(), models: models.get(), defaults: defaults.get(),
     }, this.config.maxAssetBytes)
+  }
+
+  private runtimeRoster(): ReturnType<typeof projectRoster> {
+    const catalog = this.ownerContext.get('providerModelCatalog')
+    const rows = catalog?.listMediaModels()
+    const routes = catalog?.listMediaConnections()
+    const projected = this.projected
+    if (projected && projected.configured === this.configured && projected.rows === rows && projected.routes === routes) return projected
+    this.projected = projectRoster(this.configured, rows, routes)
+    return this.projected
   }
 
   private editor() {
@@ -291,7 +355,7 @@ export default class MediaGeneration extends Service {
             }
           }
         })
-        for (const connection of changed) this.changingConnections.add(connection.id)
+        for (const connection of changed) this.changingConnections.set(connection.id, connectionVersion(connection))
         attempt.patchStarted = true
         return { ...current, ...candidate.roster }
       })
@@ -319,7 +383,7 @@ export default class MediaGeneration extends Service {
    */
   hasConfiguredOperation(...operations: MediaOperation[]): boolean {
     if (this.invalidConfig) return false
-    return this.configured.roster.models.some(model =>
+    return [...this.runtimeRoster().models.values()].some(model =>
       operations.length === 0 || operations.some(operation => model.operations.includes(operation)))
   }
 
@@ -333,9 +397,18 @@ export default class MediaGeneration extends Service {
     if (this.invalidConfig) throw new MediaError('MEDIA_UNAVAILABLE', 'Review the media configuration before generating')
   }
 
-  private connection(id: string): Connection {
-    const connection = this.configured.connections.get(id)
-    if (!connection) throw new MediaError('MEDIA_UNAVAILABLE', 'The media connection is not configured')
+  private findConnection(spec: MediaSpec): ActiveConnection | undefined {
+    // Profiles may already use any textual ID. The frozen version distinguishes the legacy and projected connections.
+    const configured = this.configured.connections.get(spec.connectionId)
+    if (configured && connectionVersion(configured) === spec.connectionVersion) return configured
+    const projected = this.runtimeRoster().connections.get(spec.connectionId)
+    if (projected?.version === spec.connectionVersion) return projected
+    return undefined
+  }
+
+  private requireConnection(spec: MediaSpec): ActiveConnection {
+    const connection = this.findConnection(spec)
+    if (!connection) throw new MediaError('MEDIA_UNAVAILABLE', 'The original media connection has changed or is unavailable')
     return connection
   }
 
@@ -370,15 +443,19 @@ export default class MediaGeneration extends Service {
    * List configured model capabilities without credentials or connection URLs.
    * @param scope - authenticated Workspace owner.
    * @param operation - optional operation filter.
-   * @returns admitted model configuration entries and operation defaults.
+   * @returns model configuration entries, projected display names when supplied, and operation defaults.
    */
-  listModels(scope: MediaScope, operation?: MediaOperation): { models: Omit<Model, 'connectionId'>[]; defaults: Record<string, string> } {
+  listModels(scope: MediaScope, operation?: MediaOperation): {
+    models: (Omit<Model, 'connectionId'> & { readonly name?: string })[]
+    defaults: Record<string, string>
+  } {
     this.checkScope(scope)
     this.assertValidRoster()
+    const { models, defaults } = this.runtimeRoster()
     return {
-      models: [...this.configured.models.values()].filter(model => !operation || model.operations.includes(operation))
-        .map(({ connectionId: _connectionId, ...model }) => structuredClone(model)),
-      defaults: { ...this.configured.roster.defaults },
+      models: [...models.values()].filter(model => !operation || model.operations.includes(operation))
+        .map(({ connectionId: _connectionId, projected: _projected, ...model }) => structuredClone(model)),
+      defaults: { ...defaults },
     }
   }
 
@@ -391,8 +468,9 @@ export default class MediaGeneration extends Service {
   resolve(scope: MediaScope, request: MediaRequest): MediaSpec {
     this.checkScope(scope)
     this.assertValidRoster()
-    const id = request.modelConfigId ?? this.configured.roster.defaults[request.operation]
-    const model = id === undefined ? undefined : this.configured.models.get(id)
+    const { defaults, models } = this.runtimeRoster()
+    const id = request.modelConfigId ?? defaults[request.operation]
+    const model = id === undefined ? undefined : models.get(id)
     const options = optionsSchema.safeParse(request.options ?? {})
     if (!model?.operations.includes(request.operation) || !options.success || !optionsAllowed(request.operation, options.data, model)) {
       throw new MediaError('MEDIA_BAD_REQUEST', 'Choose a configured model and supported options for this operation')
@@ -403,7 +481,8 @@ export default class MediaGeneration extends Service {
     if ((request.operation === 'image.edit' || request.operation === 'video.from_image') !== (request.input !== undefined)) {
       throw new MediaError('MEDIA_BAD_REQUEST', 'This operation requires a different source image selection')
     }
-    const connection = this.connection(model.connectionId)
+    const connection = model.projected ?? this.configured.connections.get(model.connectionId)
+    if (connection === undefined) throw new MediaError('MEDIA_UNAVAILABLE', 'The media connection is not configured')
     const spec = { operation: request.operation, model: model.model, connectionId: connection.id,
       connectionVersion: connectionVersion(connection), prompt: request.prompt, options: options.data,
       ...(request.input === undefined ? {} : { input: request.input }) }
@@ -421,7 +500,9 @@ export default class MediaGeneration extends Service {
   submit(scope: MediaScope, operationId: string, spec: MediaSpec): MediaTask {
     this.checkScope(scope)
     this.assertValidRoster()
-    if (this.changingConnections.has(spec.connectionId)) throw new MediaError('MEDIA_CONFLICT', 'The media connection is being changed')
+    if (this.changingConnections.get(spec.connectionId) === spec.connectionVersion) {
+      throw new MediaError('MEDIA_CONFLICT', 'The media connection is being changed')
+    }
     if (!operationId || Buffer.byteLength(operationId) > 1024) throw new MediaError('MEDIA_BAD_REQUEST', 'Invalid media operation ID')
     const { size, format, seconds, ratio, resolution } = spec.options
     const fingerprint = digest([1, spec.operation, spec.model, spec.connectionId, spec.connectionVersion,
@@ -446,6 +527,19 @@ export default class MediaGeneration extends Service {
    */
   getTask(scope: MediaScope, id: string): MediaTask {
     return this.withStorage(() => this.ledger.view(this.task(scope, id)))
+  }
+
+  /** Read a submission receipt without reserving another task.
+   * @param scope - authenticated Workspace owner.
+   * @param operationId - client operation key used for the original submission.
+   * @returns the authorized task, or undefined when no reservation currently exists.
+   */
+  findSubmission(scope: MediaScope, operationId: string): MediaTask | undefined {
+    this.checkScope(scope)
+    return this.withStorage(() => {
+      const task = this.ledger.findSubmission(scope, operationId)
+      return task === undefined ? undefined : this.ledger.view(task)
+    })
   }
 
   /**
@@ -484,7 +578,7 @@ export default class MediaGeneration extends Service {
         return 'cancelled'
       }
       if (record.state === 'cancelling') return 'pending'
-      if (record.state === 'remote_running' && this.configured.connections.get(record.spec.connectionId)?.remoteCancellation) {
+      if (record.state === 'remote_running' && this.findConnection(record.spec)?.remoteCancellation) {
         this.ledger.transition(task, { ...record, state: 'cancelling', cancelRequest: 'queued', nextAt: 0, attempts: 0 })
         return 'pending'
       }

@@ -138,6 +138,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Serves the owner-only upload route that imports each conversation of a DeepSeek chat export as a Session, and the upload limits the browser checks first.',
   },
   {
+    key: 'providerModelCatalog',
+    pkg: 'llm-pi-ai',
+    title: 'Provider media models',
+    mode: 'service',
+    consumers: ['media-generation'],
+    note: 'Supplies typed image and video models and credential references from the configured provider list.',
+  },
+  {
     key: 'mediaGeneration',
     pkg: 'media-generation',
     title: 'Workspace media generation',

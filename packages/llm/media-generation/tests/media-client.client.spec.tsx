@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
-import { createMediaReads, mediaSettingsAddress, mediaTaskAddress } from '../src/client/MediaRead.ts'
+import { createMediaReads, mediaTaskAddress } from '../src/client/MediaRead.ts'
 import { MediaToolRow } from '../src/client/MediaToolRow.tsx'
-import { MediaModels } from '../src/client/MediaModels.tsx'
 import { mediaDictionaries } from '../src/client/MediaLocale.ts'
 import { mediaRequests } from '../src/client/MediaRequests.ts'
 
@@ -25,7 +24,7 @@ describe('media reads', () => {
   it('polls an admitted active task and stops when the resource is released', async () => {
     vi.useFakeTimers()
     const readTask = vi.fn<typeof mediaRequests.readTask>().mockResolvedValue({ kind: 'success', value: { id: TASK, state: 'remote_running', assets: [] } })
-    const provider = createMediaReads({ readTask, readSettings: vi.fn() })
+    const provider = createMediaReads({ readTask })
     const controller = new AbortController()
     const { signal } = controller
     const stream = provider.task.open(mediaTaskAddress(WORKSPACE, TASK), { signal })[Symbol.asyncIterator]()
@@ -49,7 +48,7 @@ describe('media reads', () => {
 
   it('does not start a read after release during the checking frame', async () => {
     const readTask = vi.fn<typeof mediaRequests.readTask>()
-    const provider = createMediaReads({ readTask, readSettings: vi.fn() })
+    const provider = createMediaReads({ readTask })
     const controller = new AbortController()
     const stream = provider.task.open(mediaTaskAddress(WORKSPACE, TASK), { signal: controller.signal })[Symbol.asyncIterator]()
     try {
@@ -57,27 +56,6 @@ describe('media reads', () => {
       controller.abort()
       expect(await stream.next()).toMatchObject({ done: true })
       expect(readTask).not.toHaveBeenCalled()
-    } finally {
-      controller.abort()
-      await stream.return?.()
-    }
-  })
-
-  it('refreshes a failed roster only on demand', async () => {
-    const readSettings = vi.fn<typeof mediaRequests.readSettings>()
-      .mockResolvedValueOnce({ kind: 'unavailable' })
-      .mockResolvedValueOnce({ kind: 'success', value: { models: [], defaults: {}, connections: [], writable: true, revision: '0'.repeat(64) } })
-    const provider = createMediaReads({ readTask: vi.fn(), readSettings })
-    const controller = new AbortController()
-    const address = mediaSettingsAddress
-    const stream = provider.settings.open(address, { signal: controller.signal })[Symbol.asyncIterator]()
-    try {
-      await stream.next()
-      expect(await stream.next()).toMatchObject({ value: { ok: false, error: { code: 'media/unavailable' } } })
-      expect(readSettings).toHaveBeenCalledTimes(1)
-      provider.refresh(address)
-      await stream.next()
-      expect(await stream.next()).toMatchObject({ value: { ok: true, value: { data: { models: [] } } } })
     } finally {
       controller.abort()
       await stream.return?.()
@@ -131,49 +109,5 @@ describe('media views', () => {
     fireEvent.click(screen.getByRole('button', { name: /check media task/i }))
     expect(screen.queryByRole('img')).toBeNull()
     expect(useResource).toHaveBeenLastCalledWith('')
-  })
-
-  it('configures media for a profile with no open Workspace', async () => {
-    type Props = Parameters<typeof MediaModels>[0]
-    const revision = '0'.repeat(64)
-    const useResource = vi.fn(() => ({ status: 'live', value: { kind: 'ready', data: {
-      revision, connections: [], models: [], defaults: {}, writable: true,
-    } } }))
-    const refresh = vi.fn()
-    const saveSettings = vi.fn<Props['saveSettings']>().mockResolvedValue({ kind: 'success' })
-    render(<MediaModels {...{ useResource, saveSettings, allowEditing: true, refresh, t } as Props} />)
-    expect(screen.getByRole('heading', { name: 'Media generation models' })).toBeTruthy()
-    expect(screen.getByText('No media models are configured.')).toBeTruthy()
-    expect(useResource).toHaveBeenCalledWith(mediaSettingsAddress)
-    fireEvent.click(screen.getByRole('button', { name: 'Edit media settings' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
-    fireEvent.change(screen.getByLabelText('Connection ID'), { target: { value: 'studio' } })
-    fireEvent.change(screen.getByLabelText('Provider origin'), { target: { value: 'https://media.example' } })
-    const password = screen.getByLabelText('API key')
-    expect(password.getAttribute('type')).toBe('password')
-    fireEvent.change(password, { target: { value: 'example-key' } })
-    fireEvent.click(screen.getByText('Connection options'))
-    fireEvent.change(screen.getByLabelText(/allowed download origins/i), { target: { value: 'https://files.example' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
-    fireEvent.change(screen.getByLabelText('Configuration ID'), { target: { value: 'studio-video' } })
-    fireEvent.change(screen.getByLabelText('Provider model ID'), { target: { value: 'remote-video' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Text to video' }))
-    fireEvent.click(screen.getByText('Model options'))
-    fireEvent.change(screen.getByLabelText('Duration (seconds)'), { target: { value: '5, bad' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save media settings' }))
-    expect(screen.getByRole('alert')).toBeTruthy()
-    expect(saveSettings).not.toHaveBeenCalled()
-    fireEvent.change(screen.getByLabelText('Duration (seconds)'), { target: { value: '5, 10' } })
-    const defaultSelect = screen.getByRole('combobox', { name: 'Text to video' })
-    const option = screen.getByRole('option', { name: 'studio-video' })
-    fireEvent.change(defaultSelect, { target: { value: option.getAttribute('value') } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save media settings' }))
-    await waitFor(() => { expect(screen.getByText('Media settings saved.')).toBeTruthy() })
-    expect(saveSettings).toHaveBeenCalledExactlyOnceWith({
-      revision, connections: [{ id: 'studio', baseUrl: 'https://media.example', apiKey: 'example-key', downloadOrigins: ['https://files.example'], remoteCancellation: false }],
-      models: [{ id: 'studio-video', connectionId: 'studio', model: 'remote-video', operations: ['video.generate'], sizes: [], formats: [], seconds: [5, 10], ratios: [], resolutions: [] }],
-      defaults: { 'video.generate': 'studio-video' },
-    })
-    expect(refresh).toHaveBeenCalledExactlyOnceWith(mediaSettingsAddress)
   })
 })

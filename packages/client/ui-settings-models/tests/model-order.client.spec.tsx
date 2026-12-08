@@ -61,6 +61,56 @@ function leave(target: HTMLElement, relatedTarget: Node | null = null) {
   fireEvent(target, event)
 }
 
+it('moves the selected type with its row and keeps the display name editable', () => {
+  const first = { id: 'first', name: 'First', contextWindow: 4096, input: ['image'] }
+  const changed = vi.fn()
+  render(<Editor family="pi-ai" initial={[first, { id: 'second', type: 'video' }]} changed={changed} />)
+  const type = screen.getByRole<HTMLSelectElement>('combobox', { name: `${en.modelType} 1` })
+  expect(type.value).toBe('llm')
+  expect(within(type).getAllByRole('option').map(option => option.textContent))
+    .toEqual([en.modelTypeLlm, en.modelTypeImage, en.modelTypeEmbedding, en.modelTypeVideo])
+  fireEvent.click(screen.getByRole('button', { name: `${en.modelAdvanced} 1` }))
+  expect(screen.getByLabelText(`${en.contextWindow} 1`)).toBeDefined()
+  fireEvent.change(type, { target: { value: 'image' } })
+  expect(screen.getByLabelText<HTMLInputElement>(`${en.modelName} 1`).value).toBe('First')
+  expect(screen.queryByLabelText(`${en.contextWindow} 1`)).toBeNull()
+  expect(screen.queryByRole('group', { name: `${en.modelInputTypes} 1` })).toBeNull()
+
+  fireEvent.keyDown(handle(1), { key: 'ArrowDown' })
+  expect(screen.getByRole('combobox', { name: `${en.modelType} 2` })).toBe(type)
+  expect(type.value).toBe('image')
+  expect(changed).toHaveBeenLastCalledWith([{ id: 'second', type: 'video' }, { ...first, type: 'image' }])
+  fireEvent.change(type, { target: { value: 'llm' } })
+  expect(screen.getByLabelText<HTMLInputElement>(`${en.contextWindow} 2`).value).toBe('4096')
+})
+
+it('clears invalid capacity drafts when switching to a model without those fields', () => {
+  const changed = vi.fn()
+  render(<Editor family="pi-ai" initial={[{ id: 'first' }]} changed={changed} />)
+  fireEvent.click(screen.getByRole('button', { name: `${en.modelAdvanced} 1` }))
+  fireEvent.change(screen.getByLabelText(`${en.contextWindow} 1`), { target: { value: 'invalid' } })
+  fireEvent.change(screen.getByLabelText(`${en.maxTokens} 1`), { target: { value: '0' } })
+  const type = screen.getByRole('combobox', { name: `${en.modelType} 1` })
+  fireEvent.change(type, { target: { value: 'embedding' } })
+  expect(changed).toHaveBeenLastCalledWith([{ id: 'first', type: 'embedding' }])
+  fireEvent.change(type, { target: { value: 'llm' } })
+  expect(screen.getByLabelText<HTMLInputElement>(`${en.contextWindow} 1`).value).toBe('')
+  expect(screen.getByLabelText<HTMLInputElement>(`${en.maxTokens} 1`).value).toBe('')
+})
+
+it('respects disabled pi-ai editing and keeps the DeepSeek catalog language-only', () => {
+  const view = render(<Editor family="pi-ai" initial={[{ id: 'first', type: 'video' }]} changed={vi.fn()} disabled />)
+  const type = screen.getByRole<HTMLSelectElement>('combobox', { name: `${en.modelType} 1` })
+  expect(type.disabled).toBe(true)
+  expect(type.value).toBe('video')
+  view.unmount()
+
+  render(<Editor family="deepseek" initial={[{ id: 'deepseek-flash' }]} changed={vi.fn()} />)
+  expect(screen.queryByRole('combobox', { name: `${en.modelType} 1` })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: `${en.modelAdvanced} 1` }))
+  expect(screen.getByLabelText(`${en.contextWindow} 1`)).toBeDefined()
+})
+
 describe.each(['deepseek', 'pi-ai'] as const)('%s model ordering', (family) => {
   it('keeps name editing expanded after blur and restores disclosure focus on collapse', () => {
     render(<Editor family={family} initial={[{ id: 'first', name: 'First' }]} changed={vi.fn()} />)

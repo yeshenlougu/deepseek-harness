@@ -31,7 +31,12 @@ export function CanvasStatus({ state, t }: LocaleProps & { state: Status }): Rea
   return <span className={css.status}><StateDot state={tone(state)} />{t(`state.${state}`)}</span>
 }
 
-function Preview({ workspaceId, assetId, kind, label, reuse, t }: LocaleProps & {
+/**
+ * Play or download a workspace-owned artifact, and report inline preview failures.
+ * @param props - authorized artifact identity, localized labels, and optional graph reuse.
+ * @returns the selected artifact preview and download link.
+ */
+export function MediaPreview({ workspaceId, assetId, kind, label, reuse, t }: LocaleProps & {
   workspaceId: WorkspaceId
   assetId: MediaAssetId
   kind: 'image' | 'video'
@@ -82,7 +87,7 @@ export function NodeInspector({ graph, node, workspaceId, locked, nameOf, update
         }} />
         <span className={css.muted}>{t('assetHint')}</span>
       </label>
-      {/^[0-9a-f-]{36}$/i.test(node.assetId) && <Preview key={node.assetId} workspaceId={workspaceId} assetId={node.assetId} kind="image" label={nameOf(node)} t={t} />}
+      {/^[0-9a-f-]{36}$/i.test(node.assetId) && <MediaPreview key={node.assetId} workspaceId={workspaceId} assetId={node.assetId} kind="image" label={nameOf(node)} t={t} />}
     </>}
     {'modelConfigId' in node || (node.kind !== 'prompt' && node.kind !== 'image.asset' && node.kind !== 'preview') ? <label className={css.field}>
       {t('modelId')}
@@ -133,7 +138,7 @@ export function RunDetails({ run, workspaceId, reuse, locked, t }: LocaleProps &
           <div className={css.runNodeHeader}><strong>{name}</strong><CanvasStatus state={state} t={t} /></div>
           {uncertain && <p className={css.warning}>{t('billingUnknown')}</p>}
           {record.failure && <p className={css.muted}>{t('failureCode', { code: record.failure.code })}</p>}
-          {kind && assetId && <Preview key={assetId} workspaceId={workspaceId} kind={kind} assetId={assetId}
+          {kind && assetId && <MediaPreview key={assetId} workspaceId={workspaceId} kind={kind} assetId={assetId}
             label={t('outputLabel', { node: name })} reuse={kind === 'image' && !locked ? () => { reuse(assetId) } : undefined} t={t} />}
         </li>
       })}

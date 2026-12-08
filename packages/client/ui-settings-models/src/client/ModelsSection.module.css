@@ -503,6 +503,29 @@
   line-height: 18px;
 }
 
+.typedModelCatalog {
+  --model-type-width: 152px;
+  container: typed-model-catalog / inline-size;
+}
+
+.modelTypeHeading {
+  box-sizing: border-box;
+  width: var(--model-type-width);
+  margin-inline-start: auto;
+  margin-inline-end: 75px;
+  padding-inline-start: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+@container typed-model-catalog (max-width: 363px) {
+  .modelTypeHeading {
+    margin-inline-start: 7px;
+    margin-inline-end: 0;
+  }
+}
+
 .modelList {
   --model-row-gap: 12px;
   container-type: inline-size;
@@ -527,6 +550,10 @@
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-lg);
   padding: 6px;
+}
+
+.modelEntry[data-type-select] {
+  grid-template-columns: 28px minmax(0, 1.4fr) minmax(0, 1fr) var(--model-type-width) 28px 28px;
 }
 
 .modelRow {
@@ -556,6 +583,10 @@
     grid-template-columns: auto minmax(0, 1fr) auto auto;
   }
 
+  .modelEntry[data-type-select] .modelRow {
+    grid-template-columns: auto minmax(0, 1fr) var(--model-type-width) auto auto;
+  }
+
   .modelRow .modelName {
     display: none;
     grid-column: 1 / -1;
@@ -569,6 +600,27 @@
 
   .modelNameLabel {
     display: block;
+  }
+}
+
+@container model-row (max-width: 350px) {
+  .modelEntry[data-type-select] .modelRow {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .modelEntry[data-type-select] .modelId {
+    grid-column: 2 / -1;
+  }
+
+  .modelEntry[data-type-select] .modelTypeSelect {
+    grid-column: 1 / 3;
+    grid-row: 2;
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .modelEntry[data-type-select] .modelRow .modelName {
+    grid-row: 3;
   }
 }
 
@@ -678,6 +730,10 @@
   grid-template-columns: subgrid;
   row-gap: 16px;
   padding: 16px 0 6px;
+}
+
+.modelAdvanced > .modelField {
+  align-self: end;
 }
 
 /* Retry-policy fields under the mode select: codes and count, then the folded backoff values. */
@@ -911,6 +967,13 @@ select.input {
   background-repeat: no-repeat;
   background-position: right 12px center;
   background-size: 12px 12px;
+}
+
+select.modelTypeSelect {
+  width: var(--model-type-width);
+  margin: 0;
+  padding-inline: 8px 24px;
+  background-position: right 8px center;
 }
 
 .error {
