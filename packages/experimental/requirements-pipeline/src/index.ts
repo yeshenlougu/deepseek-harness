@@ -9,10 +9,12 @@ import { z } from 'zod'
 import { isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, previewAnalysisWorkspace } from './analysis-workspace.ts'
 import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
 import { executeRole } from './execute.ts'
-import { advanceMilestones, automaticMilestones, returnMilestones } from './milestones.ts'
+import { advanceMilestones, automaticMilestones, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
+import { documentsForStage } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
+import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
-import { advance, automaticEnabled, editable, initialState, nextAutomatic, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
+import { advance, automaticEnabled, editable, enterStage, initialState, nextAutomatic, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
 import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
 export type * from './types.ts'
@@ -66,6 +68,7 @@ function prepareRequirement(
     ...association, ...(priority === undefined ? {} : { priority }),
     tasks: tasks.map(task => ({ title: text(task.title, 200), criteria: text(task.criteria, 2_000) })),
     automaticMilestones: [], stage: 'analysis', visit: 1, block: '', feedback: '',
+    transitions: [{ stage: 'analysis', visit: 1, actor: 'owner' }],
   }
 }
 
@@ -168,6 +171,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const { global } = await unit.loadAll()
       if (global === null) return
       const state = stateSchema.parse(global)
+      const upgraded = upgradeStarterRolePrompts(state)
       const interrupted = state.runs.filter(run => run.status === 'running')
       for (const run of interrupted) {
         run.status = 'interrupted'
@@ -177,7 +181,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
         if (analysis) analysis.status = 'interrupted'
       }
       const rescheduled = skipMissedSchedules(state, Date.now())
-      if (interrupted.length || rescheduled) await unit.setGlobal({ ...state, revision: ++state.revision })
+      if (upgraded || interrupted.length || rescheduled) await unit.setGlobal({ ...state, revision: ++state.revision })
       this.state = state
     } catch (cause) {
       this.storageFailure = new PipelineError('storage', 'Pipeline data could not be loaded. Check the Host log before restarting the plugin.', { cause })
@@ -417,6 +421,22 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
+  /** Remove the requirement and its pipeline run records in one commit, preserving Sessions, repositories and analysis directories.
+   * @param id - Requirement to remove, including a queued or completed requirement.
+   * @throws Refuses a missing requirement or one with active preparation or execution without committing a revision.
+   */
+  @Remote async removeRequirement(id: RequirementId): Promise<void> {
+    await this.edit((state) => {
+      const item = state.requirements.find(entry => entry.id === id)
+      requireCondition(item, 'missing', 'The requirement could not be found.')
+      const analysis = item.analysis?.status
+      requireCondition(analysis !== 'preparing' && analysis !== 'running'
+        && !state.runs.some(run => run.item === id && run.status === 'running'), 'running', 'The requirement has an active invocation.')
+      state.requirements = state.requirements.filter(entry => entry.id !== id)
+      state.runs = state.runs.filter(run => run.item !== id)
+    })
+  }
+
   private async analysisDirectories(count: number): Promise<{ defaultWorkspace: string; analysisRoot: string }> {
     const { defaultWorkspace, analysisRoot } = this.config
     const needed = count === 0 && defaultWorkspace === undefined ? 'workspace'
@@ -468,7 +488,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   }
 
   /** Save a requirement and its queued technical analysis in one revision.
-   * @param request - Requirement, repository and workflow choices. Disabling analysis starts at design without a workspace reservation.
+   * @param request - Requirement and repository choices. The profile defaults determine whether to reserve an analysis workspace.
    * @param signal - Request cancellation before the requirement is committed.
    * @returns ID of the committed requirement.
    */
@@ -479,11 +499,12 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const association = repositoryAssociation(state, repo, relatedRepos)
       const item = prepareRequirement(title, description, association, tasks, priority)
       requireCondition(isSafePathSegment(item.title, 200), 'invalid', 'Use a requirement name that is valid as a directory name.')
-      const flow = defaultsSchema.safeParse(request.flow)
-      requireCondition(flow.success, 'invalid', 'Select valid workflow settings.')
-      item.flow = flow.data
+      item.flow = { ...state.defaults ?? defaultPipelineDefaults }
       if (item.flow.analysis) item.analysis = await this.planAnalysis(state, item, directoryName, active)
-      else item.stage = advanceMilestones.analysis
+      else {
+        item.stage = advanceMilestones.analysis
+        item.transitions = [{ stage: item.stage, visit: item.visit, actor: 'owner' }]
+      }
       active.throwIfAborted()
       state.requirements.push(item)
       return item.id
@@ -619,8 +640,11 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const destination = item.stage === 'done' ? undefined : returnMilestones[item.stage]
       requireCondition(!item.block && destination, 'blocked', 'Only unblocked audit and acceptance requirements can be returned.')
       item.feedback = text(reason, 4_000)
-      item.stage = destination
-      item.visit++
+      const last = state.runs.findLast(run => run.item === id && run.visit === item.visit)
+      if (last?.status === 'success' && last.trigger === (state.roles[last.stage].calls.finalize ? 'finalize' : 'run')) {
+        last.documents = documentsForStage(state.workflowDiagram, last.stage)
+      }
+      enterStage(item, destination, 'owner')
     })
   }
 
@@ -640,26 +664,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
   /** Set an automatic stage for every non-excluded requirement on the board.
    * @param stage - Stage eligible for automatic execution.
-   * @param enabled - Enabling resumes a drained lane. An individual requirement can also enable an undrained stage.
+   * @param enabled - Enabling resumes a drained lane.
    */
   @Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void> {
     await this.edit((state) => {
       requireCondition(automaticMilestones.includes(stage), 'invalid', 'This stage does not support automatic execution.')
       if (enabled) startAutomaticStage(state, stage)
       else state.stageAutomation = (state.stageAutomation ?? []).filter(entry => entry !== stage)
-    })
-  }
-
-  /** Set automatic execution for one requirement milestone. Audit still requires confirmation.
-   * @param id - Requirement to update.
-   * @param stage - Milestone to configure, including future visits.
-   * @param enabled - Whether this requirement enables the stage independently of its lane.
-   */
-  @Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void> {
-    await this.edit((state) => {
-      const item = requirementAt(state, id)
-      requireCondition(automaticMilestones.includes(stage), 'invalid', 'This milestone requires manual confirmation.')
-      item.automaticMilestones = automaticMilestones.filter(entry => entry === stage ? enabled : item.automaticMilestones.includes(entry))
     })
   }
 
@@ -776,7 +787,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
         else delete currentAnalysis.error
       }
       if (result.status === 'success' && run.trigger === 'run' && run.stage !== 'audit' && !current.autoExcluded
-        && (run.initialAnalysis || automaticEnabled(state, current))) advance(state, current)
+        && (run.initialAnalysis || automaticEnabled(state, current))) advance(state, current, true)
     }, undefined, true)
   }
 

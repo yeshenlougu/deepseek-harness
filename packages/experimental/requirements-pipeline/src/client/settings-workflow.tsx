@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, PointerEvent } from 'react'
 import { Button, Checkbox, IconPlusOutlineRegular, Input, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActiveStage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDiagramRoute } from '../types.ts'
-import { validateWorkflowDiagram, workflowDiagramLimits } from '../workflow-diagram.ts'
+import { isWorkflowDocumentName, validateWorkflowDiagram, workflowDiagramLimits } from '../workflow-diagram.ts'
 import type { WorkflowDiagramIssue } from '../workflow-diagram.ts'
 import type { Key } from './locale.ts'
 import { stages, usePipelineAction } from './view.ts'
@@ -16,7 +16,7 @@ const outcomeLabels = { pass: 'workflowPass', return: 'workflowReturn' } as cons
 const outcomes = ['pass', 'return'] as const
 const issueLabels = {
   nodes: 'workflowIssueNodes', routes: 'workflowIssueRoutes', nodeId: 'workflowIssueNodeId',
-  nodeName: 'workflowIssueNodeName', roleStages: 'workflowIssueRoleStages', position: 'workflowIssuePosition',
+  nodeName: 'workflowIssueNodeName', documentName: 'workflowIssueDocumentName', roleStages: 'workflowIssueRoleStages', position: 'workflowIssuePosition',
   endpoints: 'workflowIssueEndpoints', route: 'workflowIssueRoute', duplicateRoute: 'workflowIssueDuplicateRoute',
   passCycle: 'workflowIssuePassCycle', missingPass: 'workflowIssueMissingPass',
 } as const satisfies Record<WorkflowDiagramIssue['reason'], Key>
@@ -532,6 +532,12 @@ export function SettingsWorkflow({ diagram, t, readOnly, save, expanded, onExpan
                 updateNode(selectedNode.id, { roleStages })
               }} />)}
           </fieldset>
+          {(selectedNode.roleStages.length > 0 || selectedNode.documentName !== undefined) && <label className={css.field}>{t('workflowDocumentName')}
+            <Input value={selectedNode.documentName ?? ''} placeholder={t('workflowDocumentNamePlaceholder')}
+              maxLength={workflowDiagramLimits.maxDocumentNameLength} disabled={disabled}
+              aria-invalid={selectedNode.documentName !== undefined && !isWorkflowDocumentName(selectedNode.documentName)}
+              onChange={(event) => { updateNode(selectedNode.id, { documentName: event.currentTarget.value || undefined }) }} />
+          </label>}
           {selectedNode.id !== end && <fieldset className={css.fields} disabled={disabled}>
             <legend>{t('workflowDestinations')}</legend>
             {outcomes.map(outcome => <label key={outcome} className={css.field}>

@@ -1,20 +1,20 @@
 ---
 kind: upgrade-guide
-description: "需求管道的自动执行设置从角色绑定移到单条需求的里程碑。"
+description: "需求管道集中管理默认流程和阶段自动执行设置。"
 ---
 
-# 需求管道里程碑自动化
+# 需求管道流程设置
 
 [English](guide.md) | 中文
 
 ## 变更
 
-需求管道 Web 插件按看板阶段和单条需求里程碑保存自动执行设置。技术分析、开发、审计和返工支持自动执行。首次加载已有需求时沿用适用的角色设置。看板开关默认关闭。卡片排除覆盖两种自动设置。审计须由所有者确认才能推进。
+需求管道 Host 创建需求时统一应用已保存的分析、设计和审计默认设置。已有需求保留创建时记录的流程选项。看板阶段开关控制符合条件的需求自动执行。旧版需求级里程碑开关和角色级 `auto` 设置不再启动自动执行。审计仍由所有者确认推进。
 
-生成的 `requirementsPipeline.bindRole(stage, trigger, binding)` 方法接受三个参数。快照的自动化设置位于 `Requirement.automaticMilestones`。
+Remote API 使用 `bindRole(stage, trigger, binding)`，`createWithAnalysis` 请求省去 `flow` 字段。`setMilestoneAutomation` 方法已移除。
 
 ## 迁移
 
-1. 使用更新后的插件重新加载 Web 配置。在**需求里程碑**中打开一条已有需求，检查各里程碑开关。
-2. 更新 Remote API 调用，将 `bindRole` 改为三个参数。使用 `setMilestoneAutomation(id, stage, enabled)` 设置自动化，从 `Requirement.automaticMilestones` 读取设置。通过 `setStageAutomatic(stage, enabled)` 设置看板开关，从 `PipelineState.stageAutomation` 读取状态。
-3. 如需回滚，请在升级前备份插件的配置存储。升级后的插件在下次写入时保存里程碑设置。旧版插件无法从这份数据恢复此前的角色开关。
+1. 在**需求管道 → 设置**中保存新建需求使用的流程。启用技术分析后，打开**新建需求**确认表单显示分析工作区。
+2. 在**看板**上开启需要自动执行的阶段。可用卡片的排除操作暂停选定需求的自动执行。
+3. 将 API 调用更新为使用 `setDefaults` 设置新建需求的默认流程，使用 `setStageAutomatic` 控制看板自动执行。从 `createWithAnalysis` 请求中移除 `flow`，通过 `PipelineState.stageAutomation` 读取阶段开关。

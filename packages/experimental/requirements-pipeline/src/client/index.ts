@@ -70,10 +70,10 @@ function register(ctx: Context): void {
     name: 'main', key: id, locale: NS,
     inject: () => ({ refresh, onExit: () => { ctx.layout.selectPanel(null) }, commands: {
       createMilestone: api.createMilestone, setRepositories: api.setRepositories,
-      createWithAnalysis: api.createWithAnalysis, previewAnalysis: api.previewAnalysis,
+      createWithAnalysis: api.createWithAnalysis, previewAnalysis: api.previewAnalysis, removeRequirement: api.removeRequirement,
       setDefaults: api.setDefaults, setConcurrency: api.setConcurrency, setWorkflowDiagram: api.setWorkflowDiagram,
       addSchedule: api.addSchedule, removeSchedule: api.removeSchedule,
-      setStageAutomatic: api.setStageAutomatic, setMilestoneAutomation: api.setMilestoneAutomation,
+      setStageAutomatic: api.setStageAutomatic,
       setPriority: api.setPriority, setAutoExcluded: api.setAutoExcluded,
       addCriterion: api.addCriterion, block: api.block, confirm: api.confirm,
       sendBack: api.sendBack, saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,

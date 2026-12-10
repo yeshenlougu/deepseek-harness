@@ -4,7 +4,7 @@
 export const settingsZh = {
   settingsTitle: '设置',
   settingsDefaults: '流水线默认档位',
-  settingsDefaultsHelp: '应用于新建需求，可在新建表单中单独调整',
+  settingsDefaultsHelp: '统一应用于保存后新建的需求',
   settingsDefaultAnalysis: '技术分析',
   settingsDefaultDesign: '设计方式',
   settingsInteractiveDesign: '交互设计',
@@ -40,7 +40,7 @@ export const settingsZh = {
 export const settingsEn: Record<keyof typeof settingsZh, string> = {
   settingsTitle: 'Pipeline settings',
   settingsDefaults: 'Defaults for new requirements',
-  settingsDefaultsHelp: 'You can override these defaults for each new requirement.',
+  settingsDefaultsHelp: 'These settings apply to requirements created after you save.',
   settingsDefaultAnalysis: 'Technical analysis',
   settingsDefaultDesign: 'Design mode',
   settingsInteractiveDesign: 'Interactive design',

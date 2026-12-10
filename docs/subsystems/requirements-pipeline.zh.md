@@ -113,6 +113,12 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async createMilestone( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority, ): Promise<RequirementId>
 
+/** Remove the requirement and its pipeline run records in one commit, preserving Sessions, repositories and analysis directories.
+ * @param id - Requirement to remove, including a queued or completed requirement.
+ * @throws Refuses a missing requirement or one with active preparation or execution without committing a revision.
+ */
+@Remote async removeRequirement(id: RequirementId): Promise<void>
+
 /** Preview the workspace for a repository selection without reserving it.
  * @param repo - Primary checkout, or null to preview the default workspace.
  * @param relatedRepos - Distinct registered checkouts excluding the primary.
@@ -124,7 +130,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 @Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>
 
 /** Save a requirement and its queued technical analysis in one revision.
- * @param request - Requirement, repository and workflow choices. Disabling analysis starts at design without a workspace reservation.
+ * @param request - Requirement and repository choices. The profile defaults determine whether to reserve an analysis workspace.
  * @param signal - Request cancellation before the requirement is committed.
  * @returns ID of the committed requirement.
  */
@@ -210,16 +216,9 @@ Persists workflow mutations before publishing state or dispatching agent work.
 
 /** Set an automatic stage for every non-excluded requirement on the board.
  * @param stage - Stage eligible for automatic execution.
- * @param enabled - Enabling resumes a drained lane. An individual requirement can also enable an undrained stage.
+ * @param enabled - Enabling resumes a drained lane.
  */
 @Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>
-
-/** Set automatic execution for one requirement milestone. Audit still requires confirmation.
- * @param id - Requirement to update.
- * @param stage - Milestone to configure, including future visits.
- * @param enabled - Whether this requirement enables the stage independently of its lane.
- */
-@Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void>
 
 /** Bind a role trigger to a prompt version.
  * @param stage - Stage whose role is configured.

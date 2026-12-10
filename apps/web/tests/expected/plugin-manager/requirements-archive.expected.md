@@ -1,0 +1,25 @@
+- dialog "Export quarterly reports":
+  - heading "Export quarterly reports" [level=2]
+  - button "Close"
+  - banner:
+    - text: "Audit Ready Priority: Normal"
+    - button "Delete requirement"
+  - tablist "Requirement documents":
+    - tab "Original requirement"
+    - tab "Technical investigation and review of the availability of quarterly report export data"
+    - tab "设计方案与可下载报表的字段和生成流程"
+    - tab "Implementation" [selected]
+  - tabpanel "Implementation":
+    - banner:
+      - code: implementation.md
+      - link "Download Markdown":
+        - /url: data:text/markdown;charset=utf-8,The%20quarterly%20report%20can%20be%20implemented%20as%20a%20CSV%20export.
+    - paragraph: The quarterly report can be implemented as a CSV export.
+  - region "Stage history":
+    - heading "Stage history" [level=3]
+    - list:
+      - listitem: Technical analysis Owner
+      - listitem: Design Owner
+      - listitem: Development Owner
+      - listitem: Audit Owner
+  - button "Back to board"

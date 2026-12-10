@@ -4,17 +4,18 @@ import {
   Button, Checkbox, IconAlarmClockOutlineRegular, IconCheckCircleOutlineRegular, IconDownloadOutlineRegular,
   IconEllipsisOutlineRegular, IconEyeOffOutlineRegular, IconFlatListOutlineRegular, IconInfoOutlineRegular,
   IconLayersOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
-  IconSearchOutlineRegular, IconWarningTriangleOutlineRegular, Input, Menu, MenuItemButton, Modal, Switch, Tooltip,
+  IconSearchOutlineRegular, IconWarningTriangleOutlineRegular, Input, MarkdownText, Menu, MenuItemButton, Modal,
+  SegmentedTabs, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
-import { automaticMilestones, defaultPipelineDefaults, primaryMilestones } from '../milestones.ts'
+import { automaticMilestones, defaultPipelineDefaults } from '../milestones.ts'
 import type {
-  AnalysisWorkspacePreview, AutomaticMilestone, Criterion, InitialAnalysis, PipelineDefaults, PipelineState,
-  Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, Trigger,
+  AnalysisWorkspacePreview, AutomaticMilestone, Criterion, InitialAnalysis, PipelineState,
+  Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowDiagram,
 } from '../types.ts'
+import { archivedDocuments } from '../workflow-documents.ts'
 import { BoardSchedule } from './board-schedule.tsx'
 import type { Key } from './locale.ts'
-import { RunHistory } from './run-history.tsx'
 import { field, stages, submit, triggers, usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
 import css from './page.module.css'
@@ -90,7 +91,7 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
   if (role.calls.finalize) return { ...condition, statusKey: 'ready', tone: 'neutral', hint: latest ? 'finalizeHint' : 'discussionHint' }
   const automatic = runsAutomatically(item.stage) && !state.drainedStages?.includes(item.stage)
-    && (item.automaticMilestones.includes(item.stage) || stageAutomatic(state, item.stage))
+    && stageAutomatic(state, item.stage) && (item.stage !== 'audit' || item.flow?.audit !== false)
   return { ...condition, statusKey: 'ready', tone: 'neutral', hint: automatic && !item.autoExcluded ? 'autoRunHint' : 'runHint' }
 }
 
@@ -236,7 +237,7 @@ function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose
   const [selection, setSelection] = useState<RepositorySelection>({ primary: null, related: [] })
   const [tasks, setTasks] = useState<number[]>([])
   const [priority, setPriority] = useState<Priority>('normal')
-  const [flow, setFlow] = useState<PipelineDefaults>(() => defaults ?? defaultPipelineDefaults)
+  const flow = defaults ?? defaultPipelineDefaults
   const [directoryName, setDirectoryName] = useState('')
   const workspace = useAnalysisWorkspace(commands, selection, flow.analysis && !readOnly, directoryName)
   const description = useRef<HTMLTextAreaElement>(null)
@@ -272,7 +273,7 @@ function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose
       const criteria: Criterion[] = tasks.map(id => ({ title: field(data, `title-${id}`), criteria: field(data, `criteria-${id}`) }))
       action(() => commands.createWithAnalysis({
         title: field(data, 'title'), description: field(data, 'description'), repo: selection.primary,
-        relatedRepos: selection.related, tasks: criteria, priority, flow,
+        relatedRepos: selection.related, tasks: criteria, priority,
         ...(flow.analysis && workspace.needsName ? { directoryName } : {}),
       }), onCreated)
     }) }}>
@@ -304,26 +305,6 @@ function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose
           </select>
         </div>
         <RepositoryFields repositories={repositories} selection={selection} onChange={setSelection} analysis={flow.analysis} t={t} />
-        <section className={boardCss.formRow} aria-labelledby={`${formId}-flow`}>
-          <span id={`${formId}-flow`}>{t('boardFlowSettings')}</span>
-          <div className={boardCss.workspaceFields}>
-            <div className={boardCss.switchRow}><span>{t('boardFlowAnalysis')}</span>
-              <Switch label={t('boardFlowAnalysis')} checked={flow.analysis} disabled={busy || readOnly}
-                onChange={(analysis) => { setFlow(current => ({ ...current, analysis })) }} />
-            </div>
-            <label>{t('boardFlowDesign')}<select value={flow.design} onChange={(event) => {
-              const design = event.currentTarget.value
-              if (design === 'interactive' || design === 'automatic') setFlow(current => ({ ...current, design }))
-            }}>
-              <option value="interactive">{t('boardFlowDesignInteractive')}</option>
-              <option value="automatic">{t('boardFlowDesignAutomatic')}</option>
-            </select></label>
-            <div className={boardCss.switchRow}><span>{t('boardFlowAudit')}</span>
-              <Switch label={t('boardFlowAudit')} checked={flow.audit} disabled={busy || readOnly}
-                onChange={(audit) => { setFlow(current => ({ ...current, audit })) }} />
-            </div>
-          </div>
-        </section>
         {flow.analysis && <AnalysisWorkspaceFields workspace={workspace} directoryName={directoryName}
           setDirectoryName={setDirectoryName} t={t} />}
         <section className={css.creationCriteria}>
@@ -391,56 +372,127 @@ function EditRepositories({ item, repositories, commands, t, locked, readOnly, o
   </Modal>
 }
 
-function AnalysisDetail({ item, analysis, attempt, commands, readOnly, t }: {
-  item: Requirement
-  analysis: InitialAnalysis
-  attempt: Run | undefined
-  commands: Commands
+function DeleteRequirement({ title, active, readOnly, t, onCancel, remove, onDeleted }: {
+  title: string
+  active: boolean
   readOnly: boolean
   t: T
+  onCancel: () => void
+  remove: () => ReturnType<Commands['removeRequirement']>
+  onDeleted: () => void
 }) {
-  const { action, navigate, busy, failure } = usePipelineAction(t)
-  const retry = !item.block && item.stage === 'analysis' && !analysisPending(analysis) && attempt?.visit === item.visit && failedRun(attempt)
-  const sessionId = analysis.sessionAvailable ? analysis.sessionId : undefined
-  const status = analysisProgress[analysis.status]
+  const { action, busy, failure } = usePipelineAction(t, { running: 'boardDeleteRunning' })
+  const close = () => { if (!busy) onCancel() }
+  const blocked = readOnly ? t('snapshotFailed') : active ? t('boardDeleteRunning') : undefined
+  const notice = failure ? t('boardDeleteFailure', { error: failure }) : busy ? undefined : blocked
+  return <Modal open tone="warning" title={t('boardDeleteTitle')} closeLabel={t('close')} onClose={close}
+    description={t('boardDeleteDescription', { title })} className={boardCss.deleteDialog ?? ''}
+    contentClassName={boardCss.deleteContent ?? ''} footer={<>
+      <Button variant="outline" disabled={busy} data-modal-autofocus onClick={close}>{t('cancel')}</Button>
+      <Button variant="primary" disabled={busy || blocked !== undefined} onClick={() => { action(remove, onDeleted) }}>
+        {t(busy ? 'boardDeleting' : 'boardDelete')}
+      </Button>
+    </>}>
+    {notice && <p className={css.notice} role="alert">{notice}</p>}
+  </Modal>
+}
+
+function AnalysisInfo({ analysis, t }: { analysis: InitialAnalysis; t: T }) {
+  const state = analysisProgress[analysis.status]
   return <section className={css.detailSection}>
     <h3>{t('boardAnalysisDetail')}</h3>
-    <p className={css.status} data-tone={status.tone} role="status">{t(status.statusKey)}</p>
+    <p className={css.status} data-tone={state.tone} role="status">{t(state.statusKey)}</p>
     <div className={boardCss.workspaceFields}><WorkspaceTarget workspace={analysis.workspace} t={t} /></div>
     {analysis.failure && <p className={css.notice} role="alert">
       {t(analysis.failure === 'workspace' ? 'boardAnalysisWorkspaceFailure' : 'boardAnalysisExecutionFailure')}
     </p>}
     {analysis.failure === 'workspace' && analysis.error && <p className={css.meta}>{analysis.error}</p>}
+  </section>
+}
+
+type CardOperation = 'block' | 'back' | 'reviewAuditResult' | Trigger
+
+function RequirementOperation({ item, operation, result, disabled, commands, t, onClose }: {
+  item: Requirement
+  operation: CardOperation
+  result: string | undefined
+  disabled: boolean
+  commands: Commands
+  t: T
+  onClose: () => void
+}) {
+  const [input, setInput] = useState('')
+  const { action, busy, failure } = usePipelineAction(t)
+  const review = operation === 'reviewAuditResult'
+  const needsReason = operation === 'block' || operation === 'back'
+  const close = () => { if (!busy) onClose() }
+  const save = () => action(() => {
+    switch (operation) {
+      case 'block': return commands.block(item.id, input)
+      case 'back': return commands.sendBack(item.id, input)
+      case 'reviewAuditResult': return commands.confirm(item.id)
+      default: return commands.invoke(item.id, operation, input, null)
+    }
+  }, onClose)
+  return <Modal open onClose={close} title={t(operation)} description={item.title} closeLabel={t('close')}
+    className={boardCss.reasonDialog ?? ''} contentClassName={boardCss.reasonContent ?? ''} footer={<>
+      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button variant="primary" disabled={disabled || busy || (needsReason && !input.trim())} onClick={save}>
+        {t(review ? 'confirm' : operation)}
+      </Button>
+    </>}>
+    {review ? <pre className={css.output}>{result}</pre>
+      : <label className={boardCss.operationField}>{t(needsReason ? 'reason' : 'input')}
+        <textarea data-modal-autofocus rows={4} maxLength={operation === 'block' ? 1_000 : operation === 'back' ? 4_000 : 16_000}
+          value={input} disabled={disabled || busy} onChange={(event) => { setInput(event.currentTarget.value) }} />
+      </label>}
+    {disabled && <p className={css.notice} role="alert">{t('requestBlocked')}</p>}
     {failure && <p className={css.notice} role="alert">{failure}</p>}
-    {(sessionId || retry) && <div className={css.actionRow}>
-      {sessionId && <Button variant="outline" disabled={busy}
-        onClick={() => { navigate(() => commands.openSession(sessionId)) }}>{t('boardAnalysisOpen')}</Button>}
-      {retry && <Button variant="primary" disabled={busy || readOnly}
-        onClick={() => { action(() => commands.invoke(item.id, 'run', '', retry.id)) }}>{t('boardAnalysisRetry')}</Button>}
-    </div>}
+  </Modal>
+}
+
+function TransitionHistory({ item, runs, t }: { item: Requirement; runs: readonly Run[]; t: T }) {
+  const recorded = item.transitions ?? [{ stage: item.stage, visit: item.visit }]
+  const firstRecorded = recorded[0]
+  const transitions: StageTransition[] = []
+  for (const run of runs) {
+    if (firstRecorded !== undefined && run.visit >= firstRecorded.visit) break
+    if (transitions.at(-1)?.stage !== run.stage) transitions.push({ stage: run.stage, visit: run.visit })
+  }
+  if (firstRecorded !== undefined && transitions.at(-1)?.stage === firstRecorded.stage) transitions.pop()
+  transitions.push(...recorded)
+  const title = useId()
+  return <section className={css.detailSection} aria-labelledby={title}>
+    <h3 id={title}>{t('boardTransitionHistory')}</h3>
+    <ol className={boardCss.transitionList}>
+      {transitions.map(({ stage, visit, actor }) => <li key={visit} className={boardCss.transitionEntry}>
+        <span className={boardCss.transitionStage}>{t(stage)}</span>
+        {actor && <span>{actor === 'owner' ? t('boardTransitionOwner') : t('boardTransitionAutomatic', { stage: t(actor) })}</span>}
+      </li>)}
+    </ol>
   </section>
 }
 
 function RequirementDetail({
-  item, progress, runs, stageAutomation, repositories, repositoryPaths, commands, t, readOnly, startWithReason, onClose,
+  item, progress, runs, repositories, repositoryPaths, commands, t, readOnly, onClose,
+  diagram, remove, onDeleted,
 }: {
   item: Requirement
   progress: Progress
   runs: readonly Run[]
-  stageAutomation: readonly AutomaticMilestone[]
   repositories: readonly Repository[]
   repositoryPaths: ReadonlyMap<RepositoryId, string>
   commands: Commands
   t: T
   readOnly: boolean
-  startWithReason: boolean
   onClose: () => void
+  diagram: WorkflowDiagram | undefined
+  remove: () => ReturnType<Commands['removeRequirement']>
+  onDeleted: () => void
 }) {
-  const [input, setInput] = useState('')
-  const [reason, setReason] = useState('')
   const [editingRepositories, setEditingRepositories] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const analysis = item.analysis
-  const latestAnalysis = runs.findLast(run => run.initialAnalysis)
   const canBindAfterAnalysis = analysis !== undefined && !analysisPending(analysis)
     && runs.every(run => run.initialAnalysis && run.repo === null)
   const repositoriesLocked = item.stage === 'done' || (runs.length !== 0 && !canBindAfterAnalysis)
@@ -449,19 +501,28 @@ function RequirementDetail({
     const path = repositoryPaths.get(repo)
     return path === undefined ? [] : [{ repo, path }]
   })
-  const { action, navigate, busy, failure } = usePipelineAction(t)
-  const { latest, canRun, canConfirm } = progress
-  const preparingAnalysis = item.stage === 'analysis' && (analysis?.status === 'preparing' || analysis?.status === 'running')
-  const running = progress.statusKey === 'running' || preparingAnalysis
-  const currentFailure = latest?.initialAnalysis ? undefined : failedRun(latest)
-  const [showReason, setShowReason] = useState(startWithReason)
-  const actionDisabled = busy || running || readOnly
-  return <Modal open onClose={onClose} title={item.title} closeLabel={t('close')} className={boardCss.detailDialog ?? ''}
-    contentClassName={boardCss.detailContent ?? ''} footer={<>
-      <Button variant="outline" disabled title={t('boardUnsupported')}>{t('boardMoveUp')}</Button>
-      <Button variant="outline" disabled title={t('boardUnsupported')}>{t('boardMoveDown')}</Button>
-      <Button variant="outline" onClick={onClose}>{t('close')}</Button>
-    </>}>
+  const { action, busy, failure } = usePipelineAction(t)
+  const deleteBlocked = item.analysis?.status === 'preparing' || item.analysis?.status === 'running'
+    || runs.some(run => run.status === 'running')
+  const actionDisabled = busy || deleteBlocked || readOnly
+  const close = () => { if (!confirmingDelete) onClose() }
+  const documentId = useId()
+  const [selectedDocument, setSelectedDocument] = useState('')
+  const documents = useMemo(() => archivedDocuments(item, runs, diagram), [item, runs, diagram])
+  const original = { value: '', id: `${documentId}-original`, panelId: `${documentId}-original-panel`, label: t('boardOriginalRequirement') }
+  const documentTabs = documents.map(document => ({
+    value: document.nodeId, id: `${documentId}-node-${document.nodeId}`, panelId: `${documentId}-panel-${document.nodeId}`,
+    label: document.name || t(document.stage),
+  }))
+  const activeDocument = documents.find(document => document.nodeId === selectedDocument)
+  const activeTab = documentTabs.find(tab => tab.value === selectedDocument)
+  const markdownLabels = useMemo(() => ({
+    code: { copyLabel: t('boardDocumentCopyCode'), copiedLabel: t('boardDocumentCopiedCode') }, footnotes: t('boardDocumentFootnotes'),
+  }), [t])
+  return <Modal open onClose={close} title={item.title} closeLabel={t('close')} className={boardCss.documentDialog ?? ''}
+    contentClassName={boardCss.detailContent ?? ''} footer={
+      <Button variant="outline" onClick={close}>{t('backToBoard')}</Button>
+    }>
     <div className={boardCss.detailBody}>
       <header className={css.detailHeader}>
         <div className={css.detailIdentity}>
@@ -474,63 +535,23 @@ function RequirementDetail({
             {item.autoExcluded && <span className={css.exclusion}>{t('excludedAutomatic')}</span>}
           </div>
         </div>
+        <Button variant="outline" size="sm" aria-haspopup="dialog" disabled={busy || readOnly || deleteBlocked}
+          title={deleteBlocked ? t('boardDeleteRunning') : undefined} onClick={() => { setConfirmingDelete(true) }}>{t('boardDelete')}</Button>
       </header>
-      {analysis && <AnalysisDetail item={item} analysis={analysis} attempt={latestAnalysis}
-        commands={commands} readOnly={readOnly} t={t} />}
-      {item.stage !== 'done' && !preparingAnalysis && <section className={css.detailSection}>
-        <h3>{t('nextAction')}</h3>
-        {progress.hint && <p className={css.meta}>{t(progress.hint)}</p>}
-        {item.block && <p className={css.meta}>{t('reason')}: {item.block}</p>}
-        {item.feedback && <p className={css.meta}>{t('reworkFeedback')}: {item.feedback}</p>}
-        {failure && <p className={css.notice} role="alert">{failure}</p>}
-        {canConfirm && latest?.result && <div className={css.latestResult}>
-          <h4>{t('latestResult')}</h4><pre className={css.output}>{latest.result}</pre>
-        </div>}
-        <fieldset className={css.stageFields} disabled={actionDisabled}>
-          {canRun && !canConfirm && <label>{t('input')}
-            <textarea value={input} rows={2} maxLength={16_000} onChange={(event) => { setInput(event.currentTarget.value) }} />
-          </label>}
-          <div className={css.actionRow}>
-            {canConfirm && <Button variant="primary" onClick={() => { action(() => commands.confirm(item.id)) }}>{t('confirm')}</Button>}
-            {currentFailure && canRun && <Button variant="primary" onClick={() => { action(() => commands.invoke(item.id, currentFailure.trigger, '', currentFailure.id)) }}>{t('retry')}</Button>}
-            {canRun && !canConfirm && <StageButtons item={item} choices={progress.choices} preferRetry={currentFailure !== undefined}
-              input={input} commands={commands} action={action} t={t} onStarted={() => { setInput('') }} />}
-            {item.block && <Button variant="outline" onClick={() =>{  action(() => commands.block(item.id, null)) }}>{t('unblock')}</Button>}
-            {!item.block && !running && <Button variant="outline" aria-expanded={showReason} onClick={() =>{  setShowReason(current => !current) }}>{t('stageActions')}</Button>}
-          </div>
-          {showReason && !item.block && <div className={css.stageFields}>
-            <label>{t('reason')}<Input value={reason} maxLength={item.stage === 'audit' || item.stage === 'acceptance' ? 4_000 : 1_000}
-              data-modal-autofocus={startWithReason ? '' : undefined} onChange={(event) => { setReason(event.currentTarget.value) }} /></label>
-            <div className={css.actionRow}>
-              <Button variant="outline" disabled={!reason.trim() || reason.length > 1_000} onClick={() =>{  action(() => commands.block(item.id, reason), () => { setReason(''); setShowReason(false) }) }}>{t('block')}</Button>
-              {(item.stage === 'audit' || item.stage === 'acceptance') && <Button variant="outline" disabled={!reason.trim()} onClick={() =>{  action(() => commands.sendBack(item.id, reason), () => { setReason(''); setShowReason(false) }) }}>{t('back')}</Button>}
-            </div>
-          </div>}
-        </fieldset>
-        {latest && latest.sessionId !== analysis?.sessionId && <div className={css.actionRow}>
-          <Button variant="outline" disabled={busy} onClick={() => { navigate(() => commands.openSession(latest.sessionId)) }}>{t('openConversation')}</Button>
-        </div>}
-      </section>}
-      <section className={css.detailSection}>
-        <div className={css.sectionHeading}>
-          <h3>{t('associatedRepositories')}</h3>
-          {!repositoriesLocked && <Button variant="outline" size="sm" disabled={readOnly || busy}
-            onClick={() => { setEditingRepositories(true) }}>{t('editRepositories')}</Button>}
-        </div>
-        {primaryPath === undefined ? <p className={css.meta}>{t('noAssociatedRepositories')}</p>
-          : <p className={css.meta}>{t('repository')}: <bdi>{primaryPath}</bdi></p>}
-        {!!relatedPaths.length && <ul aria-label={t('relatedRepositories')} className={css.relatedRepositories}>
-          {relatedPaths.map(({ repo, path }) => <li key={repo}><bdi>{path}</bdi></li>)}
-        </ul>}
-      </section>
-      <section className={css.detailSection}>
+      <SegmentedTabs items={[original, ...documentTabs]} value={activeTab?.value ?? original.value}
+        label={t('boardDocumentTabs')} className={boardCss.documentTabs} size="sm" onChange={setSelectedDocument} />
+      <section className={css.detailSection} role="tabpanel" id={original.panelId} aria-labelledby={original.id}
+        tabIndex={0} hidden={activeTab !== undefined}>
         <h3>{t('requirementsAndCriteria')}</h3>
-        {item.description && <p className={css.description}>{item.description}</p>}
+        {item.description && <div className={boardCss.documentMarkdown}>
+          <MarkdownText text={item.description} labels={markdownLabels} omitHtml />
+        </div>}
         {item.tasks.length === 0 ? <p className={css.meta}>{t('noCriteria')}</p> : <ol className={css.criteriaList}>
           {item.tasks.map((task, index) => <li key={`${item.id}:${index}`}>
             <strong>{task.title}</strong><p className={css.description}>{task.criteria}</p>
           </li>)}
         </ol>}
+        {analysis && analysis.status !== 'success' && <AnalysisInfo analysis={analysis} t={t} />}
         {item.stage !== 'done' && <details className={css.addCriteria}>
           <summary>{t('add')}</summary>
           <form onSubmit={(event) =>{  submit(event, (data, reset) =>{  action(() => commands.addCriterion(item.id, field(data, 'title'), field(data, 'criteria')), reset) }) }}>
@@ -541,74 +562,41 @@ function RequirementDetail({
             </fieldset>
           </form>
         </details>}
+        {failure && <p className={css.notice} role="alert">{failure}</p>}
+        <section className={css.detailSection}>
+          <div className={css.sectionHeading}>
+            <h3>{t('associatedRepositories')}</h3>
+            {!repositoriesLocked && <Button variant="outline" size="sm" disabled={readOnly || busy}
+              onClick={() => { setEditingRepositories(true) }}>{t('editRepositories')}</Button>}
+          </div>
+          {primaryPath === undefined ? <p className={css.meta}>{t('noAssociatedRepositories')}</p>
+            : <p className={css.meta}>{t('repository')}: <bdi>{primaryPath}</bdi></p>}
+          {!!relatedPaths.length && <ul aria-label={t('relatedRepositories')} className={css.relatedRepositories}>
+            {relatedPaths.map(({ repo, path }) => <li key={repo}><bdi>{path}</bdi></li>)}
+          </ul>}
+        </section>
       </section>
-      <RequirementMilestones item={item} stageAutomation={stageAutomation} commands={commands} readOnly={readOnly} t={t} />
-      <section className={css.detailSection}>
-        <h3>{t('history')}</h3>
-        <RunHistory runs={runs} t={t} openSession={commands.openSession}
-          canOpenSession={run => !run.initialAnalysis || (analysis?.sessionAvailable === true && analysis.sessionId === run.sessionId)}
-          retryEnabled={run => !run.initialAnalysis && canRun && !actionDisabled && run.visit === item.visit
-        && run.id !== currentFailure?.id && run.status !== 'running' && run.status !== 'success'}
-          onRetry={(run) => { action(() => commands.invoke(item.id, run.trigger, '', run.id)) }} />
-      </section>
+      {documents.map(document => <section key={document.nodeId} role="tabpanel" tabIndex={0}
+        id={`${documentId}-panel-${document.nodeId}`} aria-labelledby={`${documentId}-node-${document.nodeId}`}
+        hidden={activeDocument !== document} className={boardCss.documentPanel}>
+        {activeDocument === document && <>
+          <header className={boardCss.documentToolbar}>
+            <code>{document.fileName}</code>
+            <a href={`data:text/markdown;charset=utf-8,${encodeURIComponent(document.markdown.toWellFormed())}`}
+              download={document.fileName}>{t('boardDownloadDocument')}</a>
+          </header>
+          <div className={boardCss.documentMarkdown}>
+            <MarkdownText text={document.markdown} labels={markdownLabels} omitHtml />
+          </div>
+        </>}
+      </section>)}
+      <TransitionHistory item={item} runs={runs} t={t} />
       {editingRepositories && <EditRepositories item={item} repositories={repositories} commands={commands} t={t}
         locked={repositoriesLocked} readOnly={readOnly} onClose={() => { setEditingRepositories(false) }} />}
+      {confirmingDelete && <DeleteRequirement title={item.title} active={deleteBlocked} readOnly={readOnly} t={t}
+        remove={remove} onCancel={() => { setConfirmingDelete(false) }} onDeleted={onDeleted} />}
     </div>
   </Modal>
-}
-
-function StageButtons({ item, choices, preferRetry, input, commands, action, t, onStarted }: {
-  item: Requirement
-  choices: readonly Trigger[]
-  preferRetry: boolean
-  input: string
-  commands: Commands
-  action: ReturnType<typeof usePipelineAction>['action']
-  t: T
-  onStarted: () => void
-}) {
-  const preferred = item.stage === 'design' && item.flow?.design === 'automatic' ? 'finalize' : choices.find(trigger => trigger !== 'finalize')
-  return <>{choices.map(trigger => <Button key={trigger} variant={!preferRetry && trigger === preferred ? 'primary' : 'outline'}
-    onClick={() => { action(() => commands.invoke(item.id, trigger, input, null), onStarted) }}>{t(trigger)}</Button>)}</>
-}
-
-function RequirementMilestones({ item, stageAutomation, commands, readOnly, t }: {
-  item: Requirement
-  stageAutomation: readonly AutomaticMilestone[]
-  commands: Commands
-  readOnly: boolean
-  t: T
-}) {
-  const { action, busy, failure } = usePipelineAction(t)
-  const currentIndex = primaryMilestones.indexOf(item.stage === 'rework' ? 'audit' : item.stage)
-  const completed = item.stage === 'done' ? primaryMilestones.length : currentIndex
-  return <details className={css.detailSection}>
-    <summary className={css.milestoneSummary}>
-      {t('milestones')}{' '}
-      <span className={css.meta}>{t('milestoneCount', { completed, total: primaryMilestones.length })}</span>
-    </summary>
-    <p className={css.meta}>{t(item.autoExcluded ? 'milestonesExcluded' : 'milestoneAutomationHelp')}</p>
-    {failure && <p className={css.notice} role="alert">{failure}</p>}
-    <ol className={css.milestoneList}>
-      {stages.map((stage) => {
-        const current = stage === item.stage && stage !== 'done'
-        const done = stage === 'rework' ? !!item.feedback && item.stage !== 'rework'
-          : primaryMilestones.some((milestone, index) => milestone === stage && index < completed)
-        const phase = current ? 'milestoneCurrent' : done ? 'milestoneComplete' : stage === 'rework' ? 'milestoneOptional' : 'milestonePending'
-        return <li className={css.milestoneRow} key={stage} aria-current={current ? 'step' : undefined}>
-          <div className={css.milestoneIdentity}>
-            <span>{t(stage)}</span><span className={css.meta}>{t(phase)}</span>
-          </div>
-          {runsAutomatically(stage) && item.stage !== 'done' && <div className={css.milestoneControl}>
-            {stageAutomation.includes(stage) && <span className={css.meta}>{t('automaticFromBoard')}</span>}
-            <Switch checked={item.automaticMilestones.includes(stage)} disabled={readOnly || busy}
-              label={t('requirementAutomationFor', { stage: t(stage) })}
-              onChange={(enabled) => { action(() => commands.setMilestoneAutomation(item.id, stage, enabled)) }} />
-          </div>}
-        </li>
-      })}
-    </ol>
-  </details>
 }
 
 function StageAutomaticSwitch({ stage, enabled, commands, readOnly, t }: {
@@ -641,30 +629,43 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
   multi: boolean
   selected: boolean
   t: T
-  onOpen: (trigger: HTMLButtonElement, startWithReason?: boolean) => void
+  onOpen: (trigger: HTMLButtonElement) => void
   onToggle: () => void
   date: Intl.DateTimeFormat
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const card = useRef<HTMLButtonElement>(null)
+  const [menu, setMenu] = useState<'button' | { x: number; y: number }>()
+  const [operation, setOperation] = useState<{ kind: CardOperation; visit: number }>()
   const { action, navigate, busy, failure } = usePipelineAction(t)
   const retry = failedRun(progress.latest)
+  const analysisSession = item.analysis?.sessionAvailable ? item.analysis.sessionId : undefined
+  const latestSession = lastRun?.initialAnalysis ? undefined : lastRun?.sessionId
+  const active = progress.tone === 'running'
   const disabled = busy || readOnly
+  const stageDisabled = disabled || active
   const priority = priorityOf(item)
   const label = t('cardActions', { title: item.title })
   const select = (command: () => void) => {
-    setMenuOpen(false)
+    setMenu(undefined)
     command()
   }
-  const open = () => { if (trigger.current) onOpen(trigger.current) }
-  const exclude = () => { action(() => commands.setAutoExcluded(item.id, !item.autoExcluded)) }
-  const canSendBack = (item.stage === 'audit' || item.stage === 'acceptance') && !item.block && progress.statusKey !== 'running'
-  const confirmLabel = t(item.stage === 'acceptance' ? 'boardPassAcceptance' : 'confirm')
-  const run = (choice: Trigger) => { action(() => commands.invoke(item.id, choice, '', null)) }
+  const menuFocus = () => menu === 'button' ? trigger.current : card.current
+  const openOperation = (kind: CardOperation) => {
+    select(() => { setOperation({ kind, visit: item.visit }) })
+  }
+  const canChangeStage = item.stage !== 'done' && !item.block
+  const canSendBack = canChangeStage && (item.stage === 'audit' || item.stage === 'acceptance')
   return <li className={boardCss.requirementCard} data-excluded={!!item.autoExcluded} data-selected={multi && selected}>
-    <button className={boardCss.item} type="button" aria-pressed={multi ? selected : undefined}
+    <button ref={card} className={boardCss.item} type="button" aria-pressed={multi ? selected : undefined}
       aria-label={multi ? t('boardSelectItem', { title: item.title }) : item.title} aria-haspopup={multi ? undefined : 'dialog'}
-      onClick={(event) => { if (multi) onToggle(); else onOpen(event.currentTarget) }}>
+      onClick={(event) => { if (multi) onToggle(); else onOpen(event.currentTarget) }}
+      onContextMenu={(event) => {
+        if (multi) return
+        event.preventDefault()
+        event.currentTarget.focus({ preventScroll: true })
+        setMenu(event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : 'button')
+      }}>
       <span className={boardCss.itemHeading}>
         <span className={boardCss.itemTitle}>{item.title}</span><span className={boardCss.tag}>{t(item.stage)}</span>
       </span>
@@ -681,49 +682,57 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
       {progress.hint && <span className={boardCss.cardHint}>{t(progress.hint)}</span>}
     </button>
     <div className={boardCss.requirementMenu}>
-      <Menu open={menuOpen} onClose={() => { setMenuOpen(false) }} align="end" portal autoFocus
-        anchor={<Tooltip label={label} side="bottom" delayMs={500} focusDelayMs={500} disabled={menuOpen} portal>
+      <Menu open={menu !== undefined} onClose={() => { setMenu(undefined) }} align={menu === 'button' ? 'end' : 'start'}
+        anchorPoint={typeof menu === 'object' ? menu : undefined} returnFocus={menuFocus} portal autoFocus
+        anchor={<Tooltip label={label} side="bottom" delayMs={500} focusDelayMs={500} disabled={menu !== undefined} portal>
           <Button ref={trigger} size="sm" className={boardCss.iconButton} aria-label={label} aria-haspopup="menu"
-            aria-expanded={menuOpen} onClick={() => { setMenuOpen(value => !value) }}
+            aria-expanded={menu !== undefined} onClick={() => { setMenu(value => value === 'button' ? undefined : 'button') }}
             onKeyDown={(event) => {
-              if (!menuOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              if (!menu && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                 event.preventDefault()
-                setMenuOpen(true)
+                setMenu('button')
               }
             }}><IconEllipsisOutlineRegular size={16} /></Button>
         </Tooltip>}>
-        <MenuItemButton onSelect={() => { select(open) }}>{t('openDetails')}</MenuItemButton>
-        {lastRun && (!lastRun.initialAnalysis || (item.analysis?.sessionAvailable && item.analysis.sessionId === lastRun.sessionId))
-          && <MenuItemButton disabled={busy} onSelect={() => {
-            select(() => { navigate(() => commands.openSession(lastRun.sessionId)) })
-          }}>{t('openConversation')}</MenuItemButton>}
-        {progress.canConfirm && <MenuItemButton disabled={item.stage !== 'audit' && disabled} onSelect={() => {
-          select(item.stage === 'audit' ? open : () => { action(() => commands.confirm(item.id)) })
-        }}>{item.stage === 'audit' ? t('reviewAuditResult') : confirmLabel}</MenuItemButton>}
-        {progress.canRun && !progress.canConfirm && progress.choices.map(choice => <MenuItemButton key={choice} disabled={disabled}
-          onSelect={() => { select(() => { run(choice) }) }}>{t(choice)}</MenuItemButton>)}
+        <MenuItemButton onSelect={() => { select(() => { const opener = menuFocus(); if (opener) onOpen(opener) }) }}>{t('openDetails')}</MenuItemButton>
+        {analysisSession && <MenuItemButton disabled={busy} onSelect={() => {
+          select(() => { navigate(() => commands.openSession(analysisSession)) })
+        }}>{t('boardAnalysisOpen')}</MenuItemButton>}
+        {latestSession && latestSession !== analysisSession && <MenuItemButton disabled={busy} onSelect={() => {
+          select(() => { navigate(() => commands.openSession(latestSession)) })
+        }}>{t('openConversation')}</MenuItemButton>}
+        {retry && canChangeStage && (progress.canRun || (retry.initialAnalysis && !analysisPending(item.analysis)))
+          && <MenuItemButton disabled={stageDisabled} onSelect={() => {
+            select(() => { action(() => commands.invoke(item.id, retry.trigger, '', retry.id)) })
+          }}>{t(retry.initialAnalysis ? 'boardAnalysisRetry' : 'retry')}</MenuItemButton>}
+        {progress.canConfirm && <MenuItemButton disabled={stageDisabled} onSelect={() => {
+          if (item.stage === 'audit') openOperation('reviewAuditResult')
+          else select(() => { action(() => commands.confirm(item.id)) })
+        }}>{t(item.stage === 'audit' ? 'reviewAuditResult' : item.stage === 'acceptance' ? 'boardPassAcceptance' : 'confirm')}</MenuItemButton>}
+        {progress.canRun && !progress.canConfirm && progress.choices.map(choice => <MenuItemButton key={choice} disabled={stageDisabled}
+          onSelect={() => { openOperation(choice) }}>{t(choice)}</MenuItemButton>)}
+        {canChangeStage && <MenuItemButton separatorBefore disabled={stageDisabled} onSelect={() => { openOperation('block') }}>
+          {t('block')}
+        </MenuItemButton>}
+        {item.stage !== 'done' && item.block && <MenuItemButton separatorBefore disabled={stageDisabled}
+          onSelect={() => { select(() => { action(() => commands.block(item.id, null)) }) }}>{t('unblock')}</MenuItemButton>}
+        {canSendBack && <MenuItemButton disabled={stageDisabled} onSelect={() => { openOperation('back') }}>{t('back')}</MenuItemButton>}
         {item.stage !== 'done' && <MenuItemButton disabled={disabled} separatorBefore onSelect={() => {
-          select(exclude)
+          select(() => { action(() => commands.setAutoExcluded(item.id, !item.autoExcluded)) })
         }}>{t(item.autoExcluded ? 'includeAutomatic' : 'excludeAutomatic')}</MenuItemButton>}
         {item.stage !== 'done' && priorities.filter(value => value !== priority).map(value =>
           <MenuItemButton key={value} disabled={disabled} onSelect={() => {
             select(() => { action(() => commands.setPriority(item.id, value)) })
           }}>{t('setPriority', { priority: t(value) })}</MenuItemButton>)}
-        {(['boardWithdraw', 'boardHide', 'boardDelete'] as const).map((key, index) => <MenuItemButton key={key}
+        {(['boardWithdraw', 'boardHide'] as const).map((key, index) => <MenuItemButton key={key}
           disabled separatorBefore={index === 0} disabledReason={t('boardUnsupported')} onSelect={() => {}}>{t(key)}</MenuItemButton>)}
       </Menu>
     </div>
-    <div className={boardCss.cardActions}>
-      {progress.canConfirm && <Button size="sm" disabled={item.stage !== 'audit' && disabled} onClick={(event) => {
-        if (item.stage === 'audit') onOpen(event.currentTarget); else action(() => commands.confirm(item.id))
-      }}>{item.stage === 'audit' ? t('reviewAuditResult') : confirmLabel}</Button>}
-      {progress.canRun && !progress.canConfirm && (retry
-        ? <Button size="sm" disabled={disabled} onClick={() => { action(() => commands.invoke(item.id, retry.trigger, '', retry.id)) }}>{t('retry')}</Button>
-        : progress.choices.map(choice => <Button size="sm" key={choice} disabled={disabled} onClick={() => { run(choice) }}>{t(choice)}</Button>))}
-      {canSendBack && <Button size="sm" disabled={disabled} onClick={(event) => { onOpen(event.currentTarget, true) }}>{t('back')}</Button>}
-      {item.stage !== 'done' && <Button size="sm" disabled={disabled} onClick={exclude}>{t(item.autoExcluded ? 'boardInclude' : 'boardExclude')}</Button>}
-    </div>
     {failure && <p className={css.cardFailure} role="alert">{failure}</p>}
+    {operation && <RequirementOperation item={item} operation={operation.kind} result={progress.latest?.result}
+      disabled={stageDisabled || item.visit !== operation.visit || (operation.kind === 'reviewAuditResult' ? !progress.canConfirm
+        : !canChangeStage || (operation.kind === 'back' ? !canSendBack : operation.kind !== 'block' && !progress.canRun))}
+      commands={commands} t={t} onClose={() => { setOperation(undefined) }} />}
   </li>
 }
 
@@ -861,7 +870,10 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
   onRefresh?: () => void
   refreshing?: boolean
 }) {
-  const [detail, setDetail] = useState<{ id: RequirementId; startWithReason?: boolean }>()
+  const [detail, setDetail] = useState<{
+    id: RequirementId
+    deletionSnapshot?: { item: Requirement; runs: readonly Run[] }
+  }>()
   const [dialog, setDialog] = useState<'create' | 'import'>()
   const [schedule, setSchedule] = useState<Stage | 'all'>()
   const [query, setQuery] = useState('')
@@ -877,7 +889,8 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
   const search = useRef<HTMLInputElement>(null)
   const opener = useRef<HTMLButtonElement | null>(null)
   const restore = useRef(false)
-  const selection = state.requirements.find(entry => entry.id === detail?.id)
+  const liveSelection = state.requirements.find(entry => entry.id === detail?.id)
+  const selection = liveSelection ?? detail?.deletionSnapshot?.item
   const date = useMemo(() => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }), [])
 
   useLayoutEffect(() => {
@@ -924,7 +937,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
   const filtered = query.trim() !== '' || stageFilter !== 'all' || onlyFailed
   const lanes = stages.map(stage => ({ stage, items: matches.filter(item => item.stage === stage).sort(rank) }))
   const emptyFilters = filtered && !matches.some(item => stageFilter === 'all' || item.stage === stageFilter)
-  const selectedRuns = selection ? (runsByRequirement.get(selection.id) ?? []) : []
+  const selectedRuns = liveSelection ? (runsByRequirement.get(liveSelection.id) ?? []) : (detail?.deletionSnapshot?.runs ?? [])
   const selectedItems = state.requirements.filter(item => selected.has(item.id))
   const enableFor = (excluded: boolean) => selectedItems.filter(item => item.stage !== 'done' && !!item.autoExcluded !== excluded)
   const batch = (excluded: boolean) => {
@@ -939,9 +952,9 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
       return { ok: true, value: undefined }
     }, () => { setSelected(new Set()) })
   }
-  const openDetail = (id: RequirementId, trigger: HTMLButtonElement, startWithReason = false) => {
+  const openDetail = (id: RequirementId, trigger: HTMLButtonElement) => {
     opener.current = trigger
-    setDetail({ id, startWithReason })
+    setDetail({ id })
   }
   const dismissDetail = () => { restore.current = true; setDetail(undefined) }
   const clearFilters = () => { setQuery(''); setOnlyFailed(false); setStageFilter('all') }
@@ -1026,7 +1039,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
             return <RequirementCard key={item.id} item={item} progress={describeProgress(item, state, runs, busyRepositories)}
               lastRun={runs.at(-1)} commands={commands} readOnly={readOnly || busy} multi={multi}
               selected={selected.has(item.id)} t={t} date={date}
-              onOpen={(trigger, startWithReason) => { openDetail(item.id, trigger, startWithReason) }} onToggle={() => {
+              onOpen={(trigger) => { openDetail(item.id, trigger) }} onToggle={() => {
                 if (busy) return
                 setSelected((current) => {
                   const next = new Set(current)
@@ -1042,11 +1055,16 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
         </section>
       })}
     </section>
-    {selection ? <RequirementDetail key={selection.id} item={selection} runs={selectedRuns}
-      stageAutomation={automationOrder.filter(stage => stageAutomatic(state, stage))}
+    {selection ? <RequirementDetail key={selection.id} item={selection} runs={selectedRuns} diagram={state.workflowDiagram}
       repositories={state.repositories} repositoryPaths={repositories}
       progress={describeProgress(selection, state, selectedRuns, busyRepositories)}
-      commands={commands} t={t} readOnly={readOnly} startWithReason={detail?.startWithReason ?? false} onClose={dismissDetail} />
+      commands={commands} t={t} readOnly={readOnly || !liveSelection}
+      onClose={dismissDetail}
+      remove={() => {
+        // The committed removal can reach the snapshot stream before its command reply.
+        setDetail(current => current && { ...current, deletionSnapshot: { item: selection, runs: selectedRuns } })
+        return commands.removeRequirement(selection.id)
+      }} onDeleted={() => { opener.current = null; dismissDetail() }} />
       : detail !== undefined && <Modal open title={t('details')} closeLabel={t('close')} onClose={dismissDetail}><p role="status">{t('loading')}</p></Modal>}
     {dialog === 'create' && <NewRequirement repositories={state.repositories} defaults={state.defaults} commands={commands} t={t} readOnly={readOnly}
       onClose={() => { setDialog(undefined) }} onCreated={(id) => { opener.current = null; setDialog(undefined); setDetail({ id }) }} />}

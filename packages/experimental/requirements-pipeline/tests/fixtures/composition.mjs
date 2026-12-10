@@ -16,9 +16,11 @@ class FixtureAdapter extends LlmAdapter {
   milestoneStarted = Promise.withResolvers()
   releaseMilestone = Promise.withResolvers()
   attempts = 0
+  prompts = []
 
   async *stream({ messages }) {
-    const prompt = messages.find(message => message.role === 'user')?.content[0]?.text ?? ''
+    const prompt = messages.findLast(message => message.role === 'user')?.content[0]?.text ?? ''
+    this.prompts.push(prompt)
     if (prompt.includes('Queue holder')) {
       this.holderStarted.resolve()
       await this.releaseHolder.promise
@@ -71,7 +73,18 @@ try {
     const request = (method, args = {}) => ({ namespace, method, args, peer: owner })
     const stream = await ctx.typertGateway.stream({ ...request('follow'), signal: control.signal })
     iterator = stream[Symbol.asyncIterator]()
-    assert.equal((await iterator.next()).value.revision, 0)
+    const factory = (await iterator.next()).value
+    assert.equal(factory.revision, 0)
+    assert.deepEqual(factory.templates.map(({ id, versions }) => [id, versions[0].version, versions[0].prompt.split('\n')[0]]), [
+      ['technical-analysis', 1, '# 技术分析'],
+      ['design-chat', 1, '# 设计讨论'],
+      ['design-finalize', 1, '# 设计定稿'],
+      ['development', 1, '# 开发实现'],
+      ['rework', 1, '# 开发返工'],
+      ['audit', 1, '# 审计复核'],
+      ['acceptance-chat', 1, '# 验收讨论'],
+      ['acceptance-finalize', 1, '# 验收定稿'],
+    ])
     const rpc = (method, args) => ctx.typertGateway.invoke(request(method, args))
     await rpc('saveTemplate', { template: 'review-checkout', prompt: 'Report the audit findings.' })
     const edited = (await iterator.next()).value
@@ -82,17 +95,21 @@ try {
     const diagram = {
       start: 'analysis', end: 'done',
       nodes: [
-        { id: 'analysis', name: ' Alternate review ', roleStages: ['analysis'], x: 15, y: 30 },
+        { id: 'analysis', name: ' Alternate review ', roleStages: ['analysis'], x: 15, y: 30, documentName: 'anliyze.md' },
+        { id: 'audit', name: 'Audit record', roleStages: ['audit'], x: 130, y: 30 },
         { id: 'done', name: 'Complete', roleStages: [], x: 250, y: 30 },
       ],
-      routes: [{ source: 'analysis', target: 'done', outcome: 'pass' }],
+      routes: [{ source: 'analysis', target: 'audit', outcome: 'pass' }, { source: 'audit', target: 'done', outcome: 'pass' }],
     }
     assert.equal(Object.hasOwn(edited, 'workflowDiagram'), false)
     await assert.rejects(rpc('setWorkflowDiagram', { diagram: { ...diagram, routes: [] } }), invalid)
+    await assert.rejects(rpc('setWorkflowDiagram', { diagram: { ...diagram, nodes: [
+      { ...diagram.nodes[0], documentName: '../design.md' }, ...diagram.nodes.slice(1),
+    ] } }), invalid)
     assert.deepEqual(await rpc('snapshot'), edited)
     await rpc('setWorkflowDiagram', { diagram })
     const diagramRevision = (await iterator.next()).value
-    const savedDiagram = { ...diagram, nodes: [{ ...diagram.nodes[0], name: 'Alternate review' }, diagram.nodes[1]] }
+    const savedDiagram = { ...diagram, nodes: [{ ...diagram.nodes[0], name: 'Alternate review' }, ...diagram.nodes.slice(1)] }
     assert.deepEqual(diagramRevision, { ...edited, revision: edited.revision + 1, workflowDiagram: savedDiagram })
 
     await rpc('register', { path: checkout })
@@ -112,6 +129,7 @@ try {
       id, title: 'Prepared requirement', description: 'Keep the checkout intact.', repo,
       tasks: [{ title: 'Verify checkout', criteria: 'Local changes remain untouched.' }],
       automaticMilestones: [], stage: 'analysis', visit: 1, block: '', feedback: '',
+      transitions: [{ stage: 'analysis', visit: 1, actor: 'owner' }],
     }])
     const draftId = await rpc('createPrepared', { title: 'Draft', description: ' ', repo, tasks: [] })
     const draft = (await rpc('snapshot')).requirements.find(item => item.id === draftId)
@@ -149,11 +167,12 @@ try {
     await setRepositories(id, repo, [related])
 
     ctx.effect(() => ctx.llm.registerAdapter(['fixture'], adapter), 'fixture model')
-    const waitForRun = async (stage, visit, item = id, status = 'success', retryOf = null) => {
+    const waitForRun = async (stage, visit, item = id, status = 'success', retryOf = null, trigger) => {
       for (;;) {
         const { done, value } = await iterator.next()
         assert.equal(done, false, 'The pipeline stopped publishing revisions before the invocation completed.')
-        const record = value.runs.find(run => run.item === item && run.stage === stage && run.visit === visit && run.retryOf === retryOf && run.status !== 'running')
+        const record = value.runs.find(run => run.item === item && run.stage === stage && run.visit === visit
+          && run.retryOf === retryOf && run.status !== 'running' && (trigger === undefined || run.trigger === trigger))
         if (record) {
           assert.equal(record.status, status, JSON.stringify(record))
           return { state: value, record }
@@ -161,21 +180,23 @@ try {
       }
     }
     const setAutomatic = (stage, enabled) => rpc('setStageAutomatic', { stage, enabled })
-    const setMilestone = (id, stage, enabled) => rpc('setMilestoneAutomation', { id, stage, enabled })
     const bindAuto = async (stage, template) => {
       await rpc('bindRole', { stage, trigger: 'run', binding: { template, version: 1 } })
-      await setMilestone(id, stage, true)
+      await setAutomatic(stage, true)
     }
     const stageOf = state => state.requirements.find(item => item.id === id).stage
     await bindAuto('analysis', 'technical-analysis')
     const analysis = await waitForRun('analysis', 1)
     assert.equal(stageOf(analysis.state), 'design')
     assert.equal(analysis.record.repo, repo)
+    assert.deepEqual(analysis.record.documents, [{ nodeId: 'analysis', name: 'Alternate review', fileName: 'anliyze.md' }])
     assert.equal(analysis.state.runs.some(run => run.item === unassigned), false)
     await assert.rejects(setRepositories(id, related, []), invalid)
     assert.deepEqual((await rpc('snapshot')).requirements.find(item => item.id === id).relatedRepos, [related])
-    await invoke(id, 'finalize')
+    await invoke(id, 'chat')
     await waitForRun('design', 2)
+    await invoke(id, 'finalize')
+    await waitForRun('design', 2, id, 'success', null, 'finalize')
     await bindAuto('audit', 'review-checkout')
     await bindAuto('development', 'development')
     await rpc('confirm', { id })
@@ -183,13 +204,43 @@ try {
     const audit = await waitForRun('audit', 4)
     assert.equal(audit.record.result, auditResult)
     assert.equal(stageOf(audit.state), 'audit')
+    assert.deepEqual(audit.record.documents, [])
     await rpc('sendBack', { id, reason: 'Fix the audit finding.' })
-    assert.equal(stageOf(await rpc('snapshot')), 'rework')
+    const returned = await rpc('snapshot')
+    assert.equal(stageOf(returned), 'rework')
+    assert.deepEqual(returned.runs.find(run => run.id === audit.record.id).documents, [
+      { nodeId: 'audit', name: 'Audit record', fileName: 'audit.md' },
+    ])
+    await bindAuto('audit', 'audit')
     await bindAuto('rework', 'rework')
     assert.equal(stageOf((await waitForRun('rework', 5)).state), 'audit')
     assert.equal(stageOf((await waitForRun('audit', 6)).state), 'audit')
     await rpc('confirm', { id })
     assert.equal(stageOf(await rpc('snapshot')), 'acceptance')
+    await invoke(id, 'chat')
+    await waitForRun('acceptance', 7)
+    assert.equal(stageOf(await rpc('snapshot')), 'acceptance')
+    await invoke(id, 'finalize')
+    await waitForRun('acceptance', 7, id, 'success', null, 'finalize')
+    assert.equal(stageOf(await rpc('snapshot')), 'acceptance')
+    await rpc('confirm', { id })
+    const finished = await rpc('snapshot')
+    assert.equal(stageOf(finished), 'done')
+    assert.deepEqual(finished.requirements.find(item => item.id === id).transitions, [
+      { stage: 'analysis', visit: 1, actor: 'owner' },
+      { stage: 'design', visit: 2, actor: 'analysis' },
+      { stage: 'development', visit: 3, actor: 'owner' },
+      { stage: 'audit', visit: 4, actor: 'development' },
+      { stage: 'rework', visit: 5, actor: 'owner' },
+      { stage: 'audit', visit: 6, actor: 'rework' },
+      { stage: 'acceptance', visit: 7, actor: 'owner' },
+      { stage: 'done', visit: 8, actor: 'owner' },
+    ])
+
+    for (const { id: template, versions: [{ prompt }] } of factory.templates) {
+      assert.ok(adapter.prompts.some(message => message.startsWith(`${prompt}\n\n在需求的主仓库中工作。`)
+        && message.includes('"title": "Prepared requirement"') && message.includes('Local changes remain untouched.')), template)
+    }
     assert.equal(await readFile(dirtyFile, 'utf8'), localWork)
 
     const setPriority = (id, priority) => rpc('setPriority', { id, priority })
@@ -197,7 +248,7 @@ try {
     await assert.rejects(setAutomatic('design', true), {
       code: 'gateway/input-invalid', details: { endpoint: 'requirementsPipeline/setStageAutomatic', field: 'stage' },
     })
-    await setAutomatic('analysis', false)
+    for (const stage of ['analysis', 'development', 'audit', 'rework']) await setAutomatic(stage, false)
     await rpc('bindRole', { stage: 'analysis', trigger: 'run', binding: { template: 'technical-analysis', version: 1 } })
     assert.deepEqual((await rpc('snapshot')).stageAutomation, [])
     const createMilestone = (title, priority) => rpc('createMilestone', { title, description: '', repo, relatedRepos: [], tasks: [criterion], priority })
@@ -211,6 +262,16 @@ try {
     await setAutomatic('analysis', true)
     await adapter.holderStarted.promise
     assert.equal((await rpc('snapshot')).runs.at(-1).item, holder)
+    const queuedForRemoval = await rpc('createWithAnalysis', { request: {
+      title: 'Remove queued analysis', description: '', repo, relatedRepos: [], tasks: [], priority: 'urgent',
+    } })
+    const beforeRemoval = await rpc('snapshot')
+    assert.equal(beforeRemoval.requirements.find(item => item.id === queuedForRemoval).analysis.status, 'queued')
+    await assert.rejects(rpc('removeRequirement', { id: holder }), {
+      code: 'requirementsPipeline/refused', details: { reason: 'running' },
+    })
+    assert.deepEqual(await rpc('snapshot'), beforeRemoval)
+    await rpc('removeRequirement', { id: queuedForRemoval })
     await setPriority(raised, 'urgent')
     await exclude(excluded, true)
     await exclude(holder, true)
@@ -219,6 +280,8 @@ try {
     adapter.releaseHolder.resolve()
     assert.equal((await waitForRun('analysis', 1, holder)).state.requirements.find(item => item.id === holder).stage, 'analysis')
     const drained = (await waitForRun('analysis', 1, lowest)).state
+    assert.equal(drained.requirements.some(item => item.id === queuedForRemoval), false)
+    assert.equal(drained.runs.some(run => run.item === queuedForRemoval), false)
     const automaticRuns = drained.runs.filter(run => [holder, highestFirst, raised, legacyNormal, explicitNormal, lowest, excluded].includes(run.item))
     assert.deepEqual(automaticRuns.map(run => run.item), [holder, highestFirst, raised, legacyNormal, explicitNormal, lowest])
     assert.equal(drained.requirements.find(item => item.id === legacyNormal).priority, undefined)
@@ -235,18 +298,18 @@ try {
     const pausedMilestone = await createMilestone('Paused milestone', 'normal')
     const failedMilestone = await createMilestone('Failed milestone', 'normal')
     const manualMilestone = await createMilestone('Manual milestone', 'normal')
-    await setMilestone(pausedMilestone, 'analysis', true)
+    await exclude(manualMilestone, true)
+    await setAutomatic('analysis', true)
     await adapter.milestoneStarted.promise
-    await setMilestone(pausedMilestone, 'analysis', false)
+    await setAutomatic('analysis', false)
     assert.equal((await rpc('snapshot')).runs.at(-1).status, 'running')
     adapter.releaseMilestone.resolve()
     const stopped = await waitForRun('analysis', 1, pausedMilestone)
     assert.equal(stopped.state.requirements.find(item => item.id === pausedMilestone).stage, 'analysis')
     await rpc('confirm', { id: pausedMilestone })
 
-    await setMilestone(failedMilestone, 'analysis', true)
+    await setAutomatic('analysis', true)
     const failed = await waitForRun('analysis', 1, failedMilestone, 'failed')
-    await setMilestone(failedMilestone, 'development', true)
     await rpc('invoke', { id: failedMilestone, trigger: 'run', input: '', retryOf: failed.record.id })
     const retried = await waitForRun('analysis', 1, failedMilestone, 'success', failed.record.id)
     assert.equal(retried.state.requirements.find(item => item.id === failedMilestone).stage, 'design')
@@ -257,13 +320,14 @@ try {
     const finalized = await waitForRun('design', 2, failedMilestone)
     assert.equal(finalized.state.requirements.find(item => item.id === failedMilestone).stage, 'design')
 
+    await setAutomatic('analysis', false)
     const defaults = { analysis: false, design: 'automatic', audit: false }
     const concurrency = { global: 8, analysis: 2, design: 2, development: 1, rework: 1, audit: 2 }
     await assert.rejects(rpc('setConcurrency', { concurrency: { ...concurrency, global: 7 } }), invalid)
     await rpc('setConcurrency', { concurrency })
     await rpc('setDefaults', { defaults })
     const analysisForm = { description: '', repo: null, relatedRepos: [], tasks: [], priority: 'normal' }
-    const skipped = await rpc('createWithAnalysis', { request: { ...analysisForm, title: 'Skip analysis', flow: defaults } })
+    const skipped = await rpc('createWithAnalysis', { request: { ...analysisForm, title: 'Skip analysis' } })
     let upgraded = await rpc('snapshot')
     assert.deepEqual(upgraded.defaults, defaults)
     assert.deepEqual(upgraded.concurrency, concurrency)
@@ -271,8 +335,9 @@ try {
     assert.equal(skippedItem.stage, 'design')
     assert.equal(skippedItem.analysis, undefined)
     assert.deepEqual(await rpc('previewAnalysis', { repo: null, relatedRepos: [] }), { kind: 'default', path: checkout })
+    await rpc('setDefaults', { defaults: { ...defaults, analysis: true } })
     const firstAnalysis = await rpc('createWithAnalysis', { request: {
-      ...analysisForm, title: 'Automatically analyze a repository-free requirement', flow: { ...defaults, analysis: true },
+      ...analysisForm, title: 'Automatically analyze a repository-free requirement',
     } })
     assert.ok(firstAnalysis)
     const completed = await waitForRun('analysis', 1, firstAnalysis)
@@ -295,9 +360,21 @@ try {
     await rpc('removeSchedule', { id: savedSchedule.id })
     assert.deepEqual((await rpc('snapshot')).schedules, [])
     await rpc('addSchedule', { request: schedule })
+    const beforeCompletedRemoval = await rpc('snapshot')
+    await rpc('removeRequirement', { id })
+    await assert.rejects(rpc('removeRequirement', { id }), {
+      code: 'requirementsPipeline/refused', details: { reason: 'missing' },
+    })
     committed = await rpc('snapshot')
+    assert.deepEqual(committed, {
+      ...beforeCompletedRemoval,
+      revision: beforeCompletedRemoval.revision + 1,
+      requirements: beforeCompletedRemoval.requirements.filter(item => item.id !== id),
+      runs: beforeCompletedRemoval.runs.filter(run => run.item !== id),
+    })
+    assert.equal(await readFile(dirtyFile, 'utf8'), localWork)
     assert.deepEqual(committed.stageAutomation, ['audit'])
-    assert.deepEqual(committed.requirements.find(item => item.id === failedMilestone).automaticMilestones, ['analysis', 'development'])
+    assert.deepEqual(committed.requirements.find(item => item.id === failedMilestone).automaticMilestones, [])
     assert.equal(committed.runs.some(run => run.item === manualMilestone), false)
 
     // Drain any last committed revision before testing cancellation of a pending read.
@@ -309,6 +386,7 @@ try {
 
     const guest = { ...peer(ctx, { kind: 'fixture-guest' }), signal: AbortSignal.timeout(5_000) }
     await assert.rejects(ctx.typertGateway.invoke({ ...request('snapshot'), peer: guest }), { code: 'remote-access/denied' })
+    await assert.rejects(ctx.typertGateway.invoke({ ...request('removeRequirement', { id: draftId }), peer: guest }), { code: 'remote-access/denied' })
     await assert.rejects(ctx.typertGateway.invoke({ ...request('setWorkflowDiagram', { diagram }), peer: guest }), { code: 'remote-access/denied' })
 
     const pipeline = [...ctx.loader.entries()].find(entry => entry.options.name === packageName)
@@ -328,10 +406,49 @@ try {
     }
   }
   const reopened = await start()
+  const legacy = structuredClone(committed)
+  const analysisTemplate = legacy.templates.find(template => template.id === 'technical-analysis')
+  const customTemplate = legacy.templates.find(template => template.id === 'design-chat')
+  const reboundTemplate = legacy.templates.find(template => template.id === 'audit')
+  const originalAnalysis = '分析需求的可行性、影响范围、依赖、风险和待确认问题。结合子任务与验收标准说明依据。'
+  const updatedAnalysis = analysisTemplate.versions[0].prompt
+  analysisTemplate.versions[0].prompt = originalAnalysis
+  customTemplate.versions.push({ version: 2, prompt: 'Keep the custom discussion prompt.' })
+  legacy.roles.design.calls.chat.version = 2
+  legacy.roles.audit.calls.run = { template: 'review-checkout', version: 1 }
+  reboundTemplate.versions[0].prompt = '对照设计和验收标准检查实现。逐项列出证据、缺陷和审计结论。'
   try {
     assert.deepEqual(await reopened.requirementsPipeline.snapshot(), committed)
+    const pipeline = [...reopened.loader.entries()].find(entry => entry.options.name === packageName)
+    await pipeline.update({ ...pipeline.options, disabled: true })
+    await reopened.loader.await()
+    const store = await reopened.storage.backend.get('json').kv.open({ name: 'requirements_pipeline', version: 1, tables: [], hasGlobal: true })
+    try {
+      await store.setGlobal(legacy)
+    } finally {
+      await store.close()
+    }
   } finally {
     await reopened.fiber.dispose()
+  }
+
+  const upgradedHost = await start()
+  let upgradedProfile
+  try {
+    upgradedProfile = await upgradedHost.requirementsPipeline.snapshot()
+    const expected = structuredClone(legacy)
+    expected.revision++
+    expected.roles.analysis.calls.run.version = 2
+    expected.templates.find(template => template.id === 'technical-analysis').versions.push({ version: 2, prompt: updatedAnalysis })
+    assert.deepEqual(upgradedProfile, expected)
+  } finally {
+    await upgradedHost.fiber.dispose()
+  }
+  const reopenedUpgrade = await start()
+  try {
+    assert.deepEqual(await reopenedUpgrade.requirementsPipeline.snapshot(), upgradedProfile)
+  } finally {
+    await reopenedUpgrade.fiber.dispose()
   }
   process.stdout.write('Requirements pipeline revisions survive Loader restart.\n')
 } finally {

@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { PipelineState, Stage, Trigger } from '../types.ts'
+import type { PipelineRefusalReason, PipelineState, Stage, Trigger } from '../types.ts'
 import type { Key } from './locale.ts'
 
 /** Display order follows the main flow, with the return lane before audit. */
@@ -13,9 +13,9 @@ export const triggers: readonly Trigger[] = ['run', 'chat', 'finalize']
 
 /** Explicit Remote commands contributed by the pipeline Client. */
 export type Commands = Pick<Context['remote']['requirementsPipeline'],
-  'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'setRepositories' | 'addCriterion' | 'block' | 'confirm' | 'sendBack'
+  'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'removeRequirement' | 'setRepositories' | 'addCriterion' | 'block' | 'confirm' | 'sendBack'
   | 'setDefaults' | 'setConcurrency' | 'setWorkflowDiagram' | 'saveTemplate' | 'bindRole' | 'invoke'
-  | 'addSchedule' | 'removeSchedule' | 'setStageAutomatic' | 'setMilestoneAutomation'
+  | 'addSchedule' | 'removeSchedule' | 'setStageAutomatic'
   | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
   & { openSession: (sessionId: string) => Promise<void>; pickDirectory?: () => Promise<string | null> }
 /** Page labels supplied through the standard locale seat. */
@@ -32,8 +32,13 @@ const refusalLabels = {
   workspace: 'boardWorkspaceFailed',
 } as const
 
-function failureKey(error: RemoteFailure): Key {
-  if (error.code === 'requirementsPipeline/refused') return refusalLabels[error.details.reason]
+type RefusalLabels = Partial<Record<PipelineRefusalReason, Key>>
+
+function failureKey(error: RemoteFailure, labels: RefusalLabels): Key {
+  if (error.code === 'requirementsPipeline/refused') {
+    const reason = error.details.reason
+    return labels[reason] ?? refusalLabels[reason]
+  }
   if (error.code === 'requirementsPipeline/owner-only') return 'ownerOnly'
   if (error.code === 'gateway/bad-request') return 'invalidRequest'
   return 'unknownOutcome'
@@ -41,9 +46,10 @@ function failureKey(error: RemoteFailure): Key {
 
 /** Scope pending and failed command state to the form or panel that initiated it.
  * @param t - locale lookup for command errors.
+ * @param labels - operation-specific messages for Host refusals.
  * @returns command dispatcher, pending and error state, and an error reset.
  */
-export function usePipelineAction(t: T): {
+export function usePipelineAction(t: T, labels: RefusalLabels = {}): {
   action: Action
   navigate: (open: () => Promise<void>) => void
   busy: boolean
@@ -62,7 +68,7 @@ export function usePipelineAction(t: T): {
       try {
         const reply = await call()
         if (reply.ok) succeeded?.(reply.value)
-        else setFailure(failureKey(reply.error))
+        else setFailure(failureKey(reply.error, labels))
       } catch (_dispatchError) {
         setFailure('unknownOutcome')
       } finally {

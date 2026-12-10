@@ -6,13 +6,23 @@ export type { WorkflowDiagram, WorkflowDiagramNode, WorkflowDiagramRoute } from 
 
 /** Limits on saved diagrams and editable canvas values. */
 export const workflowDiagramLimits = {
-  maxNodes: 50, maxRoutes: 100, maxIdLength: 80, maxNameLength: 100, maxCoordinate: 100_000,
+  maxNodes: 50, maxRoutes: 100, maxIdLength: 80, maxNameLength: 100, maxDocumentNameLength: 120, maxCoordinate: 100_000,
 } as const
 
 /** Validation failure and the milestone to focus when one can be identified. */
 export interface WorkflowDiagramIssue {
-  reason: 'nodes' | 'routes' | 'nodeId' | 'nodeName' | 'roleStages' | 'position' | 'endpoints' | 'route' | 'duplicateRoute' | 'passCycle' | 'missingPass'
+  reason: 'nodes' | 'routes' | 'nodeId' | 'nodeName' | 'documentName' | 'roleStages' | 'position' | 'endpoints' | 'route' | 'duplicateRoute' | 'passCycle' | 'missingPass'
   nodeId?: string
+}
+
+/** Check that a document can be downloaded with a portable Markdown filename.
+ * @param name - Saved filename, including its extension.
+ * @returns Whether the name is a single supported Markdown filename.
+ */
+export function isWorkflowDocumentName(name: string): boolean {
+  return name.length <= workflowDiagramLimits.maxDocumentNameLength && name === name.trim()
+    && /^[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_. -]*\.md$/iu.test(name)
+    && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./iu.test(name)
 }
 
 /** Create an editable starter layout from the production milestones and routes.
@@ -61,9 +71,10 @@ export function validateWorkflowDiagram(diagram: WorkflowDiagram): WorkflowDiagr
   if (routes.length > workflowDiagramLimits.maxRoutes) return { reason: 'routes' }
 
   const ids = new Set<string>()
-  for (const { id, name, roleStages, x, y } of nodes) {
+  for (const { id, name, roleStages, x, y, documentName } of nodes) {
     if (id.length > workflowDiagramLimits.maxIdLength || !/^[\w-]+$/u.test(id) || ids.has(id)) return { reason: 'nodeId', nodeId: id }
     if (name.length > workflowDiagramLimits.maxNameLength || !name.trim()) return { reason: 'nodeName', nodeId: id }
+    if (documentName !== undefined && !isWorkflowDocumentName(documentName)) return { reason: 'documentName', nodeId: id }
     if (new Set<ActiveStage>(roleStages).size !== roleStages.length) return { reason: 'roleStages', nodeId: id }
     if (!isCoordinate(x) || !isCoordinate(y)) return { reason: 'position', nodeId: id }
     ids.add(id)

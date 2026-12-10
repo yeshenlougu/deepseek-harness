@@ -193,14 +193,6 @@
 .detailIdentity { gap: 4px; }
 .statusLine { font: var(--dsw-font-xs-13); color: var(--dsw-alias-label-secondary); }
 .detailSection { padding-block-start: 12px; border-block-start: 0.5px solid var(--dsw-alias-border-l1); }
-.milestoneSummary { cursor: pointer; }
-.milestoneSummary > span { margin-inline-start: 4px; }
-.milestoneList { display: grid; list-style: none; margin: 0; padding: 0; }
-.milestoneRow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding-block: 6px; }
-.milestoneRow + .milestoneRow { border-block-start: 0.5px solid var(--dsw-alias-border-l1); }
-.milestoneRow[aria-current='step'] { color: var(--dsw-alias-state-business-primary); }
-.milestoneIdentity, .milestoneControl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.milestoneControl { margin-inline-start: auto; }
 .description { white-space: pre-wrap; }
 .criteriaList { padding-inline-start: 1.5rem; }
 .criteriaList strong { font: var(--dsw-font-xs-strong-13); }

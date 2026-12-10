@@ -2,7 +2,9 @@
 import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { advanceMilestones, defaultPipelineConcurrency, defaultPipelineDefaults } from './milestones.ts'
-import type { ActiveStage, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, Run, RunId, Trigger } from './types.ts'
+import { starterRolePrompts } from './starter-role-prompts.ts'
+import { documentsForStage } from './workflow-documents.ts'
+import type { ActiveStage, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, Run, RunId, Stage, Trigger } from './types.ts'
 
 const priorityRank: Record<Priority, number> = { low: 0, normal: 1, high: 2, urgent: 3 }
 
@@ -38,16 +40,7 @@ export function initialState(): PipelineState {
       audit: { calls: { run: { template: 'audit', version: 1 } } },
       acceptance: { calls: { chat: { template: 'acceptance-chat', version: 1 }, finalize: { template: 'acceptance-finalize', version: 1 } } },
     },
-    templates: ([
-      ['technical-analysis', '分析需求的可行性、影响范围、依赖、风险和待确认问题。结合子任务与验收标准说明依据。'],
-      ['design-chat', '围绕需求、验收标准和前序讨论回应本轮问题。给出具体方案和待确认决策。'],
-      ['design-finalize', '根据讨论定稿设计，说明实现范围、关键决策和验收方法。'],
-      ['development', '根据已确认的设计实现需求，并记录修改及逐项验证结果。'],
-      ['rework', '根据退回原因修改实现，重新验证受影响的验收标准并记录结果。'],
-      ['audit', '对照设计和验收标准检查实现。逐项列出证据、缺陷和审计结论。'],
-      ['acceptance-chat', '回应本轮验收反馈，处理确认的问题并记录验证结果。'],
-      ['acceptance-finalize', '总结验收证据、已处理的问题和仍需人确认的事项。'],
-    ] as const).map(([id, prompt]) => ({ id, versions: [{ version: 1, prompt }] })),
+    templates: starterRolePrompts.map(({ id, prompt }) => ({ id, versions: [{ version: 1, prompt }] })),
   }
 }
 
@@ -80,7 +73,7 @@ export function editable(state: PipelineState, id: RequirementId): Requirement {
  */
 export function automaticEnabled(state: PipelineState, item: Requirement): boolean {
   return item.autoExcluded !== true && (item.stage !== 'audit' || item.flow?.audit !== false)
-    && (item.automaticMilestones.some(stage => stage === item.stage) || state.stageAutomation?.some(stage => stage === item.stage) === true)
+    && state.stageAutomation?.some(stage => stage === item.stage) === true
 }
 
 /** Test a repository against all active reservations, including analysis of related checkouts.
@@ -163,14 +156,27 @@ export function nextAutomatic(state: PipelineState): Requirement | undefined {
 /** Advance after a successful terminal trigger for the current visit.
  * @param state - Current transaction snapshot.
  * @param item - Requirement to advance.
+ * @param automatic - Whether the role result advanced the requirement without owner confirmation.
  */
-export function advance(state: PipelineState, item: Requirement): void {
+export function advance(state: PipelineState, item: Requirement, automatic = false): void {
   requireCondition(item.stage !== 'done' && !item.block, 'blocked', 'The requirement cannot advance.')
   const run = state.runs.findLast(run => run.item === item.id && run.visit === item.visit)
   const terminal = state.roles[item.stage].calls.finalize ? 'finalize' : 'run'
   requireCondition(run?.trigger === terminal && run.status === 'success', 'result', 'Complete the current stage invocation before confirming.')
-  item.stage = advanceMilestones[item.stage]
+  run.documents = documentsForStage(state.workflowDiagram, run.stage)
+  enterStage(item, advanceMilestones[item.stage], automatic ? item.stage : 'owner')
+}
+
+/** Record a transition in the same transaction as the requirement's stage and visit.
+ * @param item - Requirement leaving its current stage.
+ * @param destination - Stage being entered.
+ * @param actor - Owner confirmation or the role that advanced automatically.
+ */
+export function enterStage(item: Requirement, destination: Stage, actor: 'owner' | ActiveStage): void {
+  item.transitions ??= [{ stage: item.stage, visit: item.visit }]
+  item.stage = destination
   item.visit++
+  item.transitions.push({ stage: destination, visit: item.visit, actor })
 }
 
 /** Reserve capacity and repositories, and pin a prompt before invoking the agent.
@@ -211,7 +217,7 @@ export function reserve(
     id: randomUUID() as RunId, sessionId: queued?.sessionId ?? `session-${randomUUID()}`, item: item.id, repo,
     ...(repositories.length > 1 ? { repositories } : {}), ...(queued ? { initialAnalysis: true } : {}),
     stage: item.stage, visit: item.visit, trigger, input: earlier?.input ?? input, template: binding.template, version: binding.version,
-    started: Date.now(), ended: null, status: 'running', outcome: '', result: '', retryOf,
+    started: Date.now(), ended: null, status: 'running', outcome: '', result: '', retryOf, documents: [],
   }
   if (queued) {
     queued.status = 'preparing'

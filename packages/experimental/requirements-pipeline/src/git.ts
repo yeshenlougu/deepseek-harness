@@ -39,7 +39,8 @@ export async function checkoutRoot(path: string, signal: AbortSignal): Promise<s
   }
 }
 
-/** Discover working trees below a directory, without following directory symlinks.
+/** Discover working trees below a directory without following directory symlinks.
+ * Continue under candidates that Git rejects. If Git rejects every candidate, report the first rejection.
  * @param path - Absolute directory to search.
  * @param signal - Operation cancellation.
  * @returns Canonical checkout paths.
@@ -49,6 +50,7 @@ export async function scan(path: string, signal: AbortSignal): Promise<string[]>
   try {
     const pending = [await realpath(path)]
     const roots: string[] = []
+    let firstRejection: PipelineError | undefined
     for (let count = 0; pending.length; count++) {
       signal.throwIfAborted()
       requireCondition(count < 15_000, 'scan', 'Select a narrower directory to scan.')
@@ -56,13 +58,20 @@ export async function scan(path: string, signal: AbortSignal): Promise<string[]>
       if (dir === undefined) break
       const entries = await readdir(dir, { withFileTypes: true })
       if (entries.some(entry => entry.name === '.git' && (entry.isFile() || entry.isDirectory()))) {
-        roots.push(await checkoutRoot(dir, signal))
-        continue
+        try {
+          roots.push(await checkoutRoot(dir, signal))
+          continue
+        } catch (error) {
+          if (!(error instanceof PipelineError && error.reason === 'checkout' && error.cause instanceof Error
+            && 'code' in error.cause && error.cause.code === 128)) throw error
+          firstRejection ??= error
+        }
       }
       for (const entry of entries) {
         if (entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules') pending.push(join(dir, entry.name))
       }
     }
+    if (!roots.length && firstRejection) throw firstRejection
     return roots.sort()
   } catch (cause) {
     signal.throwIfAborted()

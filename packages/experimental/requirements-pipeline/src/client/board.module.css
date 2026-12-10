@@ -208,15 +208,90 @@
   color: var(--dsw-alias-state-business-primary);
   background: var(--dsw-alias-state-business-tertiary);
 }
-.cardActions { display: flex; flex-wrap: wrap; gap: 0 4px; padding: 0 4px 3px; }
-.cardActions > button { color: var(--dsw-alias-link); font: var(--dsw-font-xxs-12); white-space: normal; }
-.cardActions > button:disabled { color: var(--dsw-alias-label-dimmed); }
 
 .detailDialog { width: min(100%, 680px); max-height: 100%; }
-.detailContent { min-height: 0; overflow-y: auto; }
+.documentDialog { width: min(100%, 960px); max-height: 100%; }
+.deleteDialog { max-height: 100%; }
+.reasonDialog { width: min(100%, 520px); max-height: 100%; }
+.operationField { display: grid; gap: 4px; min-width: 0; }
+.reasonContent { min-height: 0; overflow-y: auto; }
+.documentTabs[data-size] { display: flex; flex-wrap: wrap; min-width: 0; }
+.documentTabs > span[aria-hidden='true'] { display: none; }
+.documentTabs[data-size] > button[role='tab'] {
+  flex: 0 1 auto;
+  max-inline-size: 100%;
+  min-height: 30px;
+  height: auto;
+  padding: 4px 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.documentTabs[data-size] > button[aria-selected='true'] {
+  background: var(--dsw-alias-bg-layer-3);
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3);
+}
+.documentPanel {
+  min-width: 0;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+}
+.documentToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-secondary);
+}
+.documentToolbar a { color: var(--dsw-alias-link); }
+.documentMarkdown { padding: 12px; min-width: 0; }
+.documentPanel .documentMarkdown { max-block-size: min(55dvh, 34rem); overflow: auto; }
+.transitionList { list-style: none; margin: 0; padding-inline-start: 16px; }
+.transitionEntry {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 7px 0 7px 18px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+.transitionEntry::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 1px;
+  background: var(--dsw-alias-border-l2);
+}
+.transitionEntry:first-child::before { inset-block-start: 16px; }
+.transitionEntry:last-child::before { inset-block-end: auto; block-size: 16px; }
+.transitionEntry:only-child::before { display: none; }
+.transitionEntry::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 13px;
+  inset-inline-start: -3px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary);
+}
+.transitionStage {
+  padding-inline: 6px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.detailContent, .deleteContent { min-height: 0; overflow-y: auto; }
+.deleteContent { overflow-wrap: anywhere; }
+.detailBody > [hidden] { display: none; }
 .detailBody { display: grid; align-content: start; gap: 12px; font: var(--dsw-font-s-14); overflow-wrap: anywhere; }
-.detailBody h3, .detailBody h4, .detailBody p { margin: 0; }
-.detailBody h3, .detailBody h4 { font: var(--dsw-font-s-strong-14); }
+.detailBody h3:not(.documentMarkdown *), .detailBody p:not(.documentMarkdown *) { margin: 0; }
+.detailBody h3:not(.documentMarkdown *) { font: var(--dsw-font-s-strong-14); }
 
 .formRow {
   display: grid;
@@ -235,16 +310,6 @@
   overflow-wrap: anywhere;
 }
 .workspaceFields > p { margin: 0; }
-.switchRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 28px;
-  font: var(--dsw-font-xs-13);
-}
-.switchRow > button { flex: none; }
-
 @media (max-width: 560px) {
   .formRow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .formRow > label, .formRow > span:first-child { padding-block-start: 0; }
@@ -269,5 +334,4 @@
   .laneSchedule { width: 36px; min-height: 36px; }
   .requirementMenu .iconButton { width: 44px; height: 44px; }
   .itemHeading { padding-inline-end: 42px; }
-  .cardActions > button { min-height: 36px; }
 }

@@ -88,9 +88,10 @@ export interface CreateWithAnalysisRequest {
   relatedRepos: RepositoryId[]
   tasks: Criterion[]
   priority: Priority
-  flow: PipelineDefaults
   directoryName?: string
 }
+/** Entry into a workflow stage. Legacy entries can have an unknown actor. */
+export interface StageTransition { stage: Stage; visit: number; actor?: 'owner' | ActiveStage }
 /** Requirement and current visit to its stage. */
 export interface Requirement {
   id: RequirementId
@@ -109,10 +110,12 @@ export interface Requirement {
   /** Reserved workspace and status of the automatic first analysis. */
   analysis?: InitialAnalysis
   tasks: Criterion[]
-  /** Enabled stages for this requirement, including future visits during rework. */
+  /** Legacy per-requirement automation settings preserved in existing snapshots. */
   automaticMilestones: AutomaticMilestone[]
   stage: Stage
   visit: number
+  /** Committed stage entries, ordered by visit. */
+  transitions?: StageTransition[]
   block: string
   feedback: string
 }
@@ -136,9 +139,20 @@ export interface Run extends Binding {
   outcome: string
   result: string
   retryOf: RunId | null
+  /** Node documents committed when the requirement leaves this visit. Absent on older runs. */
+  documents?: WorkflowDocument[]
 }
 /** Editable milestone with role references and a position in canvas coordinates. */
-export interface WorkflowDiagramNode { id: string; name: string; roleStages: ActiveStage[]; x: number; y: number }
+export interface WorkflowDiagramNode {
+  id: string
+  name: string
+  roleStages: ActiveStage[]
+  x: number
+  y: number
+  documentName?: string | undefined
+}
+/** Fixed file name and display name for a node's archived invocation result. */
+export interface WorkflowDocument { nodeId: string; name: string; fileName: string }
 /** Directed connection from a milestone's pass or return port. */
 export interface WorkflowDiagramRoute { source: string; target: string; outcome: 'pass' | 'return' }
 /** Profile diagram with distinct start and terminal milestone IDs. */

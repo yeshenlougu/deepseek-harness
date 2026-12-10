@@ -60,6 +60,24 @@ it('inherits enabled legacy roles only for requirements without milestone settin
   expect(stateSchema.parse(migrated)).toEqual(migrated)
 })
 
+it('finds valid child checkouts under a parent with an empty .git directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-requirements-pipeline-'))
+  try {
+    await mkdir(join(root, '.git'))
+    const checkouts = ['a-checkout', 'z-checkout'].map(name => join(root, name))
+    const signal = new AbortController().signal
+    await expect(scan(root, signal)).rejects.toMatchObject({ reason: 'checkout' })
+    for (const path of checkouts) {
+      await mkdir(path)
+      execFileSync('git', ['init', '--initial-branch=main'], { cwd: path, stdio: 'pipe', timeout: 10_000 })
+    }
+    await expect(scan(root, signal)).resolves.toEqual(await Promise.all(checkouts.map(path => checkoutRoot(path, signal))))
+    await expect(checkoutRoot(root, signal)).rejects.toMatchObject({ reason: 'checkout' })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('discovers a checkout and only switches a clean working tree to an existing local branch', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-requirements-pipeline-'))
   try {

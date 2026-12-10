@@ -3436,6 +3436,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['If any input is invalid, no milestone is committed.'],
       },
       {
+        signature: '@Remote async removeRequirement(id: RequirementId): Promise<void>',
+        description: 'Remove the requirement and its pipeline run records in one commit, preserving Sessions, repositories and analysis directories.',
+        parameters: [{ name: 'id', description: 'Requirement to remove, including a queued or completed requirement.' }],
+        throws: ['Refuses a missing requirement or one with active preparation or execution without committing a revision.'],
+      },
+      {
         signature: '@Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>',
         description: 'Preview the workspace for a repository selection without reserving it.',
         parameters: [{ name: 'repo', description: 'Primary checkout, or null to preview the default workspace.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts excluding the primary.' }, { name: 'directoryName', description: 'Managed directory segment. If absent, a multi-parent preview returns its root and links without a final path.' }, { name: 'editing', description: 'Requirement whose existing reservation should be ignored. Omit for a new requirement.' }, { name: 'signal', description: 'Preview cancellation.' }],
@@ -3444,7 +3450,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId>',
         description: 'Save a requirement and its queued technical analysis in one revision.',
-        parameters: [{ name: 'request', description: 'Requirement, repository and workflow choices. Disabling analysis starts at design without a workspace reservation.' }, { name: 'signal', description: 'Request cancellation before the requirement is committed.' }],
+        parameters: [{ name: 'request', description: 'Requirement and repository choices. The profile defaults determine whether to reserve an analysis workspace.' }, { name: 'signal', description: 'Request cancellation before the requirement is committed.' }],
         returns: 'ID of the committed requirement.',
       },
       {
@@ -3518,12 +3524,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>',
         description: 'Set an automatic stage for every non-excluded requirement on the board.',
-        parameters: [{ name: 'stage', description: 'Stage eligible for automatic execution.' }, { name: 'enabled', description: 'Enabling resumes a drained lane. An individual requirement can also enable an undrained stage.' }],
-      },
-      {
-        signature: '@Remote async setMilestoneAutomation(id: RequirementId, stage: AutomaticMilestone, enabled: boolean): Promise<void>',
-        description: 'Set automatic execution for one requirement milestone. Audit still requires confirmation.',
-        parameters: [{ name: 'id', description: 'Requirement to update.' }, { name: 'stage', description: 'Milestone to configure, including future visits.' }, { name: 'enabled', description: 'Whether this requirement enables the stage independently of its lane.' }],
+        parameters: [{ name: 'stage', description: 'Stage eligible for automatic execution.' }, { name: 'enabled', description: 'Enabling resumes a drained lane.' }],
       },
       {
         signature: '@Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>',
@@ -7623,7 +7624,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateWithAnalysisRequest',
-    declaration: 'export interface CreateWithAnalysisRequest {\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos: RepositoryId[];\n    tasks: Criterion[];\n    priority: Priority;\n    flow: PipelineDefaults;\n    directoryName?: string;\n}',
+    declaration: 'export interface CreateWithAnalysisRequest {\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos: RepositoryId[];\n    tasks: Criterion[];\n    priority: Priority;\n    directoryName?: string;\n}',
   },
   {
     name: 'CreateWorktreePhase',
@@ -10055,7 +10056,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Requirement',
-    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    block: string;\n    feedback: string;\n}',
+    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
   },
   {
     name: 'RequirementId',
@@ -10131,7 +10132,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Run',
-    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: ActiveStage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n}',
+    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: ActiveStage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    documents?: WorkflowDocument[];\n}',
   },
   {
     name: 'RunId',
@@ -11310,6 +11311,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type StagedAttachment = {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n    readonly encodedBytes: number;\n};',
   },
   {
+    name: 'StageTransition',
+    declaration: 'export interface StageTransition {\n    stage: Stage;\n    visit: number;\n    actor?: \'owner\' | ActiveStage;\n}',
+  },
+  {
     name: 'StopShareRequest',
     declaration: 'export interface StopShareRequest {\n    readonly shareId: string;\n}',
   },
@@ -12359,11 +12364,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowDiagramNode',
-    declaration: 'export interface WorkflowDiagramNode {\n    id: string;\n    name: string;\n    roleStages: ActiveStage[];\n    x: number;\n    y: number;\n}',
+    declaration: 'export interface WorkflowDiagramNode {\n    id: string;\n    name: string;\n    roleStages: ActiveStage[];\n    x: number;\n    y: number;\n    documentName?: string | undefined;\n}',
   },
   {
     name: 'WorkflowDiagramRoute',
     declaration: 'export interface WorkflowDiagramRoute {\n    source: string;\n    target: string;\n    outcome: \'pass\' | \'return\';\n}',
+  },
+  {
+    name: 'WorkflowDocument',
+    declaration: 'export interface WorkflowDocument {\n    nodeId: string;\n    name: string;\n    fileName: string;\n}',
   },
   {
     name: 'WorkflowErrorCode',
