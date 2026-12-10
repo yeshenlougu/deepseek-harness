@@ -84,6 +84,11 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('routes typed models saved in t
   for (const model of ['image-model', 'video-model', 'embedding-model']) {
     await expect(scaffold.ctx.llm.resolveModelInfo('media-fixture', model)).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
   }
+  await edit.click()
+  await settings.getByText('Customized settings', { exact: true }).click()
+  for (const [offset, type] of ['llm', 'image', 'video', 'embedding'].entries()) {
+    expect(await settings.getByLabel(`Model type ${offset + 1}`, { exact: true }).inputValue()).toBe(type)
+  }
   await page.keyboard.press('Escape')
   await settings.waitFor({ state: 'hidden' })
 
@@ -184,11 +189,5 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('routes typed models saved in t
   await toggle.click()
   await canvas.waitFor({ state: 'detached' })
   expect((await page.request.get(graph)).status()).toBe(404)
-  await openModels()
-  await edit.click()
-  await settings.getByText('Customized settings', { exact: true }).click()
-  for (const [offset, type] of ['llm', 'image', 'video', 'embedding'].entries()) {
-    expect(await settings.getByLabel(`Model type ${offset + 1}`, { exact: true }).inputValue()).toBe(type)
-  }
   expect(tripwire.pageErrors).toEqual([])
 })

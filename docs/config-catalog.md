@@ -3403,7 +3403,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-requirements-pipeline`
 
 - `inject`: `typert` · `storage` · `storage.backend.json` · `agentLoop` · `agentDefaultModel` · `agentPresets`
-- `source`: [`packages/experimental/requirements-pipeline/src/index.ts:93`](../packages/experimental/requirements-pipeline/src/index.ts)
+- `source`: [`packages/experimental/requirements-pipeline/src/index.ts:96`](../packages/experimental/requirements-pipeline/src/index.ts)
 
 ```ts config-catalog
 /** Absolute Host directories used when preparing the first technical analysis. */

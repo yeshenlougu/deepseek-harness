@@ -87,7 +87,7 @@ async function request<T>(
 ): Promise<Result<T>> {
   const query = new URLSearchParams({ workspaceId, ...coordinates })
   try {
-    const response = await fetch(`/api/media.${route}?${query}`, {
+    const response = await fetch(`api/media.${route}?${query}`, {
       signal, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
       ...(payload === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }),
     })

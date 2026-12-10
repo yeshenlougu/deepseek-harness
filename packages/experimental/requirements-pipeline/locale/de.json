@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Anforderungspipeline",
+    "description": "Verfolgen Sie Anforderungen nach Phase, verknüpfen Sie Git-Arbeitskopien und prüfen Sie Agent-Läufe und versionierte Rollen-Prompts."
+  }
+}

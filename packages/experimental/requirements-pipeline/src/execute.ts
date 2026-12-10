@@ -3,13 +3,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
-import { MessageId } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { MessageId } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { checkoutRoot } from './git.ts'
 import type { Repository, Requirement, Run } from './types.ts'
 import { requireCondition } from './workflow.ts'
 
-const promptId = (run: Run): MessageId => MessageId(`pipeline-${run.id}`)
+const promptId = (run: Run): MessageId => (`pipeline-${run.id}` as MessageId)
 
 /** Submit an identified prompt to an owned agent and collect the settlement of the turn that received it.
  * @param ctx - Plugin owner providing the agent composition.
@@ -31,7 +31,7 @@ export async function executeRole(
     requireCondition(repository, 'repositoryRequired', 'Select a primary repository before running this requirement.')
     cwd = await checkoutRoot(repository.path, signal)
   }
-  const sessionId = SessionId(run.sessionId)
+  const sessionId = run.sessionId as SessionId
   const stored = run.initialAnalysis && run.retryOf !== null
     ? await ctx.get('sessionPersistence')?.stat(sessionId, { signal }) : undefined
   requireCondition(stored === undefined || stored.header.cwd === cwd, 'workspace', 'The analysis session belongs to a different working directory.')

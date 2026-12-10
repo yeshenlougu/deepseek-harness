@@ -28,6 +28,9 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@deepseek-ai/dsh-media-canvas/client": ["./packages/experimental/media-canvas/src/client/index.ts"],
+      "@deepseek-ai/dsh-media-generation/client": ["./packages/llm/media-generation/src/client/index.ts"],
+      "@deepseek-ai/dsh-requirements-pipeline/client": ["./packages/experimental/requirements-pipeline/src/client/index.ts"],
       "@deepseek-ai/dsh-media-generation/src/*": ["./packages/llm/media-generation/src/*"],
       "@deepseek-ai/dsh-media-generation/tools": ["./packages/llm/media-generation/src/tools.ts"],
       "@deepseek-ai/dsh-media-generation/types": ["./packages/llm/media-generation/src/types.ts"],

@@ -290,8 +290,11 @@
 .deleteContent { overflow-wrap: anywhere; }
 .detailBody > [hidden] { display: none; }
 .detailBody { display: grid; align-content: start; gap: 12px; font: var(--dsw-font-s-14); overflow-wrap: anywhere; }
-.detailBody h3:not(.documentMarkdown *), .detailBody p:not(.documentMarkdown *) { margin: 0; }
-.detailBody h3:not(.documentMarkdown *) { font: var(--dsw-font-s-strong-14); }
+.detailBody .meta, .detailBody .notice, .detailBody .status, .detailBody .description { margin: 0; }
+.detailBody .detailSection > h3, .detailBody .sectionHeading > h3 {
+  margin: 0;
+  font: var(--dsw-font-s-strong-14);
+}
 
 .formRow {
   display: grid;
