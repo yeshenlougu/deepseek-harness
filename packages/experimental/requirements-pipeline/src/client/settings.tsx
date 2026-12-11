@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Profile defaults, run limits, and workflow diagram in the pipeline's Settings tab. */
 import { useId, useState } from 'react'
-import { Button, IconPlusOutlineRegular, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconPlusOutlineRegular, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   defaultPipelineConcurrency, defaultPipelineDefaults, isValidPipelineConcurrency, maxPipelineConcurrency,
 } from '../milestones.ts'

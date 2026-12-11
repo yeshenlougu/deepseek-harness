@@ -1,14 +1,16 @@
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { createInboxStub, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createInboxStub, createLiveSession, MemorySessionDataService, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, type MessageSource, type ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import Tools from '@deepseek-ai/dsh-tools'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MediaError } from '../src/errors.ts'
 import * as mediaTools from '../src/tools.ts'
@@ -34,11 +36,12 @@ async function harness(accounted = true) {
   const ctx = new Context()
   scopes.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(Tools)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
 
   const resolve = vi.fn<Context['mediaGeneration']['resolve']>((_scope, request) => ({
     ...request, model: 'remote-image', connectionId: 'connection', connectionVersion: '1', options: request.options ?? {},
@@ -49,7 +52,7 @@ async function harness(accounted = true) {
   const hasTasks = vi.fn<Context['mediaGeneration']['hasTasks']>(() => false)
   ctx.provide('mediaGeneration', { resolve, submit, getTask, hasConfiguredOperation, hasTasks })
 
-  const session = ctx.sessions.create(brandString<SessionId>('room'))
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('room') })
   const otherSessionId = brandString<SessionId>('other-room')
   ctx.provide('workspaceRegistry', {
     list: () => [
@@ -77,25 +80,20 @@ async function harness(accounted = true) {
     for (const source of sources) admit(source)
   }
 
-  const modelSelection = { provider: 'test', model: 'test' }
-  const admitTools = (signal: AbortSignal) => ctx.tools.resolve({ agent, modelSelection, signal })
+  const admitTools = () => ctx.tools.getAll(agent).map(definition => definition.name)
 
   async function execute(
     name: string, args: object, callId: string = name, options: { driver?: false; log?: true; signal?: AbortSignal } = {},
   ) {
     const signal = options.signal ?? new AbortController().signal
-    const toolSet = await admitTools(signal)
+    const toolStep = ToolStep.capture(ctx.tools, agent)
     const run = () => ctx.tools.execute({
-      agent, signal, toolSet,
+      agent, signal, toolStep,
       calls: [{ type: 'tool-call', id: brandString<ToolCallId>(callId), name, arguments: JSON.stringify(args) }],
       ...(options.log === true ? { log: { turn: 1, step: 1 } } : {}),
     })
-    try {
-      const batch = await (options.driver === false ? run() : ctx.agents.withInitiator(agent, run))
-      return batch.results[0]?.result
-    } finally {
-      toolSet.dispose()
-    }
+    const batch = await (options.driver === false ? run() : ctx.agents.withInitiator(agent, run))
+    return batch.results[0]?.result
   }
 
   return { ctx, agent, session, fiber, begin, admit, admitTools, execute, resolve, submit, getTask, hasConfiguredOperation, hasTasks }
@@ -104,18 +102,14 @@ async function harness(accounted = true) {
 describe('Chat media tools', () => {
   it('registers and disposes all three tool definitions', async () => {
     const { ctx, fiber } = await harness()
-    expect(ctx.tools.schemas().map(schema => schema.name)).toEqual(['generate_image', 'generate_video', 'get_media_task'])
+    expect(ctx.tools.getAll().map(definition => definition.name)).toEqual(['generate_image', 'generate_video', 'get_media_task'])
     await fiber.dispose()
-    expect(ctx.tools.schemas()).toEqual([])
+    expect(ctx.tools.getAll()).toEqual([])
   })
 
   it('admits only configured operations and keeps lookup for saved tasks', async () => {
     const h = await harness()
-    const signal = new AbortController().signal
-    const names = async () => {
-      const set = await h.admitTools(signal)
-      try { return [...set.view(h.agent).keys()] } finally { set.dispose() }
-    }
+    const names = h.admitTools
     h.hasConfiguredOperation.mockReturnValue(false)
     expect(await names()).toEqual([])
     h.hasTasks.mockReturnValue(true)

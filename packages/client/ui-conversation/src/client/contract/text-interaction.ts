@@ -2,7 +2,7 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   TextInteractionGesture, TextInteractionSurface, TextInteractionTrigger,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 export type { TextInteractionGesture, TextInteractionSurface, TextInteractionTrigger }
 

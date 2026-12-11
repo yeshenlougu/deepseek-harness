@@ -1,9 +1,9 @@
 /** Static or interactive HTML in an opaque iframe, without parent application access. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import { EXTERNAL_TEXT_SELECTION_EVENT, formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives'
+import { EXTERNAL_TEXT_SELECTION_EVENT, formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type { DocumentPreviewProps } from '../document/contract.ts'
 import { LoadingIndicator } from '../LoadingIndicator.tsx'

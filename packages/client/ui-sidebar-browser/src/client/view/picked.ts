@@ -1,7 +1,7 @@
 /** Compose one picked browser block into the source text inserted into the composer. */
 import type { DraftAttachmentId, InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives'
-import { formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { BrowserPickedSelection } from '../browser/BrowserFrame.ts'
 
 /** @param text - picked block text. @returns its first non-empty line, bounded for a composer chip. */

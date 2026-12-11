@@ -113,6 +113,6 @@ export const en: Record<Key, string> = {
   snapshotFailed: 'Could not load the latest requirements. Reopen the requirements pipeline.',
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { requirementsPipeline: Key }
 }

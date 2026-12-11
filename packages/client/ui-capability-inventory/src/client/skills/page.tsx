@@ -1,8 +1,9 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** The skills panel: the current preset and workspace scope, grouped layers, and search. */
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { Banner, EmptyState, ErrorState, PanelFrame, SkeletonList } from '../shared/panel.tsx'
 import { SkillRow } from './skill-row.tsx'

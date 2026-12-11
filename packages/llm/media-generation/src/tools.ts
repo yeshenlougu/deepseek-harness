@@ -141,7 +141,7 @@ export function apply(ctx: Context): void {
     return Promise.resolve(taskView(ctx.mediaGeneration.submit(scope, operationId, spec)))
   }
 
-  ctx.tools.register(defineTool({
+  const generateImage = defineTool({
     name: 'generate_image',
     description: 'Start a potentially billable image generation or edit. Use only when the user asks to create or edit an image. Returns a task ID for get_media_task.',
     parameters: {
@@ -159,9 +159,9 @@ export function apply(ctx: Context): void {
         options: { ...(size === undefined ? {} : { size }), ...(format === undefined ? {} : { format }) },
       })
     },
-  }), { when: () => ctx.mediaGeneration.hasConfiguredOperation('image.generate', 'image.edit') })
+  })
 
-  ctx.tools.register(defineTool({
+  const generateVideo = defineTool({
     name: 'generate_video',
     description: 'Start a potentially billable video generation from text or an image. Use only when the user asks to create a video. Returns a task ID for get_media_task.',
     parameters: {
@@ -185,9 +185,9 @@ export function apply(ctx: Context): void {
         },
       })
     },
-  }), { when: () => ctx.mediaGeneration.hasConfiguredOperation('video.generate', 'video.from_image') })
+  })
 
-  ctx.tools.register(defineTool({
+  const getMediaTask = defineTool({
     name: 'get_media_task',
     description: 'Read an existing media task status and any published asset IDs. A submission_unknown task may have been billed; do not resubmit it automatically.',
     parameters: { task_id: { type: 'string', required: true, description: 'Task ID returned by generate_image or generate_video.' } },
@@ -197,9 +197,11 @@ export function apply(ctx: Context): void {
       requireNonBlank('task_id', task_id)
       return Promise.resolve(taskView(ctx.mediaGeneration.getTask(scope, task_id)))
     },
-  }), { when: ({ agent }) => {
+  })
+
+  function canReadTasks(session: Session): boolean {
     if (ctx.mediaGeneration.hasConfiguredOperation()) return true
-    const scope = workspaceScope(agent.session)
+    const scope = workspaceScope(session)
     if (scope === undefined) return false
     try {
       return ctx.mediaGeneration.hasTasks(scope)
@@ -210,5 +212,20 @@ export function apply(ctx: Context): void {
       }
       throw error
     }
-  } })
+  }
+
+  const definitions = [generateImage, generateVideo, getMediaTask]
+  const visible = (scope?: object) => {
+    const agent = ctx.agents.list().find(candidate => candidate === scope)
+    if (agent === undefined) return definitions
+    return definitions.filter((tool) => {
+      if (tool === generateImage) return ctx.mediaGeneration.hasConfiguredOperation('image.generate', 'image.edit')
+      if (tool === generateVideo) return ctx.mediaGeneration.hasConfiguredOperation('video.generate', 'video.from_image')
+      return canReadTasks(agent.session)
+    })
+  }
+  ctx.tools.include({
+    get: (name, scope) => visible(scope).find(tool => tool.name === name),
+    getAll: visible,
+  })
 }

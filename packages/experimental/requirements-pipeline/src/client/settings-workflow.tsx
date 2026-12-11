@@ -1,7 +1,8 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Pane-scoped workflow preview, graph editor, and local routing simulation. */
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, PointerEvent } from 'react'
-import { Button, Checkbox, IconPlusOutlineRegular, Input, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconPlusOutlineRegular, Input, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActiveStage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDiagramRoute } from '../types.ts'
 import { isWorkflowDocumentName, validateWorkflowDiagram, workflowDiagramLimits } from '../workflow-diagram.ts'
 import type { WorkflowDiagramIssue } from '../workflow-diagram.ts'

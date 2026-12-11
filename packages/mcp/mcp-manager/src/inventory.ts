@@ -22,6 +22,9 @@ import type {
 /** The `@deepseek-ai/dsh-mcp-client` Loader row a profile patch inserts directly. */
 export const PROFILE_ROW_MODULE = '@deepseek-ai/dsh-mcp-client'
 
+/** Managed server row registered by the profile Loader. */
+export const MANAGED_PROFILE_ROW_MODULE = '@deepseek-ai/dsh-mcp-manager/server'
+
 /** Severity order; lower sorts first. Equal severities fall back to the server name. */
 const SEVERITY: Record<McpServerStatus, number> = {
   failed: 0,

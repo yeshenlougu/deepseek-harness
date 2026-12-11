@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** MCP Settings dialogs preserve the captured revision and draft until the operation settles. */
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CapabilityTranslate } from '../locales.ts'
 import { buildMcpEdit, readMcpDraft, type McpEditProblem, type McpEditRequest, type McpServerDraft, type McpSettingsOperations, type McpSettingsRead } from './settings.ts'
 import chrome from '../shared/management-dialog.module.css'

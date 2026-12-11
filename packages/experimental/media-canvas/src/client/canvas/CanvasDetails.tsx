@@ -1,7 +1,8 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Node editing and authorized media previews. */
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { Button, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { useState, type ReactNode } from 'react'
 import { canvasPortsByKind, type CanvasEdge, type CanvasGraph, type CanvasNode } from '../../canvas-graph.ts'

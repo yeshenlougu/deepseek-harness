@@ -1,6 +1,6 @@
 /** Model-visible citation and compact composer summary for Sidebar selections. */
-import type { QuoteSummary, TextSelection } from '@deepseek-ai/dsh-client-ui-primitives'
-import { formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { QuoteSummary, TextSelection } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { formatQuoteCitation } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /** Source attribute a preview root carries for quoting. */
 const SOURCE_ATTRIBUTE = 'data-quote-source'

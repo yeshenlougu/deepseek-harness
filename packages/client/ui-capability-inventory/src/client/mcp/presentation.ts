@@ -1,6 +1,6 @@
 /** Locale keys and state-dot mapping for one MCP inventory row's status and source. */
 
-import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { McpServerEntry, McpServerSource, McpServerStatus } from '@deepseek-ai/dsh-mcp-manager/types'
 import type { CapabilityInventoryLocaleKey } from '../locales.ts'
 

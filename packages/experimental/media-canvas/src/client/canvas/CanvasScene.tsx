@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Graph drawing, keyboard-accessible port controls, and pointer gestures. */
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { canvasPortsByKind, type CanvasEdge, type CanvasGraph, type CanvasNode, type CanvasNodeId } from '../../canvas-graph.ts'
 import { compatible, INPUT_PORTS, inputOffset, NODE_HEIGHT, NODE_WIDTH, nodePosition, zoomAt, ZOOM, type Point, type Viewport } from './graphEditor.ts'
@@ -31,7 +32,7 @@ type Gesture = { pointerId: number; from: Point; start: Point; nodeId?: CanvasNo
  */
 export function CanvasScene({ graph, selected, origin, locked, nameOf, select, arm, wire, move, t }: SceneProps): ReactNode {
   const viewport = useRef<HTMLDivElement>(null)
-  const drag = useRef<Gesture>()
+  const drag = useRef<Gesture | undefined>(undefined)
   const [preview, setPreview] = useState<{ nodeId: CanvasNodeId; position: Point }>()
   const [view, setView] = useState(initialView)
   const nodes = graph.nodes.map((node, index) => ({

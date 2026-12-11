@@ -25,7 +25,7 @@ export type { McpPanelFace } from './mcp/page.tsx'
 export type { SkillsPanelFace } from './skills/page.tsx'
 export type { CapabilityInventoryLocaleKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Capability inventory panel copy. */
     'capabilityInventory': CapabilityInventoryLocaleKey

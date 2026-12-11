@@ -1,9 +1,10 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** One MCP inventory row: status, redacted endpoint, source, and the inline detail accordion. */
 
 import { useId, type ReactNode } from 'react'
 import {
   Button, IconChevronDownOutlineRegular, StateDot, Tag,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { McpServerActionId, McpServerEntry } from '@deepseek-ai/dsh-mcp-manager/types'
 import type { CapabilityTranslate } from '../locales.ts'
 import { endpointText, sourceLabel, statusDot, statusLabel } from './presentation.ts'

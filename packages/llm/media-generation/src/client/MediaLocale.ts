@@ -1,5 +1,5 @@
 /** Typed labels for media task cards. */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** Registered locale namespace. */
 export const MEDIA_NS = 'media-generation'
@@ -81,7 +81,7 @@ const zh: Record<MediaKey, string> = {
 /** Translations with matching keys; other languages fall back to English. */
 export const mediaDictionaries = { en, zh }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Media task cards. */
     'media-generation': MediaKey

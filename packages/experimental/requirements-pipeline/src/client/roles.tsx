@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Role catalog and versioned prompt editor backed by the committed pipeline snapshot. */
 import { useId, useRef, useState } from 'react'
-import { Button, Input, Modal, SegmentedTabs, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, SegmentedTabs, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { automaticMilestones } from '../milestones.ts'
 import type { ActiveStage, AutomaticMilestone, Binding, PipelineState, Stage, Template, Trigger } from '../types.ts'
 import type { Key } from './locale.ts'

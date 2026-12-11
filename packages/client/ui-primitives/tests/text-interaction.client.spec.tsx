@@ -2,8 +2,8 @@
 import { createRef, useCallback, useMemo, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
-import { useTextInteraction, EXTERNAL_TEXT_SELECTION_EVENT } from '../src/text-interaction.ts'
-import type { TextInteractionBinding, TextInteractionGesture, TextQuoteComposer, TextQuoteSummaryComposer } from '../src/text-interaction.ts'
+import { useTextInteraction, EXTERNAL_TEXT_SELECTION_EVENT } from '../src/client/text-interaction.ts'
+import type { TextInteractionBinding, TextInteractionGesture, TextQuoteComposer, TextQuoteSummaryComposer } from '../src/client/text-interaction.ts'
 
 /** The admission surface a host grants the hook; the hook itself owns no session identity. */
 type TextInteractionRequest = TextInteractionGesture & { readonly open: () => void }
@@ -119,6 +119,28 @@ describe('area text interactions', () => {
     fireEvent.scroll(view.container.querySelector('[data-viewport]')!)
     await layout()
     expect(view.queryByRole('button', { name: 'action' })).toBeNull()
+  })
+
+  it('opens for a paragraph selection that ends at the element after the source', () => {
+    const admitted: string[] = []
+    const view = render(<Area admit={(request) => { admitted.push(request.readText() ?? ''); request.open() }} />)
+    const source = view.container.querySelectorAll('[data-text-interaction-source]')[1]!
+    const range = document.createRange()
+    range.setStart(source.firstChild!, 0)
+    range.setEnd(view.container.querySelector('[data-surface]')!, 0)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    fireEvent(document, new Event('selectionchange'))
+    expect(admitted).toEqual(['Other text'])
+    expect(view.getByRole('button', { name: 'action' })).toBeTruthy()
+
+    fireEvent.pointerDown(source, { button: 0 })
+    expect(view.queryByRole('button', { name: 'action' })).toBeNull()
+    fireEvent.pointerUp(document)
+    fireEvent(document, new Event('selectionchange'))
+    expect(view.queryByRole('button', { name: 'action' })).toBeNull()
+    expect(admitted).toEqual(['Other text'])
   })
 
   it('dismisses on Escape, cancellation and blur', () => {

@@ -85,9 +85,11 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('routes typed models saved in t
     await expect(scaffold.ctx.llm.resolveModelInfo('media-fixture', model)).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
   }
   await edit.click()
-  await settings.getByText('Customized settings', { exact: true }).click()
+  const modelList = settings.getByRole('region', { name: 'Models', exact: true })
   for (const [offset, type] of ['llm', 'image', 'video', 'embedding'].entries()) {
-    expect(await settings.getByLabel(`Model type ${offset + 1}`, { exact: true }).inputValue()).toBe(type)
+    const position = offset + 1
+    await modelList.getByRole('button', { name: `Model options ${position}`, exact: true }).click()
+    expect(await modelList.getByLabel(`Model type ${position}`, { exact: true }).inputValue()).toBe(type)
   }
   await page.keyboard.press('Escape')
   await settings.waitFor({ state: 'hidden' })

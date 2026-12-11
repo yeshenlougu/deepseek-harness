@@ -1,3 +1,4 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Board, focused creation form, and stage actions for one selected requirement. */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -6,7 +7,7 @@ import {
   IconLayersOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
   IconSearchOutlineRegular, IconWarningTriangleOutlineRegular, Input, MarkdownText, Menu, MenuItemButton, Modal,
   SegmentedTabs, Switch, Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { automaticMilestones, defaultPipelineDefaults } from '../milestones.ts'
 import type {

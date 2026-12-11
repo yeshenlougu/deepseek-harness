@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Repository registry and explicit Git operations over the pipeline Host. */
 import { useEffect, useId, useRef, useState } from 'react'
-import { Button, IconWarningTriangleOutlineRegular, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconWarningTriangleOutlineRegular, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { Repository, RepositoryId, RepositoryStatus } from '../types.ts'
 import type { Key } from './locale.ts'
@@ -176,7 +177,7 @@ export function Repositories({ state, t, commands, busy }: View) {
   const [issue, setIssue] = useState<Key>()
   const [notice, setNotice] = useState<Notice>()
   const [history, setHistory] = useState<Notice[]>([])
-  const active = useRef<AbortController>()
+  const active = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => { active.current?.abort() }, [])
 
   const repos = state.repositories

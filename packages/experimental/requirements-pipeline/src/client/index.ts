@@ -14,7 +14,7 @@ import type { PipelineState } from '../types.ts'
 import { en, NS, zh } from './locale.ts'
 import { PipelineIcon, PipelinePage } from './page.tsx'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap { 'requirements-pipeline': PipelineState }
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import type { TextSelection } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { TextSelection } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { composeSidebarQuote, composeSidebarQuoteSummary } from '../src/client/shell/quote-source.ts'
 
 afterEach(() => { document.body.innerHTML = '' })

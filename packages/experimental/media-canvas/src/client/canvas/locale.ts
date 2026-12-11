@@ -1,5 +1,5 @@
 /** English and Chinese copy for the experimental workspace canvas. */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** Locale namespace registered by the canvas contribution. */
 export const CANVAS_NS = 'media-canvas'
@@ -301,7 +301,7 @@ const zh: Record<CanvasKey, string> = {
 /** Locale dictionaries keyed by supported locale; the locale service handles fallback. */
 export const canvasDictionaries = { en, zh }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Canvas controls, validation feedback, and execution states. */
     'media-canvas': CanvasKey

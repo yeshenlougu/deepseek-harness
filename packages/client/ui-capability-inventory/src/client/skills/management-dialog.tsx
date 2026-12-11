@@ -1,8 +1,9 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Create, edit, and remove dialogs for the local owner skill inventory. */
 
 import { useId, useRef, useState, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CapabilityTranslate } from '../locales.ts'
 import type { SkillManagementLocaleKey } from './management-locales.ts'
 import dialogCss from '../shared/management-dialog.module.css'

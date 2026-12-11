@@ -1,8 +1,9 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Chat tool row and workspace-scoped live media details. */
 import type { UseResource } from '@deepseek-ai/dsh-client-resources/client'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, DisclosureRow, IconDownloadOutlineRegular, IconSparkleRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, DisclosureRow, IconDownloadOutlineRegular, IconSparkleRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { mediaAssetURL, mediaReceiptSchema, type MediaReceipt, type MediaRecovery, type MediaTaskView, type mediaRequests } from './MediaRequests.ts'

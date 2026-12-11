@@ -1,8 +1,9 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Navigation and dashboard for the profile's requirements pipeline. */
 import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { Button, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locale.ts'
 import { Board } from './board.tsx'
 import { Repositories } from './repositories.tsx'

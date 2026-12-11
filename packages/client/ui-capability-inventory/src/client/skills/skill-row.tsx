@@ -1,9 +1,10 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** One skill row: name, invocation policy, layer, description, and the expanded path and guidance. */
 
 import { useId, type ReactNode } from 'react'
 import {
   Button, IconChevronDownOutlineRegular, IconCopyOutlineRegular, Tag,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SkillInventoryEntry } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { CapabilityTranslate } from '../locales.ts'
 import { foldHome, layerLabel, invocationPolicyKey } from './presentation.ts'

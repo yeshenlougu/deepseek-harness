@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Workspace-scoped generation controls, current previews, and recovery from uncertain submissions. */
-import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { MediaRequest, MediaTaskId } from '@deepseek-ai/dsh-media-generation/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
@@ -77,7 +78,7 @@ export function GenerationWorkbench({
   const [receipts, setReceipts] = useState<Partial<Record<GenerationMode, CanvasMediaTask>>>({})
   const [selected, setSelected] = useState<Partial<Record<GenerationMode, MediaTaskId>>>({})
   const [acknowledged, acknowledge] = useState<Partial<Record<GenerationMode, MediaTaskId>>>({})
-  const command = useRef<AbortController>()
+  const command = useRef<AbortController | undefined>(undefined)
   const catalog = useResource<'media-canvas-media-models'>(visible ? canvasAddress('media-models', workspaceId) : '')
   const history = useResource<'media-canvas-media-tasks'>(visible ? canvasAddress('media-tasks', workspaceId) : '')
   const denied = catalog.failure?.code === 'media-canvas/denied' || history.failure?.code === 'media-canvas/denied'

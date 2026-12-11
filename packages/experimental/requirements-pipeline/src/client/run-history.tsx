@@ -1,5 +1,6 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Run records shared by requirement details and the dashboard. */
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Run } from '../types.ts'
 import { usePipelineAction } from './view.ts'
 import type { T } from './view.ts'

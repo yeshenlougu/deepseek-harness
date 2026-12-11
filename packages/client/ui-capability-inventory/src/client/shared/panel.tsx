@@ -1,7 +1,7 @@
 /** List shell pieces shared by the MCP and skill panels: page frame, states, banners, and skeletons. */
 
 import type { ReactNode } from 'react'
-import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './panel.module.css'
 
 /** Page frame props: the header, the count line, and the scrolling body. */

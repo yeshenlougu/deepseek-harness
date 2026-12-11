@@ -9,7 +9,7 @@ export type MediaRead<T> =
   | { readonly kind: 'checking'; readonly data: T | undefined }
   | { readonly kind: 'ready'; readonly data: T }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap {
     /** Live task for one Workspace and authorized task ID. */
     'media-task': MediaRead<MediaTaskView>

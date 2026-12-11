@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Board dialog for viewing and editing Host-owned stage schedules. */
 import { useId, useRef, useState } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { automaticMilestones } from '../milestones.ts'
 import type { PipelineState, Stage } from '../types.ts'
 import type { Key } from './locale.ts'

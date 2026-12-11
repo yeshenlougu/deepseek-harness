@@ -1,7 +1,7 @@
 /** Carrier-independent tab commands and renderer-facing state. */
 import { createSnapshotStore, type BoundActions, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DraftAttachmentId } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { BrowserFrameState, BrowserPickedSelection } from './BrowserFrame.ts'
 import type { BrowserPage, BrowserPageFactory } from './BrowserPage.ts'
@@ -134,13 +134,20 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     if (sandbox !== undefined) this.command(() => { sandbox.setEnabled(enabled) })
   }
 
-  /** @param enabled - whether the page should accept block picks. */
+  /**
+   * Set selection mode when the page provider supports it and the controller is live.
+   * @param enabled - whether the page should accept block picks.
+   */
   setPicker(enabled: boolean): void {
     const picker = this.page.frame.picker
     if (picker !== undefined && !this.disposed) picker.setEnabled(enabled)
   }
 
-  /** @param listener - consumer of one approved pick. @returns unsubscribe callback. */
+  /**
+   * Subscribe to picks published by this occurrence's page provider.
+   * @param listener - consumer of one approved pick.
+   * @returns the disposer, or a no-op when the provider has no picker.
+   */
   onPicked(listener: (selection: BrowserPickedSelection) => void): () => void {
     return this.page.frame.picker?.onPicked(listener) ?? (() => {})
   }
@@ -237,6 +244,7 @@ export interface BrowserImageDrafts {
  * @param actions - persisted view-state writer.
  * @param createPage - composition-selected provider.
  * @param isTabOpen - authoritative layout membership, independent of mounted bodies and plugin lifetime.
+ * @param imageDrafts - the Session composer's attachment operations, when available.
  * @returns tab callbacks.
  */
 export function createBrowserControllers(actions: BoundActions<BrowserStore>, createPage: BrowserPageFactory,

@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Draft image and video requests and submit through the workspace page. */
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaAssetId, MediaOperation, MediaOptions, MediaRequest } from '@deepseek-ai/dsh-media-generation/types'
 import { useId, useState, type ReactNode } from 'react'
 import type { CANVAS_NS } from './locale.ts'

@@ -1,10 +1,11 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Workspace selection, generation modes, and durable graph editing. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import { Button, IconLayersOutlineRegular, SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, IconLayersOutlineRegular, SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
@@ -112,7 +113,7 @@ export function CanvasEditor({ workspaceId, initial, useResource, requests, prot
   const [candidate, setCandidate] = useState<CanvasGraph>()
   const [selectedRun, selectRun] = useState<CanvasRunId>()
   const [receipt, setReceipt] = useState<RunView>()
-  const command = useRef<AbortController>()
+  const command = useRef<AbortController | undefined>(undefined)
   const dirty = draft !== saved
   const conflicted = message === 'saveFailed' || message === 'conflict' || candidate !== undefined
   const history = useResource<'media-canvas-history'>(canvasAddress('history', workspaceId))
