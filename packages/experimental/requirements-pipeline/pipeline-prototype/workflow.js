@@ -1,22 +1,27 @@
+import { initialWorkflowDiagram, validateWorkflowDiagram } from '../src/workflow-diagram.ts';
+
 export const outcomes = { pass: '通过', return: '退回' };
 
-export function initialWorkflow(milestones) {
-  const order = ['new', 'analyzed', 'designed', 'developed', 'ai-audited', 'done'];
+export function initialWorkflow(names) {
+  const { nodes, ...diagram } = initialWorkflowDiagram();
   return {
-    start: 'new',
-    end: 'done',
-    nodes: milestones.map(([id, name, bindings]) => ({
+    ...diagram,
+    nodes: nodes.map(({ id, roleStages, x, y }) => ({
       id,
       type: 'milestone',
-      position: id === 'rework' ? { x: 705, y: 243 } : { x: order.indexOf(id) * 203, y: 34 },
-      data: { name, bindings },
-    })).sort((a, b) => (a.id === 'rework' ? Infinity : a.position.x) - (b.id === 'rework' ? Infinity : b.position.x)),
-    routes: [
-      ...order.slice(0, -1).map((source, index) => ({ source, target: order[index + 1], outcome: 'pass' })),
-      { source: 'rework', target: 'developed', outcome: 'pass' },
-      { source: 'developed', target: 'rework', outcome: 'return' },
-      { source: 'ai-audited', target: 'rework', outcome: 'return' },
-    ],
+      position: { x, y },
+      data: { name: names[id], bindings: roleStages },
+    })),
+  };
+}
+
+export function hostDiagram({ nodes, ...diagram }) {
+  return {
+    ...diagram,
+    nodes: nodes.map(({ id, position, data }) => ({
+      id, name: data.name.trim(), roleStages: data.bindings, ...position,
+      ...(data.documentName?.trim() ? { documentName: data.documentName.trim() } : {}),
+    })),
   };
 }
 
@@ -32,29 +37,15 @@ export function setDestination(draft, source, outcome, target) {
 }
 
 export function validateWorkflow(draft) {
-  const { start, end, nodes, routes } = draft;
-  const missingName = nodes.find(node => !node.data.name.trim());
-  if (missingName) return { id: missingName.id, message: '请输入里程碑名称。' };
-  const names = new Map(nodes.map(node => [node.id, node.data.name.trim()]));
-  const graph = new Map(nodes.map(node => [node.id, {}]));
-  for (const { source, target, outcome } of routes) graph.get(source)[outcome] = target;
-  const reachable = new Set([start]);
-  for (const id of reachable) {
-    if (id === end) continue;
-    const route = graph.get(id);
-    if (!route.pass) return { id, message: `请给「${names.get(id)}」连接通过后的目标。` };
-    reachable.add(route.pass);
-    if (route.return) reachable.add(route.return);
-  }
-  const canFinish = new Set([end]);
-  for (const id of reachable) {
-    const visited = new Set();
-    let current = id;
-    while (!canFinish.has(current)) {
-      if (visited.has(current)) return { id: current, message: `从「${names.get(current)}」连续通过会循环。请调整通过连线。` };
-      visited.add(current);
-      current = graph.get(current).pass;
-    }
-    for (const step of visited) canFinish.add(step);
-  }
+  const issue = validateWorkflowDiagram(hostDiagram(draft));
+  if (issue) return { id: issue.nodeId, message: messages[issue.reason] };
 }
+
+const messages = {
+  nodes: '检查节点数量。', routes: '检查连线数量。',
+  nodeId: '节点 ID 无效或重复。', nodeName: '请输入有效的里程碑名称。',
+  documentName: '请输入有效的 Markdown 文件名。', roleStages: '请移除重复的角色节点。',
+  position: '节点位置超出画布范围。', endpoints: '请选择不同的起点和终点。',
+  route: '请选择有效的连线。', duplicateRoute: '每种流转结果只能连接一个目标。',
+  passCycle: '通过连线不能形成循环。', missingPass: '请为可达的非终点节点连接通过去向。',
+};

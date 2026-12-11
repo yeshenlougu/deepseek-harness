@@ -133,8 +133,8 @@ function saveSession(session) {
 window.addEventListener('message', event => {
   if (event.source !== frame.contentWindow || event.data?.channel !== channel) return;
   const { type, id, session } = event.data;
+  if (type === 'preparation-failed') $('simulate-failure').checked = false;
   if (type === 'session') {
-    if (session.state === 'preparing') $('simulate-failure').checked = false;
     saveSession(session);
   }
   if (type === 'open') openSession(id);

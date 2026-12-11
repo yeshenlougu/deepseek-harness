@@ -22,7 +22,7 @@ const licenseNotices = Object.entries(JSON.parse(read('package-lock.json')).pack
   .map(([path, pkg]) => {
     const license = readdirSync(new URL(`${path}/`, import.meta.url)).find(name => /^license(?:\.|$)/i.test(name));
     if (!license) throw new Error(`Missing license for ${path}`);
-    const text = read(`${path}/${license}`).trim().replaceAll('*/', '* /');
+    const text = read(`${path}/${license}`).trim().replaceAll('*/', '* /').replace(/[ \t]+$/gm, '');
     return `${path.replace(/^node_modules\//, '')} ${pkg.version}\n${text}`;
   });
 const assets = new Map(bundle.outputFiles.map(file => {

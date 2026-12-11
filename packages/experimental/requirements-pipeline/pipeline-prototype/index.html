@@ -34,10 +34,9 @@
   <main id="view-board" class="page board-page" aria-label="看板" tabindex="-1">
     <section class="surface toolbar board-toolbar" aria-label="看板工具栏">
       <div class="controls">
-        <select id="author" aria-label="按作者筛选"><option value="">按作者筛选</option></select>
         <select id="limit" aria-label="每列显示条数" title="每列显示条数"><option value="30">30 条/列</option><option value="10">10 条/列</option><option value="-1">全部条数</option></select>
         <label class="board-search"><input id="search" type="search" aria-label="搜索任务名或描述" placeholder="搜索任务名/描述"></label>
-        <select id="sort" aria-label="排序方式"><option value="manual">按执行顺序</option><option value="updated">按更新时间</option></select>
+        <select id="sort" aria-label="排序方式"><option value="manual">按执行顺序</option><option value="updated">按最近调用</option></select>
         <button type="button" data-action="refresh">刷新</button>
         <button type="button" class="button success" data-action="new">新建需求</button>
         <button type="button" class="button outline" data-action="import">导入需求</button>
@@ -47,7 +46,7 @@
         <button type="button" id="grid-view" aria-pressed="true" data-action="grid">看板</button>
         <button type="button" id="list-view" aria-pressed="false" data-action="list">列表</button>
         <button type="button" id="failed" aria-pressed="false" data-action="failed">失败任务</button>
-        <button type="button" id="hidden-view" aria-pressed="false" data-action="hidden-view">已隐藏</button>
+        <button type="button" id="hidden-view" disabled title="Host 暂不支持隐藏需求">已隐藏</button>
       </div>
     </section>
     <nav class="surface phase-filters" id="phase-filters" aria-label="阶段筛选"></nav>
@@ -60,15 +59,15 @@
         <button type="button" id="schedule" data-action="schedule" aria-haspopup="dialog">定时</button>
         <button type="button" id="select-all" data-action="select-all" aria-pressed="false" disabled>全选</button>
         <button type="button" class="button primary" id="start" data-action="start" disabled>启动（0）</button>
-        <button type="button" class="button caution" id="stop-all" data-action="stop-all" hidden>停止读取新任务</button>
-        <button type="button" class="button danger" id="force-all" data-action="force-all" hidden>全部强制停止</button>
+        <button type="button" class="button caution" id="stop-all" data-action="stop-all" hidden>关闭自动运行</button>
+        <button type="button" class="button danger" id="force-all" title="Host 暂不支持强制停止" disabled hidden>全部强制停止</button>
       </div>
     </section>
     <section class="surface monitor" id="auto-monitor" aria-labelledby="monitor-title" hidden>
       <h2 id="monitor-title"></h2>
       <div class="run-grid" id="run-grid"></div>
     </section>
-    <p class="surface board-hint" id="order-hint"><span aria-hidden="true">ⓘ</span> 拖拽任务卡片可调整列内执行顺序，位置靠上的合格任务优先取用。也可从卡片详情上移或下移。</p>
+    <p class="surface board-hint" id="order-hint"><span aria-hidden="true">ⓘ</span> 合格需求按优先级领取，同级按登记顺序领取。</p>
     <section class="surface toolbar" id="bulk" aria-label="批量操作" hidden>
       <span id="bulk-count">已选择 0 条</span>
       <div class="controls"><button type="button" data-action="bulk-exclude">排除所选</button><button type="button" data-action="bulk-restore">恢复所选</button></div>
@@ -87,68 +86,17 @@
     <section class="surface secondary-panel" aria-labelledby="phase-heading">
       <div class="secondary-section-heading">
         <h2 id="phase-heading">阶段统计</h2>
-        <p class="muted">共 8 条需求</p>
+        <p class="muted"><span id="dashboard-count"></span></p>
       </div>
-      <dl class="phase-totals">
-        <div class="phase-total phase-analysis"><dt>待技术分析</dt><dd>2</dd></div>
-        <div class="phase-total phase-design"><dt>待设计</dt><dd>0</dd></div>
-        <div class="phase-total phase-development"><dt>待开发</dt><dd>0</dd></div>
-        <div class="phase-total phase-rework"><dt>开发返工</dt><dd>0</dd></div>
-        <div class="phase-total phase-audit"><dt>待审计</dt><dd>1</dd></div>
-        <div class="phase-total phase-acceptance"><dt>待验收</dt><dd>2</dd></div>
-        <div class="phase-total phase-done"><dt>已完成</dt><dd>3</dd></div>
-      </dl>
+      <dl class="phase-totals" id="dashboard-totals"></dl>
     </section>
 
     <section class="surface secondary-panel" aria-labelledby="calls-heading">
       <div class="secondary-section-heading">
         <h2 id="calls-heading">最近调用</h2>
-        <p class="muted">示例记录 · 按开始时间倒序</p>
+        <p class="muted">按开始时间倒序</p>
       </div>
-      <div class="detail-list">
-        <details>
-          <summary class="record-summary">
-            <span class="record-title">优化服务参数批量查询<span class="record-subtitle">待审计 · 执行</span></span>
-            <span class="secondary-tag" data-tone="active">执行中</span>
-            <time class="muted" datetime="2026-05-14T10:24:00+08:00">05-14 10:24</time>
-          </summary>
-          <div class="detail-body">
-            <dl class="secondary-meta">
-              <div><dt>调用 ID</dt><dd><code>RUN-028</code></dd></div>
-              <div><dt>角色版本</dt><dd><code>audit</code> v1</dd></div>
-            </dl>
-            <p class="muted">Agent 正在核对批量查询的分页、空结果和错误反馈。</p>
-          </div>
-        </details>
-        <details>
-          <summary class="record-summary">
-            <span class="record-title">增加客户标签筛选条件<span class="record-subtitle">待验收 · 定稿</span></span>
-            <span class="secondary-tag" data-tone="success">成功</span>
-            <time class="muted" datetime="2026-05-14T09:10:00+08:00">05-14 09:10</time>
-          </summary>
-          <div class="detail-body">
-            <dl class="secondary-meta">
-              <div><dt>调用 ID</dt><dd><code>RUN-027</code></dd></div>
-              <div><dt>角色版本</dt><dd><code>acceptance-finalize</code> v1</dd></div>
-            </dl>
-            <p>已验证标签筛选、空结果和清空筛选。待所有者确认验收。</p>
-          </div>
-        </details>
-        <details>
-          <summary class="record-summary">
-            <span class="record-title">查看离线任务同步记录<span class="record-subtitle">待验收 · 定稿</span></span>
-            <span class="secondary-tag" data-tone="warning">已中断</span>
-            <time class="muted" datetime="2026-05-13T16:42:00+08:00">05-13 16:42</time>
-          </summary>
-          <div class="detail-body">
-            <dl class="secondary-meta">
-              <div><dt>调用 ID</dt><dd><code>RUN-026</code></dd></div>
-              <div><dt>角色版本</dt><dd><code>acceptance-finalize</code> v1</dd></div>
-            </dl>
-            <p>调用在同步结果复核前中断，未生成验收结论。</p>
-          </div>
-        </details>
-      </div>
+      <div class="detail-list" id="dashboard-runs"></div>
     </section>
   </main>
 
@@ -161,11 +109,11 @@
         </div>
         <div class="repo-buttons" role="group" aria-label="仓库操作">
           <button type="button" data-repo-action="history">操作记录</button>
-          <button type="button" data-repo-action="credentials">凭据自检</button>
+          <button type="button" disabled title="Host 暂不支持凭据自检">凭据自检</button>
           <button type="button" data-repo-action="check">检查更新</button>
           <button type="button" id="repo-batch" data-repo-action="batch" disabled>批量更新</button>
           <button type="button" class="button primary" data-repo-action="add">添加本地仓库</button>
-          <button type="button" data-repo-action="clone">从远程克隆</button>
+          <button type="button" disabled title="Host 暂不支持远程克隆">从远程克隆</button>
         </div>
       </div>
       <p class="repo-warning"><span aria-hidden="true">!</span> 有 AI 角色正在开发任务时，更新、切换分支等操作可能影响其工作区，请先确认再操作。</p>
@@ -207,7 +155,6 @@
     <header class="role-toolbar">
       <h1 id="roles-title">角色管理</h1>
       <div class="role-actions">
-        <span class="role-badge">个人覆盖模式</span>
         <button type="button" id="roles-refresh">刷新</button>
       </div>
     </header>
@@ -216,7 +163,7 @@
     <section aria-labelledby="role-nodes-heading">
       <header class="role-toolbar catalog-header">
         <h2 id="role-nodes-heading">角色节点（<span id="role-node-count"></span>）</h2>
-        <button type="button" class="button primary" id="role-node-add">新增角色节点</button>
+        <button type="button" class="button primary" disabled title="角色节点由 Host 阶段定义">新增角色节点</button>
       </header>
       <ul class="role-grid" id="role-nodes"></ul>
     </section>
@@ -231,50 +178,22 @@
 
     <dialog class="catalog-dialog" id="role-edit-dialog" aria-labelledby="role-edit-dialog-title"></dialog>
 
-    <form class="role-model-panel" id="role-model-form" aria-labelledby="role-model-title">
-      <header class="role-toolbar">
-        <h2 id="role-model-title">模型配置</h2>
-        <div class="role-actions">
-          <label class="role-model-toggle"><input class="requirement-switch" type="checkbox" role="switch" id="role-model-enable">启用模型分级</label>
-          <button type="button" id="role-model-reference">参考管理员配置</button>
-          <button class="button primary" type="submit">保存<span class="role-sr-only">模型配置</span></button>
-        </div>
-      </header>
-      <p class="role-model-state" id="role-model-state"></p>
-      <p class="role-model-hint muted">常用档：sonnet（重） / haiku（轻）。也可填写自定义档位；留空使用默认模型。</p>
-      <fieldset class="role-grid role-model-fields" id="role-model-fields" aria-label="各角色模型档位" disabled></fieldset>
-      <datalist id="role-model-options"><option value="sonnet">重</option><option value="haiku">轻</option></datalist>
-      <p id="role-model-feedback" class="role-message muted" role="status"></p>
-    </form>
+    <section class="role-model-panel" aria-labelledby="role-model-title">
+      <h2 id="role-model-title">模型配置</h2>
+      <label><input type="checkbox" disabled> 启用模型分级</label>
+      <p class="muted">阶段调用使用配置当前选择的模型和 Agent 预设。</p>
+    </section>
 
-    <form class="role-prompt" id="role-prompt-form" aria-labelledby="role-prompt-title" novalidate>
-      <header class="role-toolbar">
-        <h2 id="role-prompt-title" tabindex="-1"></h2>
-        <div class="role-prompt-modes" role="group" aria-label="提示词视图">
-          <button type="button" aria-pressed="true" id="role-prompt-effective">有效内容（编辑→创建覆盖）</button>
-          <button type="button" aria-pressed="false" id="role-prompt-global">全局原文（只读）</button>
-        </div>
-      </header>
-      <p class="muted role-prompt-origin" id="role-prompt-origin"></p>
-      <textarea id="role-prompt-text" aria-label="角色提示词（Markdown）" aria-describedby="role-prompt-origin role-prompt-error" maxlength="16000" spellcheck="false" rows="16"></textarea>
-      <p class="role-message role-error" role="alert" id="role-prompt-error"></p>
+    <form class="role-prompt" id="role-prompt-form" aria-labelledby="role-prompt-title">
+      <h2 id="role-prompt-title" tabindex="-1"></h2>
+      <label for="role-version">提示词版本</label>
+      <select id="role-version"></select>
+      <textarea id="role-prompt-text" aria-label="角色提示词（Markdown）" maxlength="16000" spellcheck="false" rows="13" required></textarea>
       <div class="role-actions role-prompt-footer">
-        <button class="button primary" id="role-prompt-save" type="submit">保存<span class="role-sr-only">提示词</span></button>
-        <span class="muted" id="role-prompt-draft" hidden>有未保存的修改</span>
+        <button class="button primary" type="submit">保存新版本</button>
         <span class="muted" id="role-prompt-feedback" role="status"></span>
       </div>
     </form>
-
-    <dialog id="role-model-dialog" aria-labelledby="role-model-reference-title">
-      <h2 id="role-model-reference-title">管理员配置参考</h2>
-      <p class="muted">示例配置（只读）</p>
-      <dl class="role-admin-models">
-        <div><dt>技术分析师、设计定稿师、开发者、自动审计员</dt><dd><code>sonnet</code></dd></div>
-        <div><dt>反馈分诊师、仓库更新师</dt><dd><code>haiku</code></dd></div>
-        <div><dt>其余角色</dt><dd>默认</dd></div>
-      </dl>
-      <form method="dialog" class="role-actions"><button autofocus>关闭</button></form>
-    </dialog>
   </main>
   <main id="view-settings" class="page settings-page" aria-labelledby="settings-title" tabindex="-1" hidden>
     <h1 id="settings-title">设置</h1>
@@ -291,7 +210,7 @@
               <span id="settings-design-label">设计方式</span>
               <div class="settings-options">
                 <label><input name="design" type="radio" value="interactive">交互设计（和我聊）</label>
-                <label><input name="design" type="radio" value="automatic">自动设计（AI 直接出图）</label>
+                <label><input name="design" type="radio" value="automatic">直接定稿（手动启动）</label>
               </div>
             </div>
             <label class="settings-row">
@@ -307,8 +226,9 @@
           <h2 id="auto-run-settings-title">Auto-Run 并发配置</h2>
           <form id="auto-run-settings" class="settings-form" novalidate>
             <label class="settings-row">
-              <span>开发节点 worktree 隔离</span><input name="worktree" class="requirement-switch" type="checkbox" role="switch">
+              <span>开发节点 worktree 隔离</span><input class="requirement-switch" type="checkbox" role="switch" disabled aria-describedby="worktree-unavailable">
             </label>
+            <p id="worktree-unavailable" class="muted">当前版本暂不支持 worktree 隔离。</p>
             <div class="settings-quota-rows" id="settings-quota-rows"></div>
             <p class="settings-status" id="settings-quota-status" role="status" hidden></p>
             <div class="settings-actions settings-quota-actions">

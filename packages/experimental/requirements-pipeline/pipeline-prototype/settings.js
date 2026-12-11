@@ -8,15 +8,15 @@ const pipelineSettings = (() => {
   const limit = 50;
   const fields = [
     ['global', '全局总配额'], ['analysis', '分析师'], ['design', '设计师'],
-    ['dev', '开发者'], ['rework', '开发返工'], ['audit', '审计员'],
+    ['development', '开发者'], ['rework', '开发返工'], ['audit', '审计员'],
   ];
   const stages = fields.slice(1).map(([id]) => id);
-  const development = ['dev', 'rework'];
-  const conservative = { global: 10, analysis: 2, design: 2, dev: 1, rework: 1, audit: 2 };
+  const development = ['development', 'rework'];
+  const conservative = { global: 10, analysis: 2, design: 2, development: 1, rework: 1, audit: 2 };
   let defaults = { analysis: true, design: 'interactive', audit: true };
-  let quotas = { ...conservative, worktree: false };
+  let quotas = { ...conservative };
   const quotaField = id => quotaForm.elements.namedItem(id);
-  const locked = id => development.includes(id) && !quotaField('worktree').checked;
+  const locked = id => development.includes(id);
 
   for (const [id, label] of fields) {
     rows.insertAdjacentHTML('beforeend', `<div class="settings-row">
@@ -31,7 +31,6 @@ const pipelineSettings = (() => {
   defaultsForm.elements.namedItem('analysis').checked = defaults.analysis;
   defaultsForm.elements.namedItem('design').value = defaults.design;
   defaultsForm.elements.namedItem('audit').checked = defaults.audit;
-  quotaField('worktree').checked = quotas.worktree;
 
   defaultsForm.addEventListener('change', () => { defaultsStatus.textContent = '有未保存的更改'; });
   defaultsForm.addEventListener('submit', event => {
@@ -103,7 +102,6 @@ const pipelineSettings = (() => {
       return;
     }
     quotas = Object.fromEntries(fields.map(([id]) => [id, quotaField(id).valueAsNumber]));
-    quotas.worktree = quotaField('worktree').checked;
     updateQuotaStatus('并发配置已保存');
     document.dispatchEvent(new Event('pipeline-quota-change'));
   });

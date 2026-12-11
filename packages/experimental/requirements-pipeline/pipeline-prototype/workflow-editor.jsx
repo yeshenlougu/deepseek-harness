@@ -6,7 +6,11 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './workflow.css';
-import { destination, initialWorkflow, outcomes, setDestination, validateWorkflow } from './workflow.js';
+import { destination, hostDiagram, initialWorkflow, outcomes, setDestination, validateWorkflow } from './workflow.js';
+
+import { advanceMilestones, automaticMilestones, returnMilestones } from '../src/milestones.ts';
+import { starterRolePrompts } from '../src/starter-role-prompts.ts';
+import { documentsForStage } from '../src/workflow-documents.ts';
 
 const idPattern = /^[a-z][a-z0-9-]{0,79}$/;
 const port = { pass: 'pass', return: 'return' };
@@ -22,7 +26,7 @@ function Milestone({ data, id }) {
   return <article className={`flow-node${active ? ' is-current' : ''}${invalid ? ' is-invalid' : ''}${rework ? ' is-rework' : ''}`}>
     <Handle id="in" type="target" position={Position.Left} className="flow-handle flow-in" />
     {rework && <Handle id="branch-in" type="target" position={Position.Top} className="flow-handle flow-branch-in" />}
-    {id === 'developed' && <Handle id="rework-in" type="target" position={Position.Bottom} className="flow-handle flow-rework-in" />}
+    {id === 'audit' && <Handle id="rework-in" type="target" position={Position.Bottom} className="flow-handle flow-rework-in" />}
     <div className="flow-node-caption"><span className="flow-node-mark" />{isStart ? '起点' : isEnd ? '终点' : rework ? '返工节点' : '里程碑'}</div>
     <strong title={name}>{name.trim() || '未命名节点'}</strong>
     <span className="flow-node-roles" title={roleNames.join('、')}>{roleNames.join('、') || '未绑定角色节点'}</span>
@@ -41,9 +45,9 @@ function NodeOptions({ nodes, except }) {
   </option>);
 }
 
-function Workflow({ milestones, roles }) {
+function Workflow({ stageNames, roles, onSave }) {
   const flow = useReactFlow();
-  const [saved, setSaved] = useState(() => initialWorkflow(milestones));
+  const [saved, setSaved] = useState(() => initialWorkflow(stageNames));
   const [draft, setDraft] = useState(saved);
   const [mode, setMode] = useState('preview');
   const [measurements, setMeasurements] = useState({});
@@ -93,7 +97,7 @@ function Workflow({ milestones, roles }) {
     const selected = selectedEdge && id === edgeId(selectedEdge);
     const color = selected ? 'var(--accent-ink)' : returning ? 'var(--flow-return)' : 'var(--flow-pass)';
     const branchReturn = returning && target === 'rework';
-    const rejoins = source === 'rework' && !returning && target === 'developed';
+    const rejoins = source === 'rework' && !returning && target === 'audit';
     return {
       id, source, target, selected: Boolean(selected),
       sourceHandle: port[outcome],
@@ -234,12 +238,15 @@ function Workflow({ milestones, roles }) {
     const error = validateWorkflow(draft);
     setIssue(error ?? null);
     if (error) {
-      showPanel({ kind: 'node', id: error.id }, true);
-      focusNode(error.id);
+      if (error.id) {
+        showPanel({ kind: 'node', id: error.id }, true);
+        focusNode(error.id);
+      }
       return;
     }
     const next = { ...draft, nodes: nodes.map(node => ({ ...node, data: { ...node.data, name: node.data.name.trim() } })) };
     setSaved(next);
+    onSave(hostDiagram(next));
     setDraft(next);
     setNotice('流程已保存');
   }
@@ -282,6 +289,7 @@ function Workflow({ milestones, roles }) {
     <header className="flow-toolbar">
       <div className="flow-title">
         <h2 id="flow-title">里程碑流程</h2>
+        <p>连线用于试运行，节点绑定和文件名用于阶段文档。</p>
         {editing ? <><p className="flow-desktop-hint">拖动节点排布，从输出端口连到目标节点。</p><p className="flow-mobile-hint">滑动画布，或在下方定位节点。</p></> : !expanded && <p>{nodes.length} 个节点 · {edges.length} 条连线</p>}
       </div>
       <div className="flow-toolbar-actions">
@@ -354,7 +362,7 @@ function Workflow({ milestones, roles }) {
           }}><option value="" disabled>选择节点查看属性</option><NodeOptions nodes={nodes} /></select></label>
         </>}
         {panel.kind === 'create' && <form className="flow-fields" onSubmit={createNode} noValidate>
-          <label className="flow-field">名称<input name="name" maxLength={80} value={creation.name} aria-invalid={issue?.field === 'name'} onChange={event => {
+          <label className="flow-field">名称<input name="name" maxLength={100} value={creation.name} aria-invalid={issue?.field === 'name'} onChange={event => {
             setIssue(null);
             setCreation({ ...creation, name: event.target.value });
           }} /></label>
@@ -369,13 +377,17 @@ function Workflow({ milestones, roles }) {
         </form>}
         {selectedNode && <>
           <span className="flow-id"><span>节点 ID</span> <code>{selectedNode.id}</code></span>
-          <label className="flow-field">名称<input maxLength={80} value={selectedNode.data.name} onChange={event => editNode(selectedNode.id, { name: event.target.value })} /></label>
+          <label className="flow-field">名称<input maxLength={100} value={selectedNode.data.name} onChange={event => editNode(selectedNode.id, { name: event.target.value })} /></label>
           <fieldset className="flow-bindings"><legend>绑定角色节点</legend>
             {roles.map(([id, name]) => <label key={id}><input type="checkbox" checked={selectedNode.data.bindings.includes(id)} onChange={event => {
               const bindings = event.target.checked ? [...selectedNode.data.bindings, id] : selectedNode.data.bindings.filter(value => value !== id);
               editNode(selectedNode.id, { bindings });
             }} /><span>{name} <code>{id}</code></span></label>)}
           </fieldset>
+          {selectedNode.data.bindings.length > 0 && <label className="flow-field">定档文件名
+            <input maxLength={120} value={selectedNode.data.documentName ?? ''} placeholder="例如 design.md"
+              onChange={event => editNode(selectedNode.id, { documentName: event.target.value })} />
+          </label>}
           {selectedNode.id !== end && <fieldset className="flow-fields flow-destinations"><legend>流转去向</legend>
             {Object.entries(outcomes).map(([outcome, text]) => <label key={outcome} className="flow-field">{text}后前往<select value={destination(routes, selectedNode.id, outcome)} onChange={event => updateRoute(selectedNode.id, outcome, event.target.value)}>
               <option value="">{outcome === 'pass' ? '未连接' : '不提供退回'}</option><NodeOptions nodes={nodes} except={selectedNode.id} />
@@ -412,13 +424,18 @@ function Workflow({ milestones, roles }) {
   </section>;
 }
 
-window.mountPipelineWorkflow = (milestones, roleNodes) => {
+let savedDiagram;
+window.pipelinePreview = {
+  advanceMilestones, automaticMilestones, returnMilestones, starterRolePrompts,
+  documentsFor: stage => documentsForStage(savedDiagram, stage),
+};
+window.mountPipelineWorkflow = (stageNames, roleNodes) => {
   const mount = document.getElementById('workflow-root');
   let root;
   function refresh() {
     if (!root && mount.closest('main').hidden) return;
     root ??= createRoot(mount);
-    root.render(<ReactFlowProvider><Workflow milestones={milestones} roles={[...roleNodes]} /></ReactFlowProvider>);
+    root.render(<ReactFlowProvider><Workflow stageNames={stageNames} roles={roleNodes} onSave={diagram => { savedDiagram = diagram; }} /></ReactFlowProvider>);
   }
   refresh();
   window.addEventListener('hashchange', refresh);

@@ -66,7 +66,7 @@ const repositoryRegistry = (() => {
         <td role="cell" class="muted">${mobileLabel('远端对比')}${comparison(entry)}</td>
         <td role="cell" class="muted">${mobileLabel('最近提交')}${entry.commit ?? '—'}</td>
         <td role="cell"><div class="repo-row-actions" role="group" aria-label="${escape(entry.name)} 操作">
-          ${rowAction('更新', 'update', 'main-action')}${rowAction('详情', 'detail')}${rowAction('切分支', 'switch')}${rowAction('移除', 'remove', 'danger')}
+          ${rowAction('更新', 'update', 'main-action')}${rowAction('详情', 'detail')}${rowAction('切分支', 'switch')}<button type="button" disabled title="Host 暂不支持移除仓库">移除</button>
         </div></td>
       </tr>`;
     }).join('') || '<tr role="row"><td role="cell" colspan="7" class="repo-empty">暂无已登记仓库</td></tr>';
@@ -186,93 +186,12 @@ const repositoryRegistry = (() => {
       });
   }
 
-  function remotePath(remote) {
-    if (/\s/.test(remote)) return '';
-    if (!remote.includes('://')) return /^[\w.-]+@[\w.-]+:(.+)$/.exec(remote)?.[1] ?? '';
-    try {
-      const url = new URL(remote);
-      return ['https:', 'http:', 'ssh:', 'git:'].includes(url.protocol) && url.hostname && !url.password ? url.pathname : '';
-    } catch (error) {
-      if (!(error instanceof TypeError)) throw error;
-      return '';
-    }
-  }
-
-  function clone() {
-    show('从远程克隆', `<div class="repo-clone-fields">
-      <label for="repo-remote"><span class="repo-required" aria-hidden="true">*</span> 仓库 URL</label>
-      <input id="repo-remote" name="remote" required aria-describedby="repo-clone-note" placeholder="https://gitlab.example.com/group/repo.git" spellcheck="false">
-      <label for="repo-clone-name">目录名</label>
-      <input id="repo-clone-name" name="name" placeholder="留空则从 URL 推导" spellcheck="false">
-      <label for="repo-clone-parent"><span class="repo-required" aria-hidden="true">*</span> 克隆到</label>
-      <div class="repo-clone-destination">
-        <input id="repo-clone-parent" name="parent" required maxlength="4096" placeholder="父目录绝对路径，例如 /Users/you/work" aria-describedby="repo-clone-hint" spellcheck="false">
-        <button type="button" id="repo-clone-browse">浏览...</button>
-      </div>
-      <p id="repo-clone-hint" class="repo-clone-hint muted">选择有写权限的父目录，仓库将克隆到「父目录/目录名」。</p>
-      <label for="repo-clone-branch">分支</label>
-      <input id="repo-clone-branch" name="branch" placeholder="留空 = 远端默认分支" spellcheck="false">
-      <label class="repo-clone-shallow"><input type="checkbox" name="shallow"> <span>浅克隆 <code>--depth 1</code>（大仓库加速，历史不完整）</span></label>
-    </div>
-    <p class="repo-clone-note muted" id="repo-clone-note">离线演示，提交后登记示例仓库。</p>
-    <p class="repo-clone-error repo-error" id="repo-clone-error" role="alert" hidden></p>`, {
-      label: '开始克隆', layout: 'clone', onSubmit: values => {
-        const remote = remotePath(values.get('remote').trim());
-        const parent = values.get('parent').trim();
-        const name = values.get('name').trim() || remote.replace(/\/+$/, '').split('/').pop().replace(/\.git$/i, '');
-        const branch = values.get('branch').trim() || 'main';
-        if (!remote || /^\/*$/.test(remote)) return invalid('remote', '请输入包含仓库路径的 HTTPS 或 SSH 等 Git 地址。');
-        if (!name || /^[.]+$/.test(name) || /[/\\:*?"<>|]/.test(name)) return invalid('name', '请输入有效的单级目录名。');
-        if (!isAbsolute(parent)) return invalid('parent', '请输入克隆目标父目录的绝对路径。');
-        const separator = /^(?:[a-z]:|\\\\)/i.test(parent) ? '\\' : '/';
-        const path = `${parent.replace(/[\\/]+$/, '')}${separator}${name}`;
-        if (list.some(entry => normalize(entry.path) === normalize(path))) return invalid('parent', '目标目录已登记，请更改父目录或目录名。');
-        if (list.some(entry => entry.name.toLowerCase() === name.toLowerCase())) return invalid('name', '仓库名已登记，请更改目录名。');
-        const shallow = values.has('shallow');
-        list.push(repo(name, path, branch, { shallow }));
-        finish(`已模拟${shallow ? '浅' : ''}克隆并登记 ${name}`);
-      },
-    });
-    const error = document.getElementById('repo-clone-error');
-    let invalidField;
-    function clearError() {
-      error.hidden = true;
-      error.textContent = '';
-      if (!invalidField) return;
-      invalidField.removeAttribute('aria-invalid');
-      if (invalidField.dataset.description) invalidField.setAttribute('aria-describedby', invalidField.dataset.description);
-      else invalidField.removeAttribute('aria-describedby');
-      invalidField = undefined;
-    }
-    function invalid(field, message) {
-      clearError();
-      invalidField = form.elements.namedItem(field);
-      const description = invalidField.getAttribute('aria-describedby');
-      if (description) invalidField.dataset.description = description;
-      invalidField.setAttribute('aria-invalid', 'true');
-      invalidField.setAttribute('aria-describedby', [description, error.id].filter(Boolean).join(' '));
-      error.hidden = false;
-      error.textContent = message;
-      invalidField.focus();
-    }
-    for (const input of body.querySelectorAll('input')) input.addEventListener('input', clearError);
-    document.getElementById('repo-clone-browse').addEventListener('click', () => {
-      document.getElementById('repo-clone-parent').value = mockRoot;
-      clearError();
-    });
-  }
-
   function detail(entry) {
     const added = entry.changes.reduce((sum, change) => sum + (change.added ?? 0), 0);
     const removed = entry.changes.reduce((sum, change) => sum + (change.removed ?? 0), 0);
     show(entry.name, `<div class="repo-detail-toolbar">
-      ${entry.changes.length ? `<button type="button" class="link-button danger" id="repo-discard" ${entry.occupied ? 'disabled aria-describedby="repo-discard-lock"' : 'aria-controls="repo-discard-confirm" aria-expanded="false"'}>放弃本地修改</button>` : ''}
-      ${entry.changes.length && entry.occupied ? '<p class="muted" id="repo-discard-lock">有活动调用，暂不能放弃修改。</p>' : ''}
+      ${entry.changes.length ? '<button type="button" class="link-button" disabled title="Host 暂不支持放弃工作树修改">放弃本地修改</button>' : ''}
     </div>
-    <section id="repo-discard-confirm" class="repo-discard-confirm" aria-label="确认放弃本地修改" hidden>
-      <p>放弃后，示例仓库中的 ${entry.changes.length} 项本地改动（含未跟踪项）将被清除。</p>
-      <div><button type="button" id="repo-keep-changes">保留修改</button><button type="button" class="button destructive" id="repo-discard-changes">确认放弃</button></div>
-    </section>
     <section class="repo-detail-section"><h3>最近提交</h3>
       <p class="muted">${entry.commit ? escape(entry.commit) : '无提交记录'}</p>
     </section>
@@ -293,24 +212,6 @@ const repositoryRegistry = (() => {
       ${entry.shallow ? '<div><dt>克隆方式</dt><dd>浅克隆（深度 1）</dd></div>' : ''}
     </dl></details>`, { layout: 'detail' });
 
-    const discard = document.getElementById('repo-discard');
-    if (!discard || discard.disabled) return;
-    const confirmation = document.getElementById('repo-discard-confirm');
-    const keep = document.getElementById('repo-keep-changes');
-    discard.addEventListener('click', () => {
-      confirmation.hidden = false;
-      discard.setAttribute('aria-expanded', 'true');
-      keep.focus();
-    });
-    keep.addEventListener('click', () => {
-      confirmation.hidden = true;
-      discard.setAttribute('aria-expanded', 'false');
-      discard.focus();
-    });
-    document.getElementById('repo-discard-changes').addEventListener('click', () => {
-      entry.changes = [];
-      finish(`已模拟放弃 ${entry.name} 的本地修改`);
-    });
   }
 
   function switchBranch(entry) {
@@ -340,27 +241,10 @@ const repositoryRegistry = (() => {
     });
   }
 
-  function remove(entry) {
-    const reason = entry.occupied ? '有活动调用' : tasks.some(task => task.repositories?.includes(entry.name)) ? '有需求关联此仓库' : '';
-    if (reason) {
-      show('移除仓库', `<p>${reason}，暂不能移除登记。</p>`, { cancelLabel: '关闭' });
-      return;
-    }
-    show('移除仓库', `<p>确认移除 <strong>${escape(entry.name)}</strong> 的登记？本地文件会保留。</p>`, {
-      label: '确认移除', onSubmit: () => {
-        selected.delete(entry);
-        list.splice(list.indexOf(entry), 1);
-        finish(`已移除 ${entry.name} 的登记`);
-      },
-    });
-  }
-
   const actions = {
     add: addLocal,
     close: () => dialog.close(),
     history: () => show('操作记录', history.length ? `<ol class="repo-detail-items">${history.map(item => `<li>${escape(item)}</li>`).join('')}</ol>` : '<p>暂无操作记录。</p>', { cancelLabel: '关闭' }),
-    credentials: () => show('凭据自检', '<p>真实凭据由 Host 检查。离线预览仅展示入口。</p>', { cancelLabel: '关闭' }),
-    clone,
     check: () => {
       const entries = list.filter(entry => !entry.occupied);
       for (const entry of entries) entry.checked = true;
@@ -373,7 +257,6 @@ const repositoryRegistry = (() => {
     update: entry => update([entry]),
     detail,
     switch: switchBranch,
-    remove,
   };
 
   page.addEventListener('click', event => {
