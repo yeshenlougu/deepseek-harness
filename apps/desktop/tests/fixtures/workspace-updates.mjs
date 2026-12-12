@@ -1,4 +1,4 @@
-import { WINDOWS_TITLEBAR_HEIGHT } from '../../lib/types/windows-layout.js'
+import { WINDOWS_TITLEBAR_HEIGHT } from '../../lib/types/caption-layout.js'
 /** Real Electron main entry, preload, shared Web Host, and local updater; no installer executes. */
 import { mandatoryFrameDriver } from './mandatory-frame.mjs'
 import assert from 'node:assert/strict'

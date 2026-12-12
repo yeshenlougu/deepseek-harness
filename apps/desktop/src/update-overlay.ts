@@ -1,7 +1,7 @@
 /** Isolated update documents share their owner's native window and input lifetime. */
 import { WebContentsView, type BrowserWindow, type WebContents, type View } from 'electron'
 import type { EventEmitter } from 'node:events'
-import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+import { WINDOWS_TITLEBAR_HEIGHT } from './caption-layout.ts'
 
 /** Main-owned document with no independent native window or activation state. */
 export interface DesktopUpdateOverlay {

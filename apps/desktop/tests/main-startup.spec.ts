@@ -1,7 +1,7 @@
 import { parsePluginOperationRecord } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import type { DesktopHostProcessOptions } from '../src/host-process.ts'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
-import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
+import { LINUX_TITLEBAR_HEIGHT, WINDOWS_TITLEBAR_HEIGHT } from '../src/caption-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
@@ -150,6 +150,7 @@ const harness = await vi.hoisted(async () => {
     }
     static getAllWindows() { return windows.filter(window => !window.destroyed) }
     setMenu() {}
+    readonly setMenuBarVisibility = vi.fn()
     getContentBounds() { return { x: 0, y: 0, width: 900, height: 650 } }
     setBounds() {}
     setTitle = vi.fn()
@@ -489,7 +490,7 @@ function applicationMenuItems(): MenuItemConstructorOptions[] {
     .find((submenu): submenu is MenuItemConstructorOptions[] => Array.isArray(submenu))
   if (native !== undefined) return native
   const sender = harness.windows[0]!.webContents
-  void harness.handlers.get(DESKTOP_IPC.windowsMenu)!({ sender, senderFrame: sender.mainFrame }, 'application', 0, 0)
+  void harness.handlers.get(DESKTOP_IPC.captionMenu)!({ sender, senderFrame: sender.mainFrame }, 'application', 0, 0)
   return harness.menu.mock.lastCall![0]
 }
 
@@ -1229,7 +1230,7 @@ describe('desktop main startup', () => {
     }
   })
 
-  it.each(['darwin', 'win32', 'linux'] as const)('limits native titlebar styling to macOS on %s', async (platform) => {
+  it.each(['darwin', 'win32', 'linux'] as const)('configures the native main window caption on %s', async (platform) => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -1245,8 +1246,7 @@ describe('desktop main startup', () => {
         { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
       ])
     } else {
-      expect(window.options).not.toHaveProperty('backgroundColor')
-      expect(window.options).not.toHaveProperty('titleBarStyle')
+      expect(window.options).toMatchObject({ titleBarStyle: 'hidden', titleBarOverlay: { height: LINUX_TITLEBAR_HEIGHT } })
       expect(window.options).not.toHaveProperty('vibrancy')
     }
     expect(harness.hosts).toHaveLength(0)
@@ -1328,7 +1328,7 @@ describe('desktop main startup', () => {
     expect((await handler(new Request('dsh-app://foreign/index.html'))).status).toBe(404)
   })
 
-  it.each(['darwin', 'win32'] as const)('relays the %s fullscreen state on transitions and after each load', async (platform) => {
+  it.each(['darwin', 'win32', 'linux'] as const)('relays the %s fullscreen state on transitions and after each load', async (platform) => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -1351,14 +1351,26 @@ describe('desktop main startup', () => {
     expect(sent()).toHaveLength(relayed)
   })
 
-  it.each(['linux'] as const)('registers no fullscreen relay on %s', async (platform) => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
+  it('places the Linux menus in the primary caption and paints its native controls from the workspace palette', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
-    window.emit('enter-full-screen')
-    window.webContents.emit('did-finish-load')
-    expect(window.webContents.send.mock.calls.filter(([channel]) => channel === DESKTOP_IPC.windowFullscreen)).toHaveLength(0)
+    expect(window.options).toMatchObject({
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { height: LINUX_TITLEBAR_HEIGHT, color: '#f9fafb', symbolColor: '#0f1115' },
+    })
+    expect(window.setMenuBarVisibility).toHaveBeenLastCalledWith(false)
+    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    const appearance = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.captionAppearance)![1]
+    appearance(event, 'en', '#fff', '#000')
+    expect(window.setTitleBarOverlay).toHaveBeenLastCalledWith({ color: '#fff', symbolColor: '#000' })
+    const handler = harness.handlers.get(DESKTOP_IPC.captionMenu)!
+    const edit = handler(event, 'edit', 48, 34)
+    expect(harness.menu.mock.lastCall![0][0]!.label).toBe(en.undo)
+    expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 48, y: 34 })
+    harness.popup.mock.lastCall![0].callback!()
+    await edit
   })
 
   it('covers the macOS vibrancy reattach gap with an opaque base while minimized or hidden', async () => {
@@ -1408,7 +1420,7 @@ describe('desktop main startup', () => {
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
-    const listener = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.windowsAppearance)![1]
+    const listener = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.captionAppearance)![1]
     const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
     listener({ ...event, senderFrame: { url: 'dsh-app://app/' } }, 'zh-CN', '#ffffff', '#000000')
     expect(window.setTitleBarOverlay).not.toHaveBeenCalled()
@@ -1441,7 +1453,7 @@ describe('desktop main startup', () => {
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
-    const appearance = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.windowsAppearance)![1]
+    const appearance = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.captionAppearance)![1]
     appearance({ sender: window.webContents, senderFrame: window.webContents.mainFrame }, 'en', '#fff', '#000')
     harness.prepared.resolve()
     await harness.hostStarted.promise
@@ -1462,10 +1474,10 @@ describe('desktop main startup', () => {
     await harness.preparing.promise
     const window = harness.windows[0]!
     const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
-    const appearance = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.windowsAppearance)![1]
+    const appearance = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.captionAppearance)![1]
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'zh')
     appearance(event, 'zh-CN', '#fff', '#000')
-    const handler = harness.handlers.get(DESKTOP_IPC.windowsMenu)!
+    const handler = harness.handlers.get(DESKTOP_IPC.captionMenu)!
     const foreignEvent = { ...event, sender: {} }
     expect(() => handler(foreignEvent, 'application', 48, 34)).toThrow('rejected sender')
     expect(() => handler(event, 'arbitrary-command', 48, 34)).toThrow('invalid popup request')

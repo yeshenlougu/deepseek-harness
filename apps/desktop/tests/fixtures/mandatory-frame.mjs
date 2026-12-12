@@ -1,4 +1,4 @@
-import { WINDOWS_TITLEBAR_HEIGHT } from '../../lib/types/windows-layout.js'
+import { WINDOWS_TITLEBAR_HEIGHT } from '../../lib/types/caption-layout.js'
 import { setTimeout as delay } from 'node:timers/promises'
 
 export async function mandatoryFrame(parent) {

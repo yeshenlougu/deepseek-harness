@@ -1,23 +1,29 @@
-import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
-/** Synchronizes Windows context menus and caption colors with the application document. */
+/** Synchronizes native caption colors and menu labels with the workspace document. */
+import { LINUX_TITLEBAR_HEIGHT, WINDOWS_TITLEBAR_HEIGHT } from './caption-layout.ts'
 import { ipcRenderer } from 'electron'
 import { DESKTOP_IPC } from './ipc.ts'
-import { installWindowsMenu } from './preload-menu.ts'
+import { installCaptionMenu } from './preload-menu.ts'
 
-/** Install the Windows-only titlebar marker and observe application language and palette changes. */
-export function syncWindowsAppearance(): void {
-  if (process.platform !== 'win32') return
+/** Mark desktop caption geometry and observe language and palette changes for this document. */
+export function syncCaptionAppearance(): void {
+  const platform = process.platform
+  if (platform !== 'win32' && platform !== 'linux') return
   const mark = (): void => {
     const root = document.documentElement
-    root.dataset.windowsTitlebar = ''
-    root.style.setProperty('--dsh-windows-titlebar-height', `${WINDOWS_TITLEBAR_HEIGHT}px`)
+    if (platform === 'linux') {
+      root.dataset.linuxTitlebar = ''
+      root.style.setProperty('--dsh-linux-titlebar-height', `${LINUX_TITLEBAR_HEIGHT}px`)
+    } else {
+      root.dataset.windowsTitlebar = ''
+      root.style.setProperty('--dsh-windows-titlebar-height', `${WINDOWS_TITLEBAR_HEIGHT}px`)
+    }
   }
   // The root can be absent before the HTML parser creates it.
   if ((document.documentElement as HTMLElement | null) !== null) mark()
   const install = (): void => {
     mark()
     const root = document.documentElement
-    const menu = installWindowsMenu()
+    const menu = installCaptionMenu(platform)
     const probe = document.createElement('span')
     probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;background-color:var(--dsw-specific-sidebar-fill);color:var(--dsw-alias-label-primary)'
     document.body.append(probe)
@@ -34,6 +40,7 @@ export function syncWindowsAppearance(): void {
     }
     let previous = ''
     const send = (): void => {
+      menu.update()
       const style = getComputedStyle(probe)
       const color = nativeColor(style.backgroundColor)
       const symbolColor = nativeColor(style.color)
@@ -41,8 +48,7 @@ export function syncWindowsAppearance(): void {
       const current = JSON.stringify(values)
       if (current === previous) return
       previous = current
-      menu.update()
-      ipcRenderer.send(DESKTOP_IPC.windowsAppearance, ...values)
+      ipcRenderer.send(DESKTOP_IPC.captionAppearance, ...values)
     }
     const observer = new MutationObserver(send)
     observer.observe(root, { attributes: true, attributeFilter: ['lang'] })
