@@ -280,6 +280,127 @@ Host service backing the generated `ctx.remote.directoryPicker` namespace. The s
 
 Source: [`packages/api/workspace-controller/src/directory-picker.ts`](../../packages/api/workspace-controller/src/directory-picker.ts)
 
+<a id="ctxmediageneration--mediageneration"></a>
+
+### `ctx.mediaGeneration` — `MediaGeneration`
+
+Media execution and artifact authority for one Host composition.
+
+```ts cordis-catalog
+/**
+ * Project the profile roster for an authenticated settings caller.
+ * @returns config values and credential presence without secret values or references.
+ */
+async readSettings(): Promise<MediaSettingsView>
+
+/**
+ * Commit a validated full roster to the active profile without restarting the media executor.
+ * A removed or changed connection remains protected while any task can still use it.
+ * @param edit - the caller's roster, observed revision, and optional write-only keys.
+ * @returns fulfillment once the profile editor reconciles the new values.
+ */
+async saveSettings(edit: MediaSettingsEdit): Promise<void>
+
+/**
+ * Check whether the validated roster can perform one of the requested operations.
+ * @param operations - operations to match, or none to match any.
+ * @returns whether the roster names an eligible model, without resolving a credential.
+ */
+hasConfiguredOperation(...operations: MediaOperation[]): boolean
+
+/** Decode a frozen media request from durable consumer storage.
+ * @param value - persisted request payload.
+ * @returns the validated request.
+ */
+decodeSpec(value: unknown): MediaSpec
+
+/** Check an authenticated Workspace selection before accessing its objects.
+ * @param scope - authenticated owner and requested Workspace.
+ */
+checkScope(scope: MediaScope): void
+
+/**
+ * List configured model capabilities without credentials or connection URLs.
+ * @param scope - authenticated Workspace owner.
+ * @param operation - optional operation filter.
+ * @returns model configuration entries, projected display names when supplied, and operation defaults.
+ */
+listModels(scope: MediaScope, operation?: MediaOperation): { models: (Omit<Model, 'connectionId'> & { readonly name?: string })[] defaults: Record<string, string> }
+
+/**
+ * Resolve a request against configured model capabilities and asset access.
+ * @param scope - authenticated Workspace owner.
+ * @param request - generation request.
+ * @returns the frozen provider request.
+ */
+resolve(scope: MediaScope, request: MediaRequest): MediaSpec
+
+/**
+ * Reserve the paid operation before its asynchronous execution.
+ * @param scope - authenticated Workspace owner.
+ * @param operationId - consumer-owned stable ID for one deliberate submission.
+ * @param spec - frozen resolved request.
+ * @returns the durable task; duplicates with the same specification return the same task.
+ */
+submit(scope: MediaScope, operationId: string, spec: MediaSpec): MediaTask
+
+/**
+ * Get an authorized task without acquiring or resubmitting it.
+ * @param scope - authenticated Workspace owner.
+ * @param id - task identifier.
+ * @returns current task and published assets.
+ */
+getTask(scope: MediaScope, id: string): MediaTask
+
+/** Read a submission receipt without reserving another task.
+ * @param scope - authenticated Workspace owner.
+ * @param operationId - client operation key used for the original submission.
+ * @returns the authorized task, or undefined when no reservation currently exists.
+ */
+findSubmission(scope: MediaScope, operationId: string): MediaTask | undefined
+
+/**
+ * List visible tasks in newest-first order.
+ * @param scope - authenticated Workspace owner.
+ * @param before - preceding page's last task key, if any.
+ * @returns up to 50 authorized task views.
+ */
+listTasks(scope: MediaScope, before?: { id: string; updatedAt: number }): MediaTask[]
+
+/**
+ * Check whether this Workspace has any saved media tasks.
+ * @param scope - authenticated Workspace owner.
+ * @returns whether a saved task belongs to this scope.
+ */
+hasTasks(scope: MediaScope): boolean
+
+/**
+ * Cancel a queued task or record a supported remote cancellation request.
+ * @param scope - authenticated Workspace owner.
+ * @param id - task identifier.
+ * @returns the cancellation disposition, which says nothing about refunds.
+ */
+cancel(scope: MediaScope, id: string): 'cancelled' | 'pending' | 'unavailable' | 'settled'
+
+/**
+ * Retry a previously failed result download without creating a generation.
+ * @param scope - authenticated Workspace owner.
+ * @param id - task identifier.
+ * @returns the updated task.
+ */
+retryFetch(scope: MediaScope, id: string): MediaTask
+
+/**
+ * Authorize an immutable published asset and open bounded segment reads.
+ * @param scope - authenticated Workspace owner.
+ * @param id - asset identifier.
+ * @returns metadata and a reader for a validated byte segment.
+ */
+openAsset(scope: MediaScope, id: string): MediaAsset & { read(offset: number, length: number): Uint8Array }
+```
+
+Source: [`packages/llm/media-generation/src/index.ts`](../../packages/llm/media-generation/src/index.ts)
+
 <a id="ctxterminalcontroller--terminalcontroller"></a>
 
 ### `ctx.terminalController` — `TerminalController`

@@ -138,6 +138,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   execHosts: 'exec-host.md',
   toolExecHosts: 'tools.md',
   execHostOption: 'tools.md',
+  mediaGeneration: 'workspace.md',
   forge: 'forge.md',
   forgePanel: 'forge.md',
   forgeSession: 'forge.md',
@@ -211,6 +212,8 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   cuaPreviewPreference: 'profile setting for native Computer Use — packages/computer-use/cua/README.md owns its storage and the plugins it stops',
   cuaAnimationPreference: 'profile setting for native Computer Use — packages/computer-use/cua/README.md owns its storage and the animation plugin it configures',
   desktopFrameReceiver: 'internal Desktop receiver for the frame-forwarding plugin — packages/shared-texture/frame-forwarding/README.md owns its availability and lifecycle',
+  mediaWeb: 'Owner-only HTTP route registration documented by packages/llm/media-generation/README.md.',
+  providerModelCatalog: 'Optional media provider metadata described by packages/llm/media-generation/src/provider-catalog.ts.',
   timeline: 'experimental session data service internal to the bundle — packages/experimental/timeline/README.md owns its behavior',
   contextMenus: 'client-side interface-typed menu registry — packages/client/ui-context-menu/README.md owns the API',
   deviceRecognition: 'client-side evidence request for the active device recognizer — packages/host/device-hub/README.md owns the API',
@@ -1290,6 +1293,15 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  Model: 'packages/llm/media-generation/src/index.ts',
+  MediaSettingsEdit: 'packages/llm/media-generation/src/settings-schema.ts',
+  MediaSettingsView: 'packages/llm/media-generation/src/settings-schema.ts',
+  MediaAsset: 'packages/llm/media-generation/src/types.ts',
+  MediaOperation: 'packages/llm/media-generation/src/types.ts',
+  MediaRequest: 'packages/llm/media-generation/src/types.ts',
+  MediaScope: 'packages/llm/media-generation/src/types.ts',
+  MediaSpec: 'packages/llm/media-generation/src/types.ts',
+  MediaTask: 'packages/llm/media-generation/src/types.ts',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',
   AnyConnectorAccountView: 'generic connector account view is owned by packages/client/ui-connector-account/README.md',
   ConnectorAccountRegistration: 'Plugins page account registration is owned by packages/client/ui-connector-account/README.md',

@@ -155,6 +155,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Resumes the Sessions the previous Host process interrupted and serves the recovery card view and decisions.',
   },
   {
+    key: 'mediaGeneration',
+    pkg: 'media-generation',
+    title: 'Workspace media generation',
+    mode: 'service',
+    note: 'Owns durable generation and asset reads for the media tools, Web routes, and optional canvas.',
+  },
+  {
     key: 'headlessStartup',
     pkg: 'headless',
     title: 'Headless invocation options',

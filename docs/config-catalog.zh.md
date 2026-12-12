@@ -3622,6 +3622,72 @@ export interface McpManagedServerEntry {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-manager -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-media-canvas -->
+<a id="deepseek-aidsh-media-canvas"></a>
+
+## `@deepseek-ai/dsh-media-canvas`
+
+- `inject`: `mediaGeneration` · `mediaWeb`
+- `source`: [`packages/workspace/media-canvas/src/index.ts:18`](../packages/workspace/media-canvas/src/index.ts)
+
+```ts config-catalog
+/** Canvas scheduler configuration. */
+export interface Config {
+  /** Interval between observations of unsettled runs, in milliseconds. */
+  readonly pollIntervalMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-media-canvas -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-media-generation -->
+<a id="deepseek-aidsh-media-generation"></a>
+
+## `@deepseek-ai/dsh-media-generation`
+
+- `inject`: `credentials` · `workspaceRegistry`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/llm/media-generation/src/index.ts:70`](../packages/llm/media-generation/src/index.ts)
+
+```ts config-catalog
+/** The profile-owned connection and model roster and execution limits. */
+export interface Config {
+  /** Absolute directory for the private task and asset databases. */
+  readonly directory: string
+  /** Configured provider connections. Change version when replacing a provider account. */
+  readonly connections: Volatile<Roster['connections']>
+  /** Model capabilities confirmed for the configured connections. */
+  readonly models: Volatile<Roster['models']>
+  /** Legacy default model ID by operation. An absent entry uses the first eligible provider row, if available. */
+  readonly defaults: Volatile<Roster['defaults']>
+  /** Maximum UTF-8 prompt bytes. */
+  readonly maxPromptBytes: number
+  /** Maximum bytes per output or input. */
+  readonly maxAssetBytes: number
+  /** Initial interval between provider reads, in milliseconds. */
+  readonly pollIntervalMs: number
+  /** Individual provider request deadline, in milliseconds. */
+  readonly requestTimeoutMs: number
+  /** Maximum provider reads in one stage. */
+  readonly maxReadAttempts: number
+}
+
+type Roster = {
+  /** Available media provider connections. */
+  readonly connections: readonly Connection[]
+  /** Models and capabilities declared for those connections. */
+  readonly models: readonly Model[]
+  /** Default model configuration ID for each operation. */
+  readonly defaults: Readonly<Record<string, string>>
+}
+
+type Connection = Pick<ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>,
+  'id' | 'version' | 'baseUrl' | 'credential' | 'downloadOrigins' | 'remoteCancellation'>
+
+type Model = Pick<ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>,
+  'id' | 'connectionId' | 'model' | 'operations' | 'sizes' | 'formats' | 'seconds' | 'ratios' | 'resolutions'>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-media-generation -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-message-feedback -->
 <a id="deepseek-aidsh-message-feedback"></a>
 
