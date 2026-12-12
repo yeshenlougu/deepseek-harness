@@ -1,0 +1,10 @@
+version: 1
+scenario: media-generation-chat
+profile: web
+composition: web-media-generation-chat
+recording: authored
+header:
+  class: web-media-generation-chat
+  pin: true
+replay:
+  override: true

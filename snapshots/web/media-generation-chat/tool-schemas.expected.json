@@ -1,0 +1,94 @@
+{
+  "initial": [
+    {
+      "name": "generate_image",
+      "description": "Start a potentially billable image generation or edit. Use only when the user asks to create or edit an image. Returns a task ID for get_media_task.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Describe the media to create or the edits to make."
+          },
+          "input_asset_id": {
+            "type": "string",
+            "description": "ID of an existing image asset. Set only to work from that image. Ask the user if the intended image is ambiguous."
+          },
+          "model_config_id": {
+            "type": "string",
+            "description": "Configured model ID for this operation. Omit to use the configured default."
+          },
+          "size": {
+            "type": "string",
+            "description": "Output size supported by the selected model, e.g. 1024x1024."
+          },
+          "format": {
+            "type": "string",
+            "description": "Output image format.",
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ]
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "name": "generate_video",
+      "description": "Start a potentially billable video generation from text or an image. Use only when the user asks to create a video. Returns a task ID for get_media_task.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Describe the media to create or the edits to make."
+          },
+          "input_asset_id": {
+            "type": "string",
+            "description": "ID of an existing image asset. Set only to work from that image. Ask the user if the intended image is ambiguous."
+          },
+          "model_config_id": {
+            "type": "string",
+            "description": "Configured model ID for this operation. Omit to use the configured default."
+          },
+          "seconds": {
+            "type": "integer",
+            "description": "Positive video duration in seconds, supported by the selected model."
+          },
+          "ratio": {
+            "type": "string",
+            "description": "Aspect ratio supported by the selected model, e.g. 16:9."
+          },
+          "resolution": {
+            "type": "string",
+            "description": "Output resolution supported by the selected model, e.g. 720p."
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "name": "get_media_task",
+      "description": "Read an existing media task status and any published asset IDs. A submission_unknown task may have been billed; do not resubmit it automatically.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID returned by generate_image or generate_video."
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    }
+  ],
+  "changes": []
+}
