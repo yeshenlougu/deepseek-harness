@@ -13,6 +13,7 @@ import { createBeeApiProvider } from './beeapi.ts'
 import { MediaError } from './errors.ts'
 import { MediaLedger, type StoredTask } from './ledger.ts'
 import { MediaRunner } from './runner.ts'
+import { readMediaProviderChoices, requireMediaProviderRef } from './model-import.ts'
 import { operationSchema, optionsSchema, storedSpecSchema } from './schema.ts'
 import { mediaSettingsViewSchema, type MediaSettingsEdit, type MediaSettingsView } from './settings-schema.ts'
 import type { MediaAsset, MediaBytes, MediaOperation, MediaOptions, MediaRequest, MediaScope, MediaSpec, MediaTask } from './types.ts'
@@ -35,6 +36,7 @@ const connectionSchema = z.object({
   version: z.string().min(1).required(),
   baseUrl: z.string().required(),
   credential: z.string().required().role('secret'),
+  providerId: z.string().min(1),
   downloadOrigins: z.array(z.string()).default([]),
   remoteCancellation: z.boolean().default(false),
 })
@@ -51,7 +53,10 @@ const modelSchema = z.object({
 })
 
 type Connection = Pick<ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>,
-  'id' | 'version' | 'baseUrl' | 'credential' | 'downloadOrigins' | 'remoteCancellation'>
+  'id' | 'version' | 'baseUrl' | 'credential' | 'downloadOrigins' | 'remoteCancellation'> & {
+  /** Models provider whose configured endpoint and credential reference this connection reuses. */
+    readonly providerId?: string | undefined
+  }
 type Model = Pick<ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>,
   'id' | 'connectionId' | 'model' | 'operations' | 'sizes' | 'formats' | 'seconds' | 'ratios' | 'resolutions'>
 type ProjectedConnection = Omit<Connection, 'credential'> & { readonly credentialRef: CredentialRef }
@@ -102,9 +107,9 @@ function digest(value: unknown): string {
 }
 
 function connectionVersion(connection: ActiveConnection): string {
-  return 'credentialRef' in connection
-    ? connection.version
-    : digest([1, connection.version, connection.baseUrl, connection.credential])
+  if ('credentialRef' in connection) return connection.version
+  if (connection.providerId === undefined) return digest([1, connection.version, connection.baseUrl, connection.credential])
+  return digest([3, connection.version, connection.baseUrl, connection.providerId, connection.credential])
 }
 
 function projectedModelId(provider: string, model: string): string {
@@ -300,13 +305,16 @@ export default class MediaGeneration extends Service {
     if (this.invalidConfig) throw new MediaError('MEDIA_SETTINGS_INVALID', 'Repair the media profile configuration')
     const { roster } = this.configured
     const { models, defaults } = roster
+    const modelProviders = await readMediaProviderChoices(this.ownerContext)
     const connections = await Promise.all(roster.connections.map(async ({ credential, version: _version, ...connection }) => {
       const key = storedKey(credential)
       const info = key === undefined ? await this.ownerContext.credentials.describe(credentialRef(credential))
         : await this.ownerContext.credentials.describeRecord(key)
       return { ...connection, keyConfigured: info.configured }
     }))
-    return mediaSettingsViewSchema.parse({ models, defaults, connections, revision: digest(roster), writable: this.editor() !== undefined })
+    return mediaSettingsViewSchema.parse({
+      models, defaults, connections, modelProviders, revision: digest(roster), writable: this.editor() !== undefined,
+    })
   }
 
   /**
@@ -328,8 +336,13 @@ export default class MediaGeneration extends Service {
     const records = new Map<CredentialKey, string>()
     const connections: Connection[] = edit.connections.map(({ apiKey, ...next }) => {
       const prior = before.connections.get(next.id)
+      if (next.providerId !== undefined) {
+        if (apiKey !== undefined) throw new MediaError('MEDIA_SETTINGS_INVALID', 'A linked connection uses the Models credential')
+        const ref = requireMediaProviderRef(this.ownerContext, next.providerId, next.baseUrl)
+        return { ...next, version: '1', credential: ref }
+      }
       if (apiKey === undefined) {
-        if (!prior || prior.baseUrl !== next.baseUrl) {
+        if (!prior || prior.providerId !== undefined || prior.baseUrl !== next.baseUrl) {
           throw new MediaError('MEDIA_SETTINGS_KEY_REQUIRED', 'Enter an API key for a new connection or provider origin')
         }
         return { ...prior, ...next }
@@ -414,6 +427,12 @@ export default class MediaGeneration extends Service {
   private requireConnection(spec: MediaSpec): ActiveConnection {
     const connection = this.findConnection(spec)
     if (!connection) throw new MediaError('MEDIA_UNAVAILABLE', 'The original media connection has changed or is unavailable')
+    if ('credential' in connection && connection.providerId !== undefined) {
+      const ref = requireMediaProviderRef(this.ownerContext, connection.providerId, connection.baseUrl)
+      if (ref !== connection.credential) {
+        throw new MediaError('MEDIA_SETTINGS_PROVIDER_CHANGED', 'Reload media settings and select the provider again')
+      }
+    }
     return connection
   }
 
@@ -491,6 +510,7 @@ export default class MediaGeneration extends Service {
     const spec = { operation: request.operation, model: model.model, connectionId: connection.id,
       connectionVersion: connectionVersion(connection), prompt: request.prompt, options: options.data,
       ...(request.input === undefined ? {} : { input: request.input }) }
+    if (connection.providerId !== undefined) this.requireConnection(spec)
     this.withStorage(() => this.input(scope, spec, false))
     return spec
   }

@@ -5,7 +5,7 @@ import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives/c
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { operationSchema } from '../schema.ts'
-import { mediaSettingsEditSchema, type MediaSettingsEdit, type MediaSettingsView } from '../settings-schema.ts'
+import { mediaSettingsEditSchema, type MediaProviderChoice, type MediaSettingsEdit, type MediaSettingsView } from '../settings-schema.ts'
 import { mediaSettingsAddress } from './MediaRead.ts'
 import type { mediaRequests } from './MediaRequests.ts'
 import type { MEDIA_NS } from './MediaLocale.ts'
@@ -46,6 +46,7 @@ const saveErrors = {
   MEDIA_SETTINGS_INVALID: 'models.invalid',
   MEDIA_SETTINGS_ORIGIN: 'models.invalidOrigin',
   MEDIA_SETTINGS_KEY_REQUIRED: 'models.keyRequired',
+  MEDIA_SETTINGS_PROVIDER_CHANGED: 'models.providerChanged',
   MEDIA_SETTINGS_CONNECTION_IN_USE: 'models.connectionInUse',
   MEDIA_SETTINGS_READ_ONLY: 'models.readOnly',
   MEDIA_CONFLICT: 'models.conflict',
@@ -128,6 +129,45 @@ interface SettingsEditorProps extends LocaleProps {
   readonly onClose: (committed: boolean) => void
 }
 
+function ProviderModelPicker({ providers, add, t }: LocaleProps & {
+  readonly providers: readonly MediaProviderChoice[]
+  readonly add: (provider: MediaProviderChoice, model: MediaProviderChoice['models'][number]) => void
+}) {
+  const [providerId, setProviderId] = useState(providers[0]?.id ?? '')
+  const [modelId, setModelId] = useState('')
+  const provider = providers.find(item => item.id === providerId)
+  const model = provider?.models.find(item => item.id === modelId)
+  if (providers.length === 0) return <p className={css.hint}>{t('models.noProviders')}</p>
+  return <div className={css.model}>
+    <p className={css.hint}>{t('models.importHint')}</p>
+    <label className={css.field}>{t('models.chooseProvider')}
+      <select className={css.select} value={providerId} onChange={(event) => { setProviderId(event.target.value); setModelId('') }}>
+        {providers.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+      </select>
+    </label>
+    <label className={css.field}>{t('models.chooseModel')}
+      <select className={css.select} value={modelId} onChange={(event) => { setModelId(event.target.value) }}>
+        <option value="">{t('models.chooseModel')}</option>
+        {provider?.models.map(item => <option value={item.id} key={item.id}>{item.name === item.id ? item.id : `${item.name} (${item.id})`}</option>)}
+      </select>
+    </label>
+    <div className={css.actions}>
+      <Button size="sm" variant="outline" type="button" disabled={!provider || !model} onClick={() => {
+        if (!provider || !model) return
+        add(provider, model)
+        setModelId('')
+      }}>{t('models.importModel')}</Button>
+    </div>
+  </div>
+}
+
+function nextAvailableId(preferred: string, rows: readonly { id: string }[]): string {
+  const used = new Set(rows.map(row => row.id))
+  let id = preferred
+  for (let suffix = 2; used.has(id); suffix++) id = `${preferred}-${suffix}`
+  return id
+}
+
 function SettingsEditor({ value, saveSettings, onClose, t }: SettingsEditorProps) {
   const [connections, setConnections] = useState<ConnectionDraft[]>(() => value.connections.map(row => ({
     ...row, rowId: `connection:${row.id}`, downloadOrigins: row.downloadOrigins.join(', '),
@@ -149,6 +189,20 @@ function SettingsEditor({ value, saveSettings, onClose, t }: SettingsEditorProps
   }
   const updateModel = (row: ModelDraft, patch: Partial<ModelDraft>) => {
     setModels(current => current.map(item => item.rowId === row.rowId ? { ...item, ...patch } : item))
+  }
+  function addProviderModel(provider: MediaProviderChoice, model: MediaProviderChoice['models'][number]): void {
+    const existing = connections.find(row => row.providerId === provider.id && row.baseUrl === provider.baseUrl)
+    const connectionId = existing?.id ?? nextAvailableId(provider.id, connections)
+    if (!existing) {
+      const rowId = `new:${nextId.current++}`
+      setConnections(rows => [...rows, { rowId, id: connectionId, providerId: provider.id, baseUrl: provider.baseUrl,
+        downloadOrigins: '', remoteCancellation: false, keyConfigured: true }])
+    }
+    if (models.some(row => row.connectionId === connectionId && row.model === model.id)) return
+    const rowId = `new:${nextId.current++}`
+    const id = nextAvailableId(model.id, models)
+    setModels(rows => [...rows, { rowId, id, connectionId, model: model.id, operations: [],
+      sizes: '', formats: '', seconds: '', ratios: '', resolutions: '' }])
   }
   async function save(): Promise<void> {
     const draft = mediaSettingsEditSchema.safeParse({
@@ -188,18 +242,23 @@ function SettingsEditor({ value, saveSettings, onClose, t }: SettingsEditorProps
   return (
     <form className={css.settings} aria-busy={busy} onSubmit={(event) => { event.preventDefault(); if (!busy) void save() }}>
       <fieldset className={css.fields} disabled={busy}>
+        <legend className={css.modelTitle}>{t('models.fromModels')}</legend>
+        <ProviderModelPicker providers={value.modelProviders ?? []} add={addProviderModel} t={t} />
+      </fieldset>
+      <fieldset className={css.fields} disabled={busy}>
         <legend className={css.modelTitle}>{t('models.connections')}</legend>
         {connections.map(row => <div className={css.model} key={row.rowId}>
           <label className={css.field}>{t('models.connectionId')}
             <Input required value={row.id} onChange={(event) => { updateConnection(row, { id: event.target.value }) }} />
           </label>
           <label className={css.field}>{t('models.baseUrl')}
-            <Input required type="url" value={row.baseUrl} onChange={(event) => { updateConnection(row, { baseUrl: event.target.value }) }} />
+            <Input required type="url" readOnly={row.providerId !== undefined} value={row.baseUrl} onChange={(event) => { updateConnection(row, { baseUrl: event.target.value }) }} />
           </label>
-          <label className={css.field}>{t('models.apiKey')}
-            <Input type="password" autoComplete="new-password" placeholder={t(row.keyConfigured ? 'models.keyStored' : 'models.keyMissing')}
-              value={row.apiKey ?? ''} onChange={(event) => { updateConnection(row, { apiKey: event.target.value }) }} />
-          </label>
+          {row.providerId !== undefined ? <p className={css.hint}>{t('models.linkedKey', { provider: row.providerId })}</p>
+            : <label className={css.field}>{t('models.apiKey')}
+              <Input type="password" autoComplete="new-password" placeholder={t(row.keyConfigured ? 'models.keyStored' : 'models.keyMissing')}
+                value={row.apiKey ?? ''} onChange={(event) => { updateConnection(row, { apiKey: event.target.value }) }} />
+            </label>}
           <details className={css.advanced}>
             <summary className={css.summary}>{t('models.connectionOptions')}</summary>
             <label className={css.field}>{t('models.downloadOrigins')}

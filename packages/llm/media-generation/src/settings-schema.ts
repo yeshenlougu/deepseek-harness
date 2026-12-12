@@ -6,6 +6,7 @@ const identifier = z.string().min(1)
 const connectionFields = {
   id: identifier,
   baseUrl: z.string(),
+  providerId: identifier.optional(),
   downloadOrigins: z.array(z.string()),
   remoteCancellation: z.boolean(),
 }
@@ -36,11 +37,22 @@ export const mediaSettingsEditSchema = z.strictObject({
   })),
 })
 
+const providerChoice = z.strictObject({
+  id: identifier,
+  name: z.string(),
+  baseUrl: z.string(),
+  models: z.array(z.strictObject({ id: identifier, name: z.string() })),
+})
+
+/** Public routing metadata for the owner’s provider and model picker. */
+export type MediaProviderChoice = z.infer<typeof providerChoice>
+
 /** The projected roster exposes credential presence, never the reference or value. */
 export const mediaSettingsViewSchema = z.strictObject({
   ...roster,
   revision,
   writable: z.boolean(),
+  modelProviders: z.array(providerChoice).optional(),
   connections: z.array(z.strictObject({ ...connectionFields, keyConfigured: z.boolean() })),
 })
 

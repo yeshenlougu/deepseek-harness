@@ -13,6 +13,7 @@
     { "path": "../../core/session" },
     { "path": "../../core/tools" },
     { "path": "../../credentials/credentials" },
+    { "path": "../llm" },
     { "path": "../../settings/settings" },
     { "path": "../../util/brand" },
     { "path": "../../util/error" },

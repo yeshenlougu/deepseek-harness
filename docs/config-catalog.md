@@ -3644,7 +3644,7 @@ export interface Config {
 
 - `inject`: `credentials` · `workspaceRegistry`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/media-generation/src/index.ts:70`](../packages/llm/media-generation/src/index.ts)
+- `source`: [`packages/llm/media-generation/src/index.ts:75`](../packages/llm/media-generation/src/index.ts)
 
 ```ts config-catalog
 /** The profile-owned connection and model roster and execution limits. */
@@ -3679,7 +3679,10 @@ type Roster = {
 }
 
 type Connection = Pick<ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>,
-  'id' | 'version' | 'baseUrl' | 'credential' | 'downloadOrigins' | 'remoteCancellation'>
+  'id' | 'version' | 'baseUrl' | 'credential' | 'downloadOrigins' | 'remoteCancellation'> & {
+  /** Models provider whose configured endpoint and credential reference this connection reuses. */
+  readonly providerId?: string | undefined
+}
 
 type Model = Pick<ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>,
   'id' | 'connectionId' | 'model' | 'operations' | 'sizes' | 'formats' | 'seconds' | 'ratios' | 'resolutions'>

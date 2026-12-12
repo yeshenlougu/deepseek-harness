@@ -70,7 +70,7 @@ function readSettings(signal: AbortSignal) {
 
 const saveFailure = z.object({ error: z.enum([
   'MEDIA_BAD_REQUEST', 'MEDIA_SETTINGS_INVALID', 'MEDIA_SETTINGS_ORIGIN', 'MEDIA_SETTINGS_KEY_REQUIRED',
-  'MEDIA_SETTINGS_CONNECTION_IN_USE', 'MEDIA_SETTINGS_READ_ONLY', 'MEDIA_CONFLICT',
+  'MEDIA_SETTINGS_PROVIDER_CHANGED', 'MEDIA_SETTINGS_CONNECTION_IN_USE', 'MEDIA_SETTINGS_READ_ONLY', 'MEDIA_CONFLICT',
 ]) })
 const savedSchema = z.object({ saved: z.literal(true) })
 

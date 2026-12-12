@@ -9,6 +9,9 @@ import * as Connection from '@deepseek-ai/dsh-client-connection'
 import ConfigEditor from '@deepseek-ai/dsh-config-editor'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
+import LlmRuntime from '@deepseek-ai/dsh-llm'
+import SettingsForms from '@deepseek-ai/dsh-settings'
+import z from '@deepseek-ai/schemastery'
 import type { ProviderMediaConnection, ProviderMediaModel, ProviderModelCatalog } from '../src/provider-catalog.ts'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import MediaGeneration from '../src/index.ts'
@@ -31,7 +34,26 @@ const imageModel = {
   sizes: [], formats: [], seconds: [], ratios: [], resolutions: [],
 }
 
-async function fixture(catalog?: ProviderModelCatalog) {
+const configuredModels = {
+  provider: 'gateway', name: 'Existing gateway', ref: 'FIXTURE_MODEL_API_KEY',
+  image: 'configured-image', video: 'configured-video',
+}
+
+const modelSource = {
+  Config: z.object({ providers: z.dict(z.object({
+    api: z.string(), apiKeyEnv: z.string(), baseURL: z.string(),
+    models: z.array(z.object({ id: z.string(), name: z.string() })),
+  })).volatile() }),
+  inject: ['llm'],
+  apply(ctx: Context) {
+    ctx.llm.registerConfigurableProviders([{
+      provider: configuredModels.provider, displayName: configuredModels.name,
+      settingsNs: 'fixture-llm', settingsPath: ['providers', configuredModels.provider],
+    }])
+  },
+}
+
+async function fixture(catalog?: ProviderModelCatalog, modelEndpoint?: string) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'media-settings-')))
   const dir = join(home, 'profiles', 'test')
   const directory = join(home, 'media')
@@ -50,6 +72,14 @@ async function fixture(catalog?: ProviderModelCatalog) {
     { id: 'config-editor', name: 'cordis:editor' },
     { id: 'credentials-local', name: 'cordis:credentials', config: { path: join(home, 'credentials.yml'), dshHome: home, watch: false } },
     { id: 'connection', name: 'cordis:connection' },
+    ...modelEndpoint === undefined ? [] : [
+      { id: 'settings', name: 'cordis:settings' },
+      { id: 'llm', name: 'cordis:llm' },
+      { id: 'fixture-llm', name: 'cordis:modelSource', config: { providers: { [configuredModels.provider]: {
+        api: 'openai-responses', apiKeyEnv: configuredModels.ref, baseURL: modelEndpoint,
+        models: [{ id: configuredModels.image, name: 'Image model' }, { id: configuredModels.video, name: 'Video model' }],
+      } } } },
+    ],
     { id: 'media-generation', name: 'cordis:media', config: { directory, pollIntervalMs: 650 } },
     { id: 'media-generation-web', name: 'cordis:mediaWeb' },
   ] }]))
@@ -70,6 +100,7 @@ async function fixture(catalog?: ProviderModelCatalog) {
       if (catalog) ctx.provide('providerModelCatalog', catalog)
       Object.assign(ctx.loader.builtins, {
         editor: ConfigEditor, credentials: LocalCredentials, connection: Connection, media: MediaGeneration, mediaWeb: Web,
+        settings: SettingsForms, llm: LlmRuntime, modelSource,
       })
     })
     root = ctx
@@ -93,6 +124,36 @@ async function fixture(catalog?: ProviderModelCatalog) {
   }
   return { start, patchPath, existing }
 }
+
+it('imports image and video operations from a Models route without copying its key', async () => {
+  const baseUrl = 'https://gateway.example'
+  const { start, patchPath } = await fixture(undefined, `${baseUrl}/v1`)
+  const { ctx, settings, post } = await start()
+  expect((await settings()).modelProviders).toEqual([])
+  const key = 'test-model-secret'
+  await ctx.credentials.set(credentialRef(configuredModels.ref), key)
+  const choices = await settings()
+  expect(choices.modelProviders).toEqual([{ id: configuredModels.provider, name: configuredModels.name, baseUrl,
+    models: [{ id: configuredModels.image, name: 'Image model' }, { id: configuredModels.video, name: 'Video model' }] }])
+  expect(JSON.stringify(choices)).not.toContain(configuredModels.ref)
+  expect(JSON.stringify(choices)).not.toContain(key)
+  const linked = { ...provider, providerId: configuredModels.provider, baseUrl }
+  const edit: MediaSettingsEdit = {
+    revision: choices.revision, connections: [linked],
+    models: [
+      { ...imageModel, model: configuredModels.image, operations: ['image.generate'] },
+      { ...imageModel, id: 'video', model: configuredModels.video, operations: ['video.generate'] },
+    ],
+    defaults: { 'image.generate': 'image', 'video.generate': 'video' },
+  }
+  expect((await post({ ...edit, connections: [{ ...linked, baseUrl: 'https://other.example' }] })).status).toBe(409)
+  expect((await post(edit)).status).toBe(200)
+  expect((await settings()).connections).toEqual([{ ...linked, keyConfigured: true }])
+  expect(readFileSync(patchPath, 'utf8')).not.toContain(key)
+  expect(await ctx.credentials.listRecords()).toEqual([])
+  expect(ctx.mediaGeneration.resolve(scope, { operation: 'image.generate', prompt: 'An oak' }).model).toBe(configuredModels.image)
+  expect(ctx.mediaGeneration.resolve(scope, { operation: 'video.generate', prompt: 'An oak' }).model).toBe(configuredModels.video)
+})
 
 it('writes model defaults and a private key to the profile, then reloads them on restart', async () => {
   const { start, patchPath, existing } = await fixture()
