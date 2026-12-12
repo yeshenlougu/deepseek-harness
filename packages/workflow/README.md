@@ -27,6 +27,7 @@ The workflow group lets an agent run orchestration scripts that delegate work to
 | [`workflow`](workflow/README.md) | Runs a model-written orchestration script that fans out subagents | `ctx.workflowEngine` |
 | [`workflow-ptc`](workflow-ptc/README.md) | Runs workflow scripts through the shared sandboxed PTC Node process runtime | registers on `ctx.workflowEngine` |
 | [`tool-workflow`](tool-workflow/README.md) | Gives the model the `workflow` tool for scripted multi-agent orchestration | registers on `ctx.tools` |
+| [`requirements-pipeline`](requirements-pipeline/README.md) | Separately installable Web board for requirements and milestone execution | `ctx.requirementsPipeline` |
 
 -----
 
@@ -34,6 +35,7 @@ The workflow group lets an agent run orchestration scripts that delegate work to
 ## Related documentation
 
 - [Workflow subsystem](../../docs/subsystems/workflow.md) — the seam's types, start request, and `workflow/*` events.
+- [Requirements pipeline subsystem](../../docs/subsystems/requirements-pipeline.md) — requirements, milestones, and owner-only operations.
 - [Generated tool catalog](../../docs/tool-catalog.md#deepseek-aidsh-tool-workflow) — the `workflow` tool schema the model receives.
 - [Generated tool catalog](../../docs/tool-catalog.md#deepseek-aidsh-tool-ralph) — the `ralph` tool schema the model receives.
 - [Generated configuration catalog](../../docs/config-catalog.md#deepseek-aidsh-workflow-ptc) — every accepted engine config field.

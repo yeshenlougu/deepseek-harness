@@ -1,0 +1,13 @@
+# Bilingual-pair consistency record for requirements-pipeline.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/subsystems/requirements-pipeline.md
+/requirements-pipeline:
+  en: e0847d0a195070c0
+  zh: c8a63405bc1badbe
+/requirements-pipeline/records-and-identifiers:
+  en: a9c31ae3634f08d7
+  zh: b6a5296da49812b3
+/requirements-pipeline/milestones-and-triggers:
+  en: bb82cc888003a5fb
+  zh: 73f16b08f5dab9c8

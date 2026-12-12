@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/workflow/requirements-pipeline/README.md
+/:
+  en: c5a5c70491111526
+  zh: 86556edf8538e7d2
+/deepseek-ai-dsh-requirements-pipeline:
+  en: 3f5c599361338af7
+  zh: 964e790bf0fb0b7d
+/deepseek-ai-dsh-requirements-pipeline/summary:
+  en: cd1897ce1116921d
+  zh: bf14c4acf2c802dc
+/deepseek-ai-dsh-requirements-pipeline/table-of-contents:
+  en: d2b3f7ca15091c59
+  zh: ef7acb7d4bba34cc
+/deepseek-ai-dsh-requirements-pipeline/enable-the-plugin:
+  en: d5743da74a97fb11
+  zh: 830f3fc805e8900f
+/deepseek-ai-dsh-requirements-pipeline/use-the-pipeline:
+  en: c3718b36c506f034
+  zh: 75eb3d1c15959d61
+/deepseek-ai-dsh-requirements-pipeline/dev-note:
+  en: 595df6ca16bae7be
+  zh: 23f945caf5461054
+/deepseek-ai-dsh-requirements-pipeline/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-requirements-pipeline/model-experience/role-invocation:
+  en: 09670a4f0d055493
+  zh: 7e0fe98cd9efbed3
+/deepseek-ai-dsh-requirements-pipeline/model-experience/role-invocation/what-the-model-sees:
+  en: 5d1725fcc86b9082
+  zh: 28658c3bc6fcdc17
+/deepseek-ai-dsh-requirements-pipeline/model-experience/role-invocation/token-effect:
+  en: 5377827b4ebbfbd4
+  zh: 67e60df8ac056eb9
+/deepseek-ai-dsh-requirements-pipeline/model-experience/role-invocation/kv-cache-effect:
+  en: b20d3f82b488258c
+  zh: c756112f53633d61
+/deepseek-ai-dsh-requirements-pipeline/known-limitations-and-deferred-work:
+  en: 01f42eff32df8834
+  zh: bbb7cf17ed558ae8

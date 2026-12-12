@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Requirements pipeline",
+    "description": "Track requirements by stage, link Git checkouts, and review agent runs and versioned role prompts."
+  }
+}

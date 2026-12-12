@@ -1,0 +1,16 @@
+{
+  "name": "pipeline-prototype",
+  "private": true,
+  "scripts": {
+    "build": "node pack-preview.mjs",
+    "check": "node pack-preview.mjs --check"
+  },
+  "dependencies": {
+    "@xyflow/react": "12.10.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

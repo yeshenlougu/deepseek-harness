@@ -1,0 +1,3 @@
+- insert:
+    - id: requirements-pipeline
+      name: '@deepseek-ai/dsh-requirements-pipeline'

@@ -1,0 +1,56 @@
+.schedule-dialog { width: min(720px, calc(100% - 24px)); max-height: calc(100dvh - 24px); padding: 16px; border-radius: 5px; box-shadow: 0 12px 40px #0003; overscroll-behavior: contain; }
+.schedule-dialog::backdrop { background: #161d1688; }
+.schedule-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.schedule-header h2, .schedule-header h3 { margin: 0; }
+.schedule-header h2 { font-size: 18px; }
+.schedule-header h3 { font-size: 13px; font-weight: 600; }
+.schedule-close { width: 30px; min-height: 30px; margin: -4px -6px -4px 0; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+.schedule-close .icon { width: 13px; height: 13px; }
+.schedule-dialog select { height: 24px; padding: 1px 6px; background: var(--surface); }
+#schedule-filter { width: min(200px, 100%); margin-top: 16px; color: var(--muted); }
+#schedule-stage { width: 160px; max-width: 100%; }
+@supports (appearance: base-select) {
+  .schedule-dialog select, .schedule-dialog select::picker(select) { appearance: base-select; }
+  .schedule-dialog select { align-items: center; }
+  .schedule-dialog select::picker-icon { color: var(--muted); font-size: 10px; }
+  .schedule-dialog select::picker(select) { margin-top: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); box-shadow: 0 4px 12px #0002; }
+  .schedule-dialog option { padding: 7px 10px; border-radius: 3px; }
+  .schedule-dialog option:checked { background: var(--card); color: var(--accent-ink); }
+  .schedule-dialog option:hover, .schedule-dialog option:focus-visible { background: var(--field); }
+}
+#schedule-rules { min-height: 132px; display: grid; align-content: center; border-bottom: 1px solid var(--line); }
+.schedule-empty { padding: 16px 0; color: var(--muted); text-align: center; }
+.schedule-empty p { margin: 4px 0 0; }
+#schedule-rules ul { list-style: none; display: grid; gap: 6px; max-height: 208px; margin: 0; padding: 8px 0; overflow: auto; }
+#schedule-rules li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 8px; border-radius: 4px; background: var(--field); }
+#schedule-rules li > div { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 12px; }
+#schedule-rules li button { flex: none; }
+.schedule-editor { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+#schedule-toggle { padding-inline: 8px; color: var(--muted); }
+#schedule-form { gap: 10px; margin-top: 10px; }
+.schedule-row, .schedule-field { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.schedule-row { column-gap: 20px; }
+.schedule-time-row { gap: 8px; margin-top: 10px; }
+.schedule-field > :is(label, span:not(.schedule-time)) { color: var(--muted); }
+.schedule-segments { display: inline-flex; gap: 1px; align-items: center; max-width: 100%; padding: 2px; border-radius: 4px; background: var(--card); }
+.schedule-segments button { padding: 0 6px; border: 0; border-radius: 2px; background: transparent; color: var(--muted); line-height: 20px; white-space: nowrap; }
+#schedule-at, #schedule-day { height: 24px; padding-block: 0; background: var(--card); }
+#schedule-at { position: relative; width: 110px; padding-inline: 25px 6px; }
+#schedule-at::-webkit-calendar-picker-indicator { position: absolute; inset-inline-start: 5px; margin: 0; opacity: .7; cursor: pointer; }
+#schedule-form p { margin: -3px 0 0; font-size: 12px; }
+#schedule-error { color: var(--red); }
+.schedule-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.schedule-footer button { min-height: 24px; margin-inline-start: auto; padding-block: 1px; }
+.lane-schedule { width: 26px; min-height: 26px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+.lane-schedule.has-rules { color: var(--accent-ink); background: var(--card); border-color: var(--line); }
+@media (max-width: 560px) {
+  .schedule-dialog { padding: 12px; }
+  #schedule-rules { min-height: 104px; }
+  .schedule-row { column-gap: 12px; }
+  .schedule-time-row { margin-top: 0; }
+}
+@media (pointer: coarse) {
+  .schedule-close, #schedule-toggle, .schedule-dialog select, .schedule-segments button, #schedule-at, #schedule-day, .schedule-footer button, #schedule-rules li button { min-height: 36px; }
+  #schedule-at { width: 120px; }
+  .lane-schedule { min-width: 34px; min-height: 34px; }
+}

@@ -103,5 +103,6 @@ export function packageFiles(accepts: (name: string) => boolean, root: string = 
  * @returns absolute stylesheet paths, `/`-separated on every platform.
  */
 export function packageStylesheets(): string[] {
-  return packageFiles(name => name.endsWith('.css'))
+  const prototype = '/packages/workflow/requirements-pipeline/pipeline-prototype/'
+  return packageFiles(name => name.endsWith('.css')).filter(file => !file.includes(prototype))
 }
