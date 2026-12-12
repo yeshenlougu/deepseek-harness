@@ -25,6 +25,7 @@ The workspace family lets a host product keep an ordered list of named projects 
 | Package | Role | ctx key |
 |---|---|---|
 | [`workspace`](workspace/README.md) | Provides named, ordered projects with the sessions that ran in each directory | `ctx.workspaceRegistry` |
+| [`media-canvas`](media-canvas/README.md) | Connects prompts, images, and video generation on a Workspace canvas | registers media routes and a canvas page |
 
 -----
 

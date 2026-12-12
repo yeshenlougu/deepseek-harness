@@ -25,6 +25,7 @@ workspace 家族让宿主产品持久保存命名且有序的项目列表，并�
 | 包 | 职责 | ctx 键 |
 |---|---|---|
 | [`workspace`](workspace/README.zh.md) | 提供命名且有序的项目，并按目录归组在其中运行的会话 | `ctx.workspaceRegistry` |
+| [`media-canvas`](media-canvas/README.zh.md) | 在工作区连接提示词、图片和视频生成 | 注册媒体路由和画布页面 |
 
 -----
 

@@ -57,6 +57,8 @@
     "packages/client/*/tests/**/*.host.ts"
   ],
   "references": [
+    { "path": "./packages/llm/media-generation/tsconfig.client.json" },
+    { "path": "./packages/workspace/media-canvas/tsconfig.client.json" },
     { "path": "./packages/computer-use/app-cast/tsconfig.client.json" },
     { "path": "./packages/client/ui-action-cards" },
     { "path": "./packages/client/ui-creation-recommendations" },

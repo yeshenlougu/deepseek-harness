@@ -1,0 +1,17 @@
+- id: media-generation
+  config:
+    directory: !!js dshHomePath('profiles', ctx.get('profileContext')?.name ?? 'web', 'media-generation')
+    connections:
+      - id: beeapi
+        version: '1'
+        baseUrl: https://beeapi.dev
+        credential: BEEAPI_API_KEY
+    models:
+      - id: image-main
+        connectionId: beeapi
+        model: gpt-image-2
+        operations: [image.generate, image.edit]
+        formats: [png]
+    defaults:
+      image.generate: image-main
+      image.edit: image-main

@@ -62,6 +62,8 @@
     "scripts/client-bundle-purity.spec.ts"
   ],
   "references": [
+    { "path": "./packages/llm/media-generation/tsconfig.host.json" },
+    { "path": "./packages/workspace/media-canvas/tsconfig.host.json" },
     { "path": "./packages/boot/remote-config" },
     { "path": "./packages/experimental/im-bundle" },
     { "path": "./packages/experimental/im" },

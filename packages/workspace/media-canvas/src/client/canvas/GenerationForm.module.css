@@ -1,0 +1,86 @@
+.form {
+  display: grid;
+  gap: 18px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.setup {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.control,
+.prompt {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+
+.control {
+  min-block-size: 36px;
+  text-overflow: ellipsis;
+}
+
+.prompt {
+  min-block-size: 112px;
+  resize: vertical;
+}
+
+.prompt::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.control:focus-visible,
+.prompt:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 12px;
+}
+
+.submit {
+  inline-size: 100%;
+}
+
+@media (pointer: coarse) {
+  .control,
+  .prompt {
+    min-block-size: 40px;
+    font-size: 16px;
+  }
+
+  .prompt {
+    min-block-size: 112px;
+  }
+}
