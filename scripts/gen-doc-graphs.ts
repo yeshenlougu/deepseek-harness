@@ -312,6 +312,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Streams one panel state per followed Session: Git inspection using Session permissions, the recognized code host and its sign-in, and the bound change requests with polled status.',
   },
   {
+    key: 'requirementsPipeline',
+    pkg: 'requirements-pipeline',
+    title: 'Requirements milestones and role invocations',
+    mode: 'service',
+    note: 'Stores requirements, workflow settings, and role invocation outcomes for the Web profile owner.',
+  },
+  {
     key: 'worktrees',
     pkg: 'experimental-worktree',
     title: 'Git worktree creation',

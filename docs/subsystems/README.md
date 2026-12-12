@@ -22,6 +22,7 @@ One page per subsystem of the DeepSeek Harness: what it is, the data structures 
 | [working-directory.md](working-directory.md) | Session execution directories, durable changes, recovery, and user context |
 | [worktrees.md](worktrees.md) | Experimental Git branch and checkout creation under existing permissions |
 | [exec-host.md](exec-host.md) | Tool functions run in a daemon on another machine, with host handler calls |
+| [requirements-pipeline.md](requirements-pipeline.md) | Optional Web requirements, milestones, and owner-only Remote API |
 | [forge.md](forge.md) | Experimental code host change requests: provider contract, shared status polling, and Session bindings |
 | [persistence.md](persistence.md) | the durability seam: `SessionPersistence`, the JSONL provider, `session/flush`, crash recovery, `SessionHeader` |
 | [settings.md](settings.md) | the user-settings seam: `SettingsNamespace` registration, layered resolution (defaults → composition `base` → user document), owner scopes, hot commits |
