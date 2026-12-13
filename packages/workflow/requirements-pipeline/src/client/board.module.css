@@ -226,7 +226,7 @@
 }
 
 .detailDialog { width: min(100%, 680px); max-height: 100%; }
-.documentDialog { width: min(100%, 960px); max-height: 100%; }
+.documentDialog { width: min(100%, 960px); max-height: 100%; gap: 0; }
 .deleteDialog { max-height: 100%; }
 .reasonDialog { width: min(100%, 520px); max-height: 100%; }
 .operationField { display: grid; gap: 4px; min-width: 0; }
@@ -320,10 +320,44 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-2);
 }
-.detailContent, .deleteContent { min-height: 0; overflow-y: auto; }
-.deleteContent { overflow-wrap: anywhere; }
+.deleteContent { min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
+.detailTitleBar, .detailFooter {
+  display: flex;
+  flex: none;
+  padding-inline: 24px;
+}
+.detailTitleBar {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 22px 12px;
+}
+.detailTitle {
+  min-width: 0;
+  margin: 2px 0;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-base-16);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.detailTitleActions { display: flex; flex: none; gap: 4px; }
+.detailTitleActions .iconButton {
+  width: 28px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+.detailFooter { justify-content: flex-end; padding-block-start: 20px; }
+.detailBody {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-height: 0;
+  padding: 8px 24px 0;
+  overflow-y: auto;
+  font: var(--dsw-font-s-14);
+  overflow-wrap: anywhere;
+}
 .detailBody > [hidden] { display: none; }
-.detailBody { display: grid; align-content: start; gap: 12px; font: var(--dsw-font-s-14); overflow-wrap: anywhere; }
 .detailBody .meta, .detailBody .notice, .detailBody .status, .detailBody .description { margin: 0; }
 .detailBody .detailSection > h3, .detailBody .sectionHeading > h3 {
   margin: 0;

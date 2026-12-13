@@ -3,9 +3,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Button, Checkbox, IconAlarmClockOutlineRegular, IconCheckCircleOutlineRegular, IconDownloadOutlineRegular,
-  IconEllipsisOutlineRegular, IconEyeOffOutlineRegular, IconFlatListOutlineRegular, IconInfoOutlineRegular,
+  IconCloseOutlineRegular, IconEllipsisOutlineRegular, IconEyeOffOutlineRegular, IconFlatListOutlineRegular, IconInfoOutlineRegular,
   IconLayersOutlineRegular, IconNewChatOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
-  IconSearchOutlineRegular, IconWarningTriangleOutlineRegular, Input, MarkdownText, Menu, MenuItemButton, Modal,
+  IconSearchOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular, Input, MarkdownText, Menu, MenuItemButton, Modal,
   ReferenceIconRegular, SegmentedTabs, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
@@ -542,10 +542,23 @@ function RequirementDetail({
   const markdownLabels = useMemo(() => ({
     code: { copyLabel: t('boardDocumentCopyCode'), copiedLabel: t('boardDocumentCopiedCode') }, footnotes: t('boardDocumentFootnotes'),
   }), [t])
-  return <Modal open onClose={close} title={item.title} closeLabel={t('close')} className={boardCss.documentDialog ?? ''}
-    contentClassName={boardCss.detailContent ?? ''} footer={
-      <Button variant="outline" onClick={close}>{t('backToBoard')}</Button>
-    }>
+  const deleteLabel = t('boardDelete')
+  return <Modal open headless onClose={close} title={item.title} className={boardCss.documentDialog ?? ''}>
+    <header className={boardCss.detailTitleBar}>
+      <h2 className={boardCss.detailTitle}>{item.title}</h2>
+      <div className={boardCss.detailTitleActions}>
+        <Tooltip label={deleteBlocked ? t('boardDeleteRunning') : deleteLabel} side="bottom" align="end"
+          delayMs={500} focusDelayMs={500} disabled={confirmingDelete} portal>
+          <Button size="sm" className={boardCss.iconButton} aria-label={deleteLabel} aria-haspopup="dialog"
+            disabled={actionDisabled} onClick={() => { setConfirmingDelete(true) }}>
+            <IconTrashOutlineRegular size={14} />
+          </Button>
+        </Tooltip>
+        <Button size="sm" className={boardCss.iconButton} aria-label={t('close')} onClick={close}>
+          <IconCloseOutlineRegular size={14} />
+        </Button>
+      </div>
+    </header>
     <div className={boardCss.detailBody}>
       <header className={css.detailHeader}>
         <div className={css.detailIdentity}>
@@ -558,15 +571,12 @@ function RequirementDetail({
             {item.autoExcluded && <span className={css.exclusion}>{t('excludedAutomatic')}</span>}
           </div>
         </div>
-        <div className={css.actionRow}>
-          {progress.discussion && <Button variant="primary" size="sm" disabled={busy || readOnly || progress.discussion.disabled}
-            onClick={() => {
-              action(() => openDesignSession(commands, item.id), onClose)
-            }}>{t(progress.discussion.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion')}</Button>}
-          <Button variant="outline" size="sm" aria-haspopup="dialog" disabled={busy || readOnly || deleteBlocked}
-            title={deleteBlocked ? t('boardDeleteRunning') : undefined}
-            onClick={() => { setConfirmingDelete(true) }}>{t('boardDelete')}</Button>
-        </div>
+        {progress.discussion && <div className={css.actionRow}>
+          <Button variant="primary" size="sm" disabled={busy || readOnly || progress.discussion.disabled}
+            onClick={() => { action(() => openDesignSession(commands, item.id), onClose) }}>
+            {t(progress.discussion.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion')}
+          </Button>
+        </div>}
       </header>
       {failure && <p className={css.notice} role="alert">{failure}</p>}
       <SegmentedTabs items={[original, ...documentTabs]} value={activeTab?.value ?? original.value}
@@ -613,11 +623,14 @@ function RequirementDetail({
           readOnly={readOnly} labels={markdownLabels} t={t} />
       </section>)}
       <TransitionHistory item={item} runs={runs} t={t} />
-      {editingRepositories && <EditRepositories item={item} repositories={repositories} commands={commands} t={t}
-        locked={repositoriesLocked} readOnly={readOnly} onClose={() => { setEditingRepositories(false) }} />}
-      {confirmingDelete && <DeleteRequirement title={item.title} active={deleteBlocked} readOnly={readOnly} t={t}
-        remove={remove} onCancel={() => { setConfirmingDelete(false) }} onDeleted={onDeleted} />}
     </div>
+    <footer className={boardCss.detailFooter}>
+      <Button variant="outline" onClick={close}>{t('backToBoard')}</Button>
+    </footer>
+    {editingRepositories && <EditRepositories item={item} repositories={repositories} commands={commands} t={t}
+      locked={repositoriesLocked} readOnly={readOnly} onClose={() => { setEditingRepositories(false) }} />}
+    {confirmingDelete && <DeleteRequirement title={item.title} active={deleteBlocked} readOnly={readOnly} t={t}
+      remove={remove} onCancel={() => { setConfirmingDelete(false) }} onDeleted={onDeleted} />}
   </Modal>
 }
 
