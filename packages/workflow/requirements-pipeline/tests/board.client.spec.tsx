@@ -398,7 +398,7 @@ it('shows a drained stage as inactive while its running invocation finishes', as
   expect(setStageAutomatic).toHaveBeenCalledWith('development', true)
 })
 
-it('starts a real design conversation from the card or detail before repository and criteria setup', async () => {
+it('starts a design session only from the card before repository and criteria setup', async () => {
   const state = initialState()
   state.requirements = [{ id: itemId, title: 'Discuss checkout design', description: 'Compare options', repo: null,
     tasks: [], stage: 'design', visit: 1, block: '', feedback: '', automaticMilestones: [] }]
@@ -413,9 +413,8 @@ it('starts a real design conversation from the card or detail before repository 
   expect(openSession).toHaveBeenLastCalledWith('session-design')
   fireEvent.click(view.getByRole('button', { name: 'Discuss checkout design' }))
   const detail = within(view.getByRole('dialog', { name: 'Discuss checkout design' }))
-  await act(async () => { fireEvent.click(detail.getByRole('button', { name: en.boardStartDiscussion })) })
-  expect(openSession).toHaveBeenCalledTimes(2)
-  expect(view.queryByRole('dialog', { name: 'Discuss checkout design' })).toBeNull()
+  expect(detail.queryByRole('button', { name: en.boardStartDiscussion })).toBeNull()
+  expect(openSession).toHaveBeenCalledTimes(1)
 })
 
 it('edits and previews archived Markdown without discarding the draft on tab changes', async () => {

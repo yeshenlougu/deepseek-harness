@@ -560,24 +560,16 @@ function RequirementDetail({
       </div>
     </header>
     <div className={boardCss.detailBody}>
-      <header className={css.detailHeader}>
-        <div className={css.detailIdentity}>
-          <div className={css.statusLine}>
-            <span>{t(item.stage)}</span>
-            {item.stage !== 'done' && <span className={css.status} data-tone={progress.tone}>{t(progress.statusKey)}</span>}
-          </div>
-          <div className={css.cardMeta}>
-            <span className={css.meta}>{t('priorityValue', { priority: t(priorityOf(item)) })}</span>
-            {item.autoExcluded && <span className={css.exclusion}>{t('excludedAutomatic')}</span>}
-          </div>
+      <div className={css.detailIdentity}>
+        <div className={css.statusLine}>
+          <span>{t(item.stage)}</span>
+          {item.stage !== 'done' && <span className={css.status} data-tone={progress.tone}>{t(progress.statusKey)}</span>}
         </div>
-        {progress.discussion && <div className={css.actionRow}>
-          <Button variant="primary" size="sm" disabled={busy || readOnly || progress.discussion.disabled}
-            onClick={() => { action(() => openDesignSession(commands, item.id), onClose) }}>
-            {t(progress.discussion.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion')}
-          </Button>
-        </div>}
-      </header>
+        <div className={css.cardMeta}>
+          <span className={css.meta}>{t('priorityValue', { priority: t(priorityOf(item)) })}</span>
+          {item.autoExcluded && <span className={css.exclusion}>{t('excludedAutomatic')}</span>}
+        </div>
+      </div>
       {failure && <p className={css.notice} role="alert">{failure}</p>}
       <SegmentedTabs items={[original, ...documentTabs]} value={activeTab?.value ?? original.value}
         label={t('boardDocumentTabs')} className={boardCss.documentTabs} size="sm" onChange={setSelectedDocument} />

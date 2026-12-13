@@ -27,7 +27,7 @@
   border-block-end: 0.5px solid var(--dsw-alias-border-l1);
 }
 
-.pageHeader h1, .detailIdentity h2 { font: var(--dsw-font-l-20); }
+.pageHeader h1 { font: var(--dsw-font-l-20); }
 .page h3, .createForm h3, .page h4 { font: var(--dsw-font-s-strong-14); }
 .tabs { flex: 0 1 auto; max-width: 100%; }
 .page .tabs button { white-space: normal; }
@@ -183,13 +183,13 @@
   padding: 2px 4px 12px 2px;
   overflow: auto;
 }
-.detailHeader, .detailIdentity, .detailSection, .stageFields, .latestResult, .historyBody {
+.detailIdentity, .detailSection, .stageFields, .latestResult, .historyBody {
   display: grid;
   gap: 8px;
   align-content: start;
   min-width: 0;
 }
-.detailHeader > button, .detail > button { justify-self: start; }
+.detail > button { justify-self: start; }
 .detailIdentity { gap: 4px; }
 .statusLine { font: var(--dsw-font-xs-13); color: var(--dsw-alias-label-secondary); }
 .detailSection { padding-block-start: 12px; border-block-start: 0.5px solid var(--dsw-alias-border-l1); }
