@@ -1,6 +1,6 @@
 /** Install a requirements pipeline tarball into the stock Web profile. */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execa } from 'execa'
@@ -19,10 +19,14 @@ const name = '@deepseek-ai/dsh-requirements-pipeline'
 
 it('uses the packed requirements pipeline on the stock Web profile', async (test) => {
   const responseText = 'Design discussion response from the fixture model'
-  const model = await startMockLlmServer({ sequence: ['success', 'success'], successText: responseText })
+  const model = await startMockLlmServer({ sequence: ['success', 'success', 'success'], successText: responseText })
   test.onTestFinished(() => model.close())
   const designTitle = 'Design a requirements workspace'
   const requirementId = randomUUID()
+  const singleId = randomUUID()
+  const primaryId = randomUUID()
+  const relatedId = randomUUID()
+  const singleTitle = 'Design in one checkout'
   const runId = randomUUID()
   await withDefaultWeb(test, async ({ root: directory, url }) => {
     const browser = await chromium.launch()
@@ -91,6 +95,13 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       const conversation = page.locator('[data-conversation-session]').filter({ hasText: responseText }).first()
       const sessionId = await conversation.getAttribute('data-conversation-session')
       expect(sessionId).toBeTruthy()
+      const linked = join(directory, 'home/sessions/.requirements-pipeline/workspaces', `requirement-${requirementId}`)
+      expect(await realpath(join(linked, 'pipeline-primary'))).toBe(await realpath(join(directory, 'pipeline-primary')))
+      expect(await realpath(join(linked, 'pipeline-related'))).toBe(await realpath(join(directory, 'pipeline-related')))
+      const group = page.locator('[data-row-key^="workspace:"]').filter({ hasText: designTitle })
+      await group.waitFor()
+      if (await group.getAttribute('aria-expanded') === 'false') await group.click()
+      await group.locator('xpath=../..').locator(`[data-row-key="session:${sessionId}"]`).waitFor()
       const composer = conversation.locator('[data-composer-input][contenteditable="true"]').last()
       await composer.fill('Keep the requirements editor inline')
       await composer.press('Enter')
@@ -102,6 +113,20 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await page.getByText(responseText, { exact: true }).first().waitFor()
       expect(await conversation.getAttribute('data-conversation-session')).toBe(sessionId)
       expect(model.requests).toHaveLength(2)
+      await sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
+      await page.getByRole('tab', { name: 'Board', exact: true }).click()
+      await page.getByRole('button', { name: singleTitle, exact: true }).click()
+      await page.getByRole('dialog', { name: singleTitle }).getByRole('button', { name: 'Start design discussion' }).click()
+      const singleGroup = page.locator('[data-row-key^="workspace:"]').filter({ hasText: /^pipeline-primary$/u })
+      await singleGroup.waitFor()
+      const readPipeline = async (): Promise<{ global: { runs: { item: string; sessionId: string; status: string }[] } }> =>
+        JSON.parse(await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8'))
+      await expect.poll(async () => (await readPipeline()).global.runs.find(run => run.item === singleId)?.status).toBe('success')
+      const singleSessionId = (await readPipeline()).global.runs.find(run => run.item === singleId)?.sessionId
+      expect(singleSessionId).toBeTruthy()
+      await page.locator(`[data-conversation-session="${singleSessionId}"]`).getByText(responseText, { exact: true }).first().waitFor()
+      if (await singleGroup.getAttribute('aria-expanded') === 'false') await singleGroup.click()
+      await singleGroup.locator('xpath=../..').locator(`[data-row-key="session:${singleSessionId}"]`).waitFor()
       const records = await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')
       expect(records).toContain('# Revised analysis')
       expect(records).toContain('# Initial analysis')
@@ -125,14 +150,25 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
         const storage = join(home, 'storages')
         await mkdir(storage, { recursive: true })
         const state = initialState()
-        const design = { id: requirementId, title: designTitle, description: 'Plan workspace interactions before finalizing', repo: null,
+        const primary = join(directory, 'pipeline-primary')
+        const related = join(directory, 'pipeline-related')
+        for (const checkout of [primary, related]) {
+          await mkdir(checkout)
+          await execa('git', ['init', '--quiet'], { cwd: checkout })
+        }
+        const design = { id: requirementId, title: designTitle, description: 'Plan workspace interactions before finalizing',
+          repo: primaryId, relatedRepos: [relatedId],
           tasks: [], stage: 'design', visit: 2, block: '', feedback: '', automaticMilestones: [] }
         const analysis = { id: runId, sessionId: 'session-initial-analysis', item: requirementId, repo: null, stage: 'analysis',
           visit: 1, trigger: 'run', input: '', started: 0, ended: 1, status: 'success', outcome: 'completed',
           result: '# Initial analysis', retryOf: null, template: 'technical-analysis', version: 1,
           documents: [{ nodeId: 'analysis', name: '', fileName: 'analysis.md' }] }
         await writeFile(join(storage, 'requirements_pipeline.json'), JSON.stringify({
-          unit: { name: 'requirements_pipeline', version: 1 }, global: { ...state, requirements: [design], runs: [analysis] }, tables: {},
+          unit: { name: 'requirements_pipeline', version: 1 },
+          global: { ...state, requirements: [design, { ...design, id: singleId, title: singleTitle, relatedRepos: [] }],
+            repositories: [{ id: primaryId, path: await realpath(primary) }, { id: relatedId, path: await realpath(related) }],
+            runs: [analysis] },
+          tables: {},
         }))
         await writeFile(join(home, 'cordis.patch.yml'), JSON.stringify([
           { id: 'llm-pi-ai', config: { providers: { 'pipeline-fixture': {

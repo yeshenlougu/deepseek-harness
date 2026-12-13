@@ -82,6 +82,8 @@ function register(ctx: Context): void {
       pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
       openSession: async (id: string) => {
         const sessionId = id as SessionId
+        const grouped = await api.groupSession(sessionId)
+        if (!grouped.ok) throw grouped.error
         if (sessions.list.getSnapshot().byId[sessionId] === undefined) await sessions.refresh()
         lifetime.signal.throwIfAborted()
         ctx.uiWorkspace.openSession(sessionId)

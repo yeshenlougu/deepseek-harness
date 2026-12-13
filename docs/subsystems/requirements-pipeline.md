@@ -122,7 +122,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 /** Preview the workspace for a repository selection without reserving it.
  * @param repo - Primary checkout, or null to preview the default workspace.
  * @param relatedRepos - Distinct registered checkouts excluding the primary.
- * @param directoryName - Managed directory segment. If absent, a multi-parent preview returns its root and links without a final path.
+ * @param directoryName - Optional managed directory segment. A preview without a name returns the root and links.
  * @param editing - Requirement whose existing reservation should be ignored. Omit for a new requirement.
  * @param signal - Preview cancellation.
  * @returns The resolved selection and managed links, if any.
@@ -235,6 +235,12 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param markdown - Replacement Markdown, including its original whitespace.
  */
 @Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string, markdown: string): Promise<void>
+
+/** Group an existing pipeline Session using the directory recorded in its header.
+ * @param id - Session linked to a saved invocation in this pipeline.
+ * @param signal - Cancellation while looking up the Session.
+ */
+@Remote async groupSession(id: SessionId, signal: AbortSignal): Promise<void>
 
 /** Open the design Session for this visit or start the design role and return its Session once available.
  * @param id - Requirement in the design stage.

@@ -97,7 +97,8 @@ async function registeredCheckouts(paths: readonly string[], signal: AbortSignal
   return checked
 }
 
-async function directWorkspace(checkouts: Directory[], signal: AbortSignal): Promise<{ kind: 'repository' | 'common-parent'; path: string } | undefined> {
+async function legacyDirectWorkspace(checkouts: Directory[], signal: AbortSignal):
+Promise<{ kind: 'repository' | 'common-parent'; path: string } | undefined> {
   const [first, ...remaining] = checkouts
   if (first === undefined) return undefined
   if (!remaining.length) return { kind: 'repository', path: first.path }
@@ -128,8 +129,8 @@ async function resolvePreview(
   if (!checkouts.length) {
     return { kind: 'default', path: (await directory(config.defaultWorkspace, signal)).path, repositories }
   }
-  const direct = await directWorkspace(checkouts, signal)
-  if (direct !== undefined) return { ...direct, repositories }
+  const [first] = checkouts
+  if (checkouts.length === 1 && first) return { kind: 'repository', path: first.path, repositories }
 
   const { path: analysisRoot } = await directory(config.analysisRoot, signal, true)
   const used = new Set([nameKey(ownerFile)])
@@ -170,7 +171,7 @@ export async function previewAnalysisWorkspace(
 /** Resolve a plan before committing the requirement and reserving its link directory in Host state.
  * @param config - Host-provided directories. Only the root used by this selection is inspected.
  * @param repos - Registered checkouts selected for analysis.
- * @param name - Link directory name. It is required only when the selected checkouts have different parents.
+ * @param name - Link directory name. Required when more than one checkout is selected.
  * @param reservedPaths - Other recorded link workspace paths. The Host must serialize this check with its reservation or commit.
  * @param signal - Cancellation. If omitted, planning runs to completion.
  * @returns A plan with canonical paths. Planning does not create or reserve filesystem entries.
@@ -183,6 +184,22 @@ export async function planAnalysisWorkspace(
   if (preview.kind !== 'symlink') return preview
   requireCondition(preview.path !== null, 'invalid', 'Enter an analysis workspace directory name.')
   return { ...preview, path: preview.path }
+}
+
+/** Prepare a stable requirement workspace when no initial analysis reserved a compatible one.
+ * @param config - Host-provided workspace roots.
+ * @param repos - Registered checkouts available to the role.
+ * @param id - Requirement that owns a multi-repository link directory.
+ * @param signal - Invocation cancellation.
+ * @returns The canonical working directory.
+ */
+export async function prepareRoleWorkspace(
+  config: Roots, repos: readonly Repository[], id: RequirementId, signal: AbortSignal,
+): Promise<string> {
+  const preview = await resolvePreview(config, repos, undefined, [], signal)
+  if (preview.kind !== 'symlink') return preview.path
+  const path = join(preview.analysisRoot, `requirement-${id}`)
+  return prepareLinks({ ...preview, path }, id, signal)
 }
 
 async function confirmDirectory(expected: Directory): Promise<void> {
@@ -291,9 +308,9 @@ export async function prepareAnalysisWorkspace(
 ): Promise<string> {
   signal.throwIfAborted()
   const checkouts = await registeredCheckouts(plan.repositories, signal)
-  const direct = await directWorkspace(checkouts, signal)
   if (plan.kind === 'symlink') {
-    requireCondition(checkouts.length > 1 && direct === undefined, 'workspace', `The checkout layout for ${plan.path} has changed. Restore the registered checkouts before retrying.`)
+    requireCondition(checkouts.length > 1, 'workspace',
+      `The checkout layout for ${plan.path} has changed. Restore the registered checkouts before retrying.`)
     return prepareLinks(plan, requirementId, signal)
   }
   if (plan.kind === 'default' && !checkouts.length) {
@@ -301,6 +318,7 @@ export async function prepareAnalysisWorkspace(
     requireCondition(verified.path === plan.path, 'workspace', `The default workspace ${plan.path} changed. Restore its original location before retrying.`)
     return verified.path
   }
+  const direct = await legacyDirectWorkspace(checkouts, signal)
   requireCondition(direct?.kind === plan.kind && direct.path === plan.path, 'workspace', `The analysis workspace ${plan.path} changed. Restore its original location before retrying.`)
   return direct.path
 }

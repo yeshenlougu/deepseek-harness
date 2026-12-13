@@ -113,7 +113,7 @@ function hasCapacity(state: PipelineState, stage: Stage): boolean {
 
 function associatedRepositories(item: Requirement): RepositoryId[] {
   if (item.repo === null) return []
-  return item.stage === 'analysis' ? [item.repo, ...item.relatedRepos ?? []] : [item.repo]
+  return item.stage === 'analysis' || item.stage === 'design' ? [item.repo, ...item.relatedRepos ?? []] : [item.repo]
 }
 
 function retryTarget(state: PipelineState, item: Requirement, trigger: Trigger, retryOf: RunId): Run {

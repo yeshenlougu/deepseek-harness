@@ -67,7 +67,7 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   const latest = runs.findLast(run => run.visit === item.visit)
   const active = runs.some(run => run.status === 'running')
   const occupied = item.repo !== null && (busyRepositories.has(item.repo)
-    || (item.stage === 'analysis' && item.relatedRepos?.some(repo => busyRepositories.has(repo))))
+    || ((item.stage === 'analysis' || item.stage === 'design') && item.relatedRepos?.some(repo => busyRepositories.has(repo))))
   const roleStage = milestoneRole(state.workflowDiagram, item.stage)
   const role = roleStage === undefined ? undefined : state.roles[roleStage]
   const analysis = item.stage === 'analysis' ? item.analysis : undefined
@@ -199,7 +199,7 @@ function useAnalysisWorkspace(
   const base = useWorkspacePreview(commands.previewAnalysis, selection, enabled, undefined, editing)
   const needsName = base.value?.kind === 'symlink'
   const named = useWorkspacePreview(commands.previewAnalysis, selection, needsName && directoryName !== '', directoryName, editing)
-  return { base, named, needsName, ready: !enabled || (needsName ? !!named.value?.path : !!base.value?.path) }
+  return { base, named, needsName, ready: !enabled || (needsName && directoryName !== '' ? !!named.value?.path : base.value !== undefined) }
 }
 
 function WorkspaceTarget({ workspace, t }: { workspace: AnalysisWorkspacePreview; t: T }) {
@@ -229,7 +229,7 @@ function AnalysisWorkspaceFields({ workspace, directoryName, setDirectoryName, t
       {target && <WorkspaceTarget workspace={target} t={t} />}
       {needsName && base.value?.kind === 'symlink' && <>
         {target?.path === null && <p className={css.meta}>{t('boardWorkspaceRoot', { path: base.value.analysisRoot })}</p>}
-        <label>{t('boardWorkspaceDirectory')}<Input value={directoryName} required maxLength={80}
+        <label>{t('boardWorkspaceDirectory')}<Input value={directoryName} maxLength={80}
           aria-invalid={named.error !== undefined} aria-describedby={named.error ? `${id}-error` : undefined}
           onChange={(event) => { setDirectoryName(event.currentTarget.value) }} /></label>
       </>}
@@ -293,7 +293,7 @@ function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose
       action(() => commands.createWithAnalysis({
         title: field(data, 'title'), description: field(data, 'description'), repo: selection.primary,
         relatedRepos: selection.related, tasks: criteria, priority,
-        ...(flow.analysis && workspace.needsName ? { directoryName } : {}),
+        ...(flow.analysis && workspace.needsName && directoryName !== '' ? { directoryName } : {}),
       }), onCreated)
     }) }}>
       <fieldset className={css.formFields} disabled={busy || readOnly}>
@@ -376,7 +376,7 @@ function EditRepositories({ item, repositories, commands, t, locked, readOnly, o
     <form className={css.createForm} id={formId} onSubmit={(event) => {
       event.preventDefault()
       if (!disabled && changed && workspace.ready) action(() => commands.setRepositories(
-        item.id, selection.primary, selection.related, changingPlan && workspace.needsName ? directoryName : undefined,
+        item.id, selection.primary, selection.related, changingPlan && workspace.needsName ? directoryName || undefined : undefined,
       ), onClose)
     }}>
       <fieldset className={css.formFields} disabled={busy || disabled}>

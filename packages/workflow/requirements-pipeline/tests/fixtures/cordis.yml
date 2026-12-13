@@ -7,6 +7,10 @@
 - name: '../../../../storage/storage-json/lib/index.js'
   config:
     root: !!js process.env.DSH_PIPELINE_TEST_STORAGE
+- name: '../../../../storage/storage-domain/lib/index.js'
+  config:
+    backend: json
+- name: '../../../../workspace/workspace/lib/index.js'
 - name: '../../../../llm/llm/lib/index.js'
 - name: '../../../../core/session-store/lib/index.js'
 - name: '../../../../session/session-persistence-jsonl/lib/index.js'

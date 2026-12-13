@@ -14,6 +14,8 @@
     { "path": "../../storage/storage" },
     { "path": "../../typert/protocol" },
     { "path": "../../util/brand" },
-    { "path": "../../util/error" }
+    { "path": "../../util/error" },
+    { "path": "../../util/home-paths" },
+    { "path": "../../workspace/workspace" }
   ]
 }

@@ -56,13 +56,12 @@ function refusal(reason: 'workspace' | 'invalid' | 'running') {
 
 afterEach(cleanup)
 
-it('previews all four Host workspace types and keeps the directory draft when hidden or rejected', async () => {
+it('previews single and linked checkouts and keeps the directory draft when hidden or rejected', async () => {
   const state = { ...initialState(), repositories }
   delete state.defaults
   const previewAnalysis = vi.fn<Commands['previewAnalysis']>(async (repo: RepositoryId | null, related: RepositoryId[], directoryName?: string) => {
     if (repo === null) return previewDefault
     if (!related.length) return { ok: true, value: { kind: 'repository', path: '/canonical/product' } }
-    if (!related.includes(repoC)) return { ok: true, value: { kind: 'common-parent', path: '/canonical' } }
     if (directoryName === 'taken') return refusal('workspace')
     return { ok: true, value: { kind: 'symlink', path: directoryName ? `${analysisRoot}/${directoryName}` : null,
       analysisRoot, links: [{ name: 'worker', target: '/canonical/worker' }] } }
@@ -78,22 +77,19 @@ it('previews all four Host workspace types and keeps the directory draft when hi
   expect(await dialog.findByText('/canonical/product')).toBeTruthy()
   expect(dialog.getByText(en.boardWorkspaceRepository)).toBeTruthy()
   fireEvent.click(dialog.getByRole('checkbox', { name: repositories[1]!.path }))
-  expect(await dialog.findByText('/canonical')).toBeTruthy()
-  expect(dialog.getByText(en.boardWorkspaceCommonParent)).toBeTruthy()
-  expect(dialog.queryByLabelText(en.boardWorkspaceDirectory)).toBeNull()
+  expect(await dialog.findByLabelText(en.boardWorkspaceDirectory)).toBeTruthy()
   fireEvent.click(dialog.getByRole('checkbox', { name: repositories[2]!.path }))
   const directory = await dialog.findByLabelText(en.boardWorkspaceDirectory)
   expect(dialog.getByText(en.boardWorkspaceSymlink)).toBeTruthy()
   expect(dialog.getByText('worker → /canonical/worker')).toBeTruthy()
-  expect(dialog.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', true)
+  expect(dialog.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', false)
   fireEvent.change(directory, { target: { value: 'taken' } })
   expect((await dialog.findByRole('alert')).textContent).toContain(en.boardWorkspaceFailed)
   expect(dialog.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', true)
   fireEvent.change(directory, { target: { value: 'preview' } })
   expect(await dialog.findByText(`${analysisRoot}/preview`)).toBeTruthy()
   fireEvent.click(dialog.getByRole('checkbox', { name: repositories[2]!.path }))
-  expect(await dialog.findByText('/canonical')).toBeTruthy()
-  expect(dialog.queryByLabelText(en.boardWorkspaceDirectory)).toBeNull()
+  expect(await dialog.findByText(`${analysisRoot}/preview`)).toBeTruthy()
   fireEvent.click(dialog.getByRole('checkbox', { name: repositories[2]!.path }))
   expect(await dialog.findByLabelText(en.boardWorkspaceDirectory)).toHaveProperty('value', 'preview')
   expect(await dialog.findByText(`${analysisRoot}/preview`)).toBeTruthy()

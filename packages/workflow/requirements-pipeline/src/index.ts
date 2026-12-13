@@ -3,11 +3,15 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { KvUnit } from '@deepseek-ai/dsh-storage'
+import type {} from '@deepseek-ai/dsh-workspace'
 import { z } from 'zod'
-import { isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, previewAnalysisWorkspace } from './analysis-workspace.ts'
+import {
+  isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, prepareRoleWorkspace, previewAnalysisWorkspace,
+} from './analysis-workspace.ts'
 import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
 import { executeRole } from './execute.ts'
 import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
@@ -79,6 +83,7 @@ type Invocation = {
   run: Run
   prompt: string
   repository: Repository | null
+  repositories: Repository[]
   history: Run[]
   documents: ArchivedDocument[]
 }
@@ -91,15 +96,17 @@ function reserveInvocation(
   const history = state.runs.filter(run => run.item === item.id)
   const documents = archivedDocuments(item, history, state.workflowDiagram)
     .filter(doc => history.some(run => run.id === doc.runId && run.documentEdits?.some(edit => edit.nodeId === doc.nodeId)))
-  return { item, ...reserved, repository: repo === null ? null : repositoryAt(state, repo), history, documents }
+  const repository = repo === null ? null : repositoryAt(state, repo)
+  const repositories = reserved.run.repositories?.map(id => repositoryAt(state, id)) ?? (repository === null ? [] : [repository])
+  return { item, ...reserved, repository, repositories, history, documents }
 }
 
 const absoluteDirectory = z.string().max(4_096).refine(isAbsolute, 'Enter an absolute Host directory.')
-/** Absolute Host directories used when preparing the first technical analysis. */
+/** Absolute Host directories used for pipeline Session workspaces. */
 interface Config {
   /** Workspace for analysis without repository associations. */
   defaultWorkspace?: string | undefined
-  /** Parent for managed workspaces spanning multiple repository parents. */
+  /** Parent for managed multi-repository workspaces. Defaults to `$DSH_HOME/sessions/.requirements-pipeline/workspaces`. */
   analysisRoot?: string | undefined
 }
 
@@ -445,11 +452,17 @@ export default class RequirementsPipeline extends TypertRemoteService {
     const needed = count === 0 && defaultWorkspace === undefined ? 'workspace'
       : count > 1 && analysisRoot === undefined ? 'analysis' : undefined
     if (needed === undefined) return { defaultWorkspace: defaultWorkspace ?? '', analysisRoot: analysisRoot ?? '' }
-    requireCondition(this.profileDirectory, 'workspace', 'Set the analysis workspace directories in the Host configuration.')
     try {
+      if (needed === 'analysis') {
+        const root = await realpath(resolveDshHome())
+        const sessions = await privateDirectory(root, 'sessions')
+        const pipeline = await privateDirectory(sessions, '.requirements-pipeline')
+        return { defaultWorkspace: defaultWorkspace ?? '', analysisRoot: await privateDirectory(pipeline, 'workspaces') }
+      }
+      requireCondition(this.profileDirectory, 'workspace', 'Set the default workspace directory in the Host configuration.')
       const root = await privateDirectory(await realpath(this.profileDirectory), '.requirements-pipeline')
       const directory = await privateDirectory(root, needed)
-      return { defaultWorkspace: defaultWorkspace ?? (needed === 'workspace' ? directory : ''), analysisRoot: analysisRoot ?? (needed === 'analysis' ? directory : '') }
+      return { defaultWorkspace: directory, analysisRoot: analysisRoot ?? '' }
     } catch (cause) {
       if (cause instanceof PipelineError) throw cause
       throw new PipelineError('workspace', 'Check the profile directory permissions or configure an absolute analysis workspace directory.', { cause })
@@ -461,14 +474,15 @@ export default class RequirementsPipeline extends TypertRemoteService {
   ): Promise<InitialAnalysis> {
     const repositories = selectedRepositories(state, item)
     const roots = await this.analysisDirectories(repositories.length)
-    const workspace = await planAnalysisWorkspace(roots, repositories, directoryName, analysisReservations(state, item.id), signal)
-    return { workspace, status: 'queued', ...(workspace.kind === 'symlink' && directoryName !== undefined ? { directoryName } : {}) }
+    const name = repositories.length > 1 ? directoryName ?? `requirement-${item.id}` : undefined
+    const workspace = await planAnalysisWorkspace(roots, repositories, name, analysisReservations(state, item.id), signal)
+    return { workspace, status: 'queued', ...(workspace.kind === 'symlink' && name !== undefined ? { directoryName: name } : {}) }
   }
 
   /** Preview the workspace for a repository selection without reserving it.
    * @param repo - Primary checkout, or null to preview the default workspace.
    * @param relatedRepos - Distinct registered checkouts excluding the primary.
-   * @param directoryName - Managed directory segment. If absent, a multi-parent preview returns its root and links without a final path.
+   * @param directoryName - Optional managed directory segment. A preview without a name returns the root and links.
    * @param editing - Requirement whose existing reservation should be ignored. Omit for a new requirement.
    * @param signal - Preview cancellation.
    * @returns The resolved selection and managed links, if any.
@@ -717,6 +731,37 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
+  private async attachWorkspace(session: SessionId, cwd: string, title?: string): Promise<void> {
+    const registry = this.ctx.get('workspaceRegistry')
+    if (!registry) return
+    try {
+      const workspace = await registry.create(cwd, title)
+      await workspace.attachSession(session)
+    } catch (cause) {
+      throw new PipelineError('workspace', `Could not group the Session under ${cwd}. Check that the directory is accessible.`, { cause })
+    }
+  }
+
+  /** Group an existing pipeline Session using the directory recorded in its header.
+   * @param id - Session linked to a saved invocation in this pipeline.
+   * @param signal - Cancellation while looking up the Session.
+   */
+  @Remote async groupSession(id: SessionId, signal: AbortSignal): Promise<void> {
+    return this.owner(async () => {
+      await this.available()
+      const run = this.state.runs.find(entry => entry.sessionId === id)
+      requireCondition(run, 'missing', 'The pipeline Session could not be found.')
+      if (!this.ctx.get('workspaceRegistry')) return
+      const stored = await this.ctx.get('sessionPersistence')?.stat(id, { signal })
+      const cwd = stored?.header.cwd
+      requireCondition(cwd, 'workspace', 'The Session working directory could not be found.')
+      const item = this.state.requirements.find(entry => entry.id === run.item)
+      const primary = this.state.repositories.find(repo => repo.id === run.repo)
+      signal.throwIfAborted()
+      await this.attachWorkspace(id, cwd, run.repositories && cwd !== primary?.path ? item?.title : undefined)
+    })
+  }
+
   /** Open the design Session for this visit or start the design role and return its Session once available.
    * @param id - Requirement in the design stage.
    * @returns The Session ID to open in the workspace.
@@ -782,11 +827,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
   private async verifyAnalysisRoot({ workspace }: InitialAnalysis): Promise<void> {
     if (workspace.kind !== 'default' && workspace.kind !== 'symlink') return
-    const roots = await this.analysisDirectories(workspace.repositories.length)
-    const configured = workspace.kind === 'default' ? roots.defaultWorkspace : roots.analysisRoot
     const expected = workspace.kind === 'symlink' ? workspace.analysisRoot : workspace.path
     const message = `Restore the configured analysis directory ${expected} before retrying.`
     try {
+      const legacyRoot = workspace.kind === 'symlink' && this.config.analysisRoot === undefined && this.profileDirectory
+        ? join(await realpath(this.profileDirectory), '.requirements-pipeline', 'analysis') : undefined
+      const roots = expected === legacyRoot ? undefined : await this.analysisDirectories(workspace.repositories.length)
+      const configured = roots === undefined ? expected : workspace.kind === 'default' ? roots.defaultWorkspace : roots.analysisRoot
       requireCondition(await realpath(configured) === expected, 'workspace', message)
     } catch (cause) {
       if (cause instanceof PipelineError) throw cause
@@ -794,7 +841,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
     }
   }
 
-  private async complete({ repository, item, run, prompt, history, documents }: Invocation, started?: () => void): Promise<void> {
+  private async complete(invocation: Invocation, started?: () => void): Promise<void> {
+    const { repository, repositories, item, run, prompt, history, documents } = invocation
     const analysis = run.initialAnalysis ? item.analysis : undefined
     const signal = this.lifetime.signal
     let failure: InitialAnalysis['failure']
@@ -814,11 +862,19 @@ export default class RequirementsPipeline extends TypertRemoteService {
           current.status = 'running'
           current.sessionAvailable = true
         }) }
-      } else if (run.stage === 'design' && run.trigger === 'chat' && repository === null) {
-        const workspace = await planAnalysisWorkspace(await this.analysisDirectories(0), [], undefined, [], signal)
-        prepared = { cwd: workspace.path }
+      } else if (repositories.length > 1 || repository === null) {
+        failure = 'workspace'
+        const roots = await this.analysisDirectories(repositories.length)
+        const saved = item.analysis?.workspace
+        const cwd = saved?.kind === 'symlink' && repositories.length === saved.repositories.length
+          && repositories.every(repo => saved.repositories.includes(repo.path)) && saved.analysisRoot === await realpath(roots.analysisRoot)
+          ? await prepareAnalysisWorkspace(saved, item.id, signal)
+          : await prepareRoleWorkspace(roots, repositories, item.id, signal)
+        prepared = { cwd }
+        failure = 'execution'
       }
-      result = await executeRole(this.ctx, repository, item, run, prompt, history, signal, prepared, started, documents)
+      result = await executeRole(this.ctx, repository, item, run, prompt, history, signal, prepared, started, documents,
+        (id, cwd) => this.attachWorkspace(id, cwd, repositories.length > 1 && cwd !== repository?.path ? item.title : undefined))
       if (result.status !== 'failed') failure = undefined
     } catch (error) {
       if (signal.aborted) {

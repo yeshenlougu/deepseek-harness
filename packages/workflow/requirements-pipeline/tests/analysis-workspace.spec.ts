@@ -30,13 +30,11 @@ async function checkout(root: string, ...segments: string[]): Promise<Repository
   return { id: randomUUID() as RepositoryId, path: await realpath(path) }
 }
 
-it('uses existing default, checkout, and immediate common parent directories', async (context) => {
+it('uses the default directory or the selected checkout root', async (context) => {
   const { root, config } = await fixture(context)
   const first = await checkout(root, 'projects', 'α')
-  const second = await checkout(root, 'projects', 'β')
-  const shared = dirname(first.path)
   for (const [repos, kind, path] of [
-    [[], 'default', config.defaultWorkspace], [[first], 'repository', first.path], [[second, first], 'common-parent', shared],
+    [[], 'default', config.defaultWorkspace], [[first], 'repository', first.path],
   ] as const) {
     const preview = await previewAnalysisWorkspace(config, repos, '../unused')
     expect(preview).toEqual({ kind, path })
@@ -46,19 +44,21 @@ it('uses existing default, checkout, and immediate common parent directories', a
   }
   expect(await readdir(config.defaultWorkspace)).toEqual([])
   expect(await readdir(config.analysisRoot)).toEqual([])
-  expect((await readdir(shared)).sort()).toEqual(['α', 'β'])
 })
 
-it('uses the filesystem identity of immediate parents when their spelling differs', async (context) => {
+it('links sibling repositories in a managed workspace and still opens a saved common-parent plan', async (context) => {
   const { root, config } = await fixture(context)
-  const first = await checkout(root, 'Parent', 'Alpha')
-  const second = await checkout(root, 'parent', 'Beta')
-  const firstParent = await lstat(dirname(first.path), { bigint: true })
-  const secondParent = await lstat(dirname(second.path), { bigint: true })
-  const shareParent = firstParent.dev === secondParent.dev && firstParent.ino === secondParent.ino
+  const first = await checkout(root, 'projects', 'Alpha')
+  const second = await checkout(root, 'projects', 'Beta')
+  const repositories = [first.path, second.path]
+  const id = requirementId()
   const plan = await planAnalysisWorkspace(config, [first, second], 'plan')
-  expect(plan.kind).toBe(shareParent ? 'common-parent' : 'symlink')
-  if (shareParent) expect(plan.path).toBe(await realpath(dirname(first.path)))
+  expect(plan).toMatchObject({ kind: 'symlink', path: join(config.analysisRoot, 'plan'), repositories })
+  await expect(prepareAnalysisWorkspace(plan, id, signal)).resolves.toBe(plan.path)
+  expect(await realpath(join(plan.path, 'Alpha'))).toBe(first.path)
+  expect(await realpath(join(plan.path, 'Beta'))).toBe(second.path)
+  const legacy = { kind: 'common-parent', path: dirname(first.path), repositories } as const
+  await expect(prepareAnalysisWorkspace({ ...legacy, repositories }, id, signal)).resolves.toBe(legacy.path)
 })
 
 it('previews links in the canonical analysis root before a directory name is entered', async (context) => {

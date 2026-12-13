@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,7 +52,7 @@ try {
   const checkout = join(workspace, 'checkout')
   process.env.DSH_PIPELINE_TEST_DEFAULT_WORKSPACE = checkout
   process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT = join(workspace, 'analysis')
-  await mkdir(process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT)
+  await mkdir(process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT, { mode: 0o700 })
   await mkdir(checkout)
   execFileSync('git', ['init', '--initial-branch=main'], { cwd: checkout, stdio: 'pipe', timeout: 10_000 })
   const dirtyFile = join(checkout, 'local.txt')
@@ -199,6 +199,19 @@ try {
     const designSession = await rpc('openDesignDiscussion', { id })
     const discussion = await waitForRun('design', 2, id, 'success', null, 'chat')
     assert.equal(discussion.record.sessionId, designSession)
+    const expectedWorkspace = join(process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT, `requirement-${id}`)
+    const storedDesign = await ctx.sessionPersistence.stat(designSession)
+    assert.equal(storedDesign.header.cwd, expectedWorkspace)
+    assert.equal(await realpath(join(expectedWorkspace, 'checkout')), checkout)
+    assert.equal(await realpath(join(expectedWorkspace, 'related-checkout')), relatedCheckout)
+    const group = await ctx.workspaceRegistry.resolveByPath(expectedWorkspace)
+    assert.equal(group.title, 'Prepared requirement')
+    assert.ok(group.sessionIds.includes(designSession))
+    assert.ok(group.sessionIds.includes(analysis.record.sessionId))
+    await group.detachSession(analysis.record.sessionId)
+    assert.ok(!group.sessionIds.includes(analysis.record.sessionId))
+    await rpc('groupSession', { id: analysis.record.sessionId })
+    assert.ok(group.sessionIds.includes(analysis.record.sessionId))
     assert.equal(await rpc('openDesignDiscussion', { id }), designSession)
     assert.ok(adapter.prompts.at(-1).includes('# Owner edited the analysis.'))
     await invoke(id, 'finalize')
@@ -244,7 +257,8 @@ try {
     ])
 
     for (const { id: template, versions: [{ prompt }] } of factory.templates) {
-      const instruction = template === 'design-chat' ? '围绕已有需求和前序结果讨论设计' : '在需求的主仓库中工作。'
+      const instruction = template === 'design-chat' ? '围绕已有需求和前序结果讨论设计'
+        : ['technical-analysis', 'design-finalize'].includes(template) ? '在多仓库工作区中核对所链接的仓库。' : '在需求的主仓库中工作。'
       assert.ok(adapter.prompts.some(message => message.startsWith(`${prompt}\n\n${instruction}`)
         && message.includes('"title": "Prepared requirement"') && message.includes('Local changes remain untouched.')), template)
     }
