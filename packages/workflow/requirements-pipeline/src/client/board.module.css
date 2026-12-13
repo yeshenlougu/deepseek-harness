@@ -169,6 +169,9 @@
 .remaining { gap: 6px; justify-content: space-between; padding-inline: 8px; }
 
 .requirementCard {
+  --card-action-size: 28px;
+  --card-action-gap: 2px;
+  --card-actions-width: var(--card-action-size);
   position: relative;
   min-width: 0;
   border-inline-start: 3px solid var(--pipeline-phase);
@@ -177,6 +180,7 @@
 }
 .requirementCard[data-excluded='true'] { border-inline-start-color: var(--dsw-alias-border-l3); }
 .requirementCard[data-selected='true'] { background: var(--dsw-alias-state-business-tertiary); }
+.requirementCard[data-discussion='true'] { --card-actions-width: calc(2 * var(--card-action-size) + var(--card-action-gap)); }
 .item {
   display: grid;
   align-content: start;
@@ -194,7 +198,14 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.itemHeading { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4px 7px; padding-inline-end: 22px; min-height: 24px; }
+.itemHeading {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  padding-inline-end: var(--card-actions-width);
+  min-height: calc(var(--card-action-size) - 4px);
+}
 .itemTitle { font: var(--dsw-font-xs-strong-13); }
 .tag { padding: 1px 5px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xxs-12); }
 .tag[data-tone='warn'] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-state-warn-tertiary); }
@@ -203,9 +214,15 @@
 .cardMeta [data-priority='high'] { color: var(--dsw-alias-label-primary); }
 .itemSummary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--dsw-alias-label-secondary); }
 .cardHint { color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xxs-12); }
-.cardDiscussion { padding: 2px 9px 8px; }
-.requirementMenu { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; }
-.iconButton, .laneSchedule { width: 28px; padding: 0; }
+.cardActions {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  display: flex;
+  gap: var(--card-action-gap);
+}
+.cardActions .iconButton { width: var(--card-action-size); height: var(--card-action-size); padding: 0; }
+.laneSchedule { width: 28px; padding: 0; }
 .laneSchedule[data-scheduled='true'] {
   color: var(--dsw-alias-state-business-primary);
   background: var(--dsw-alias-state-business-tertiary);
@@ -355,6 +372,5 @@
   .toolbar button, .phasePill, .select, .search { min-height: 36px; }
   .select, .search input { font-size: 16px; }
   .laneSchedule { width: 36px; min-height: 36px; }
-  .requirementMenu .iconButton { width: 44px; height: 44px; }
-  .itemHeading { padding-inline-end: 42px; }
+  .requirementCard { --card-action-size: 44px; }
 }

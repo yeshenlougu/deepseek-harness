@@ -4,9 +4,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import {
   Button, Checkbox, IconAlarmClockOutlineRegular, IconCheckCircleOutlineRegular, IconDownloadOutlineRegular,
   IconEllipsisOutlineRegular, IconEyeOffOutlineRegular, IconFlatListOutlineRegular, IconInfoOutlineRegular,
-  IconLayersOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
+  IconLayersOutlineRegular, IconNewChatOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
   IconSearchOutlineRegular, IconWarningTriangleOutlineRegular, Input, MarkdownText, Menu, MenuItemButton, Modal,
-  SegmentedTabs, Switch, Tooltip,
+  ReferenceIconRegular, SegmentedTabs, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { canEditRepositories, defaultPipelineDefaults } from '../milestones.ts'
@@ -669,6 +669,8 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
   const stageDisabled = disabled || active
   const priority = priorityOf(item)
   const label = t('cardActions', { title: item.title })
+  const discussion = multi ? undefined : progress.discussion
+  const discussionLabel = t(discussion?.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion')
   const select = (command: () => void) => {
     setMenu(undefined)
     command()
@@ -679,7 +681,8 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
   }
   const canChangeStage = item.stage !== 'done' && !item.block
   const canSendBack = canChangeStage && (item.stage === 'audit' || item.stage === 'acceptance')
-  return <li className={boardCss.requirementCard} data-excluded={!!item.autoExcluded} data-selected={multi && selected}>
+  return <li className={boardCss.requirementCard} data-excluded={!!item.autoExcluded}
+    data-selected={multi && selected} data-discussion={discussion !== undefined}>
     <button ref={card} className={boardCss.item} type="button" aria-pressed={multi ? selected : undefined}
       aria-label={multi ? t('boardSelectItem', { title: item.title }) : item.title} aria-haspopup={multi ? undefined : 'dialog'}
       onClick={(event) => { if (multi) onToggle(); else onOpen(event.currentTarget) }}
@@ -704,12 +707,13 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
       <span className={boardCss.itemSummary}>{item.description || t('boardNoDescription')}</span>
       {progress.hint && <span className={boardCss.cardHint}>{t(progress.hint)}</span>}
     </button>
-    {!multi && progress.discussion && <div className={boardCss.cardDiscussion}>
-      <Button variant="outline" size="sm" disabled={disabled || progress.discussion.disabled} onClick={() => {
-        action(() => openDesignSession(commands, item.id))
-      }}>{t(progress.discussion.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion')}</Button>
-    </div>}
-    <div className={boardCss.requirementMenu}>
+    <div className={boardCss.cardActions}>
+      {discussion && <Tooltip label={discussionLabel} side="bottom" delayMs={500} focusDelayMs={500} portal>
+        <Button size="sm" className={boardCss.iconButton} aria-label={discussionLabel} disabled={disabled || discussion.disabled}
+          onClick={() => { action(() => openDesignSession(commands, item.id)) }}>
+          {discussion.existing ? <ReferenceIconRegular kind="session" size={16} /> : <IconNewChatOutlineRegular size={16} />}
+        </Button>
+      </Tooltip>}
       <Menu open={menu !== undefined} onClose={() => { setMenu(undefined) }} align={menu === 'button' ? 'end' : 'start'}
         anchorPoint={typeof menu === 'object' ? menu : undefined} returnFocus={menuFocus} portal autoFocus
         anchor={<Tooltip label={label} side="bottom" delayMs={500} focusDelayMs={500} disabled={menu !== undefined} portal>
