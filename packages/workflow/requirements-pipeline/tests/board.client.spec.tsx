@@ -433,7 +433,8 @@ it('edits and previews archived Markdown without discarding the draft on tab cha
     result: 'Discussion draft', documents: [] }]
   let content = '## Analysis evidence'
   const readDocument: Commands['readDocument'] = async () => ({ ok: true, value: content })
-  const saveDocument = vi.fn<Commands['saveDocument']>(async (_item, _node, _run, _expected, markdown) => {
+  const saveDocument = vi.fn<Commands['saveDocument']>().mockImplementation(async (...args: Parameters<Commands['saveDocument']>) => {
+    const markdown = args[4]
     content = markdown
     return { ok: true, value: undefined }
   })
