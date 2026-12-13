@@ -58,7 +58,7 @@ The Host owns workflow decisions and commits to profile storage. The Web Client 
 
 #### What the model sees
 
-Initial technical analysis runs in the prepared workspace and includes its path, repository list, and selected primary repository in the Session prompt. Design discussions use the primary checkout or the profile's default workspace if a checkout has yet to be selected. Other invocations use the primary checkout. Invocations use the profile's selected model and agent preset. The Session receives the bound prompt, execution instructions, the requirement, recent successful results, and owner-edited archives. Design finalization also reads recent messages from the current design conversation.
+Initial technical analysis runs in the prepared workspace and includes its path, repository list, and selected primary repository in the Session prompt. Design discussions use the primary checkout or the profile's default workspace if a checkout has yet to be selected. Other invocations use the primary checkout. Invocations use the profile's selected model and agent preset. The Session receives the bound prompt, execution instructions, the requirement, recent successful results, and owner-edited archives in `editedDocuments`. Design finalization also receives recent messages from the current visit in `designDiscussion`.
 
 #### Token effect
 
