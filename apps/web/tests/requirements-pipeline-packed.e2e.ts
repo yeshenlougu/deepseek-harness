@@ -81,7 +81,15 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       const designCard = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: designTitle, exact: true }) })
       const startDiscussion = designCard.getByRole('button', { name: 'Start design discussion', exact: true })
       const cardMenu = designCard.getByRole('button', { name: `Actions for ${designTitle}`, exact: true })
+      const checkCardActions = async () => {
+        expect(await cardMenu.evaluate((button) => {
+          const card = button.closest('li')?.getBoundingClientRect()
+          const menu = button.getBoundingClientRect()
+          return card && { end: Math.round(card.right - menu.right), bottom: Math.round(card.bottom - menu.bottom) }
+        })).toEqual({ end: 4, bottom: 4 })
+      }
       expect(await startDiscussion.textContent()).toBe('')
+      await checkCardActions()
       await startDiscussion.hover()
       const discussionTip = page.getByRole('tooltip').filter({ hasText: /^Start design discussion$/u })
       await discussionTip.waitFor()
@@ -123,6 +131,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       const reopen = designCard.getByRole('button', { name: 'Open design conversation', exact: true })
       await designCard.getByRole('button', { name: designTitle, exact: true }).press('Tab')
       expect(await reopen.evaluate(element => document.activeElement === element)).toBe(true)
+      await checkCardActions()
       await page.getByRole('tooltip').filter({ hasText: /^Open design conversation$/u }).waitFor()
       await reopen.press('Enter')
       await page.setViewportSize({ width: 1680, height: 1000 })

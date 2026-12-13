@@ -682,7 +682,7 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
   const canChangeStage = item.stage !== 'done' && !item.block
   const canSendBack = canChangeStage && (item.stage === 'audit' || item.stage === 'acceptance')
   return <li className={boardCss.requirementCard} data-excluded={!!item.autoExcluded}
-    data-selected={multi && selected} data-discussion={discussion !== undefined}>
+    data-selected={multi && selected}>
     <button ref={card} className={boardCss.item} type="button" aria-pressed={multi ? selected : undefined}
       aria-label={multi ? t('boardSelectItem', { title: item.title }) : item.title} aria-haspopup={multi ? undefined : 'dialog'}
       onClick={(event) => { if (multi) onToggle(); else onOpen(event.currentTarget) }}
@@ -707,6 +707,7 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
       <span className={boardCss.itemSummary}>{item.description || t('boardNoDescription')}</span>
       {progress.hint && <span className={boardCss.cardHint}>{t(progress.hint)}</span>}
     </button>
+    {failure && <p className={css.cardFailure} role="alert">{failure}</p>}
     <div className={boardCss.cardActions}>
       {discussion && <Tooltip label={discussionLabel} side="bottom" delayMs={500} focusDelayMs={500} portal>
         <Button size="sm" className={boardCss.iconButton} aria-label={discussionLabel} disabled={disabled || discussion.disabled}
@@ -761,7 +762,6 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
           disabled separatorBefore={index === 0} disabledReason={t('boardUnsupported')} onSelect={() => {}}>{t(key)}</MenuItemButton>)}
       </Menu>
     </div>
-    {failure && <p className={css.cardFailure} role="alert">{failure}</p>}
     {operation && <RequirementOperation item={item} operation={operation.kind} result={progress.latest?.result}
       disabled={stageDisabled || item.visit !== operation.visit || (operation.kind === 'reviewAuditResult' ? !progress.canConfirm
         : isTriggerOperation(operation.kind) ? !progress.canRun
