@@ -356,6 +356,33 @@ it('retains a rejected removal and displays removal only after a committed snaps
   expect(dialog.queryByRole('listitem')).toBeNull()
 })
 
+it('disables a monitored stage independently and disables all configured stages from the toolbar', async () => {
+  const state = initialState()
+  state.stageAutomation = ['analysis', 'development', 'audit']
+  state.drainedStages = ['audit']
+  const setStageAutomatic = vi.fn<Commands['setStageAutomatic']>().mockResolvedValue({ ok: true, value: undefined })
+  const commands = fixture({ setStageAutomatic })
+  const board = (snapshot: PipelineState, readOnly = false) => <Board state={snapshot} t={t} commands={commands} readOnly={readOnly} />
+  const view = render(board(state))
+  const disableAll = view.getByRole('button', { name: en.boardDisableAllAutomation }) as HTMLButtonElement
+  const stageToggle = view.getByRole('switch', { name: t('boardStageAutomation', { stage: en.development }) }) as HTMLButtonElement
+  expect(stageToggle.getAttribute('aria-checked')).toBe('true')
+  await act(async () => { fireEvent.click(stageToggle) })
+  expect(setStageAutomatic.mock.calls).toEqual([['development', false]])
+
+  view.rerender(board({ ...state, stageAutomation: ['analysis', 'audit'] }))
+  expect(view.queryByRole('switch', { name: t('boardStageAutomation', { stage: en.development }) })).toBeNull()
+  await act(async () => { fireEvent.click(disableAll) })
+  expect(setStageAutomatic.mock.calls).toEqual([['development', false], ['analysis', false], ['audit', false]])
+
+  view.rerender(board({ ...state, stageAutomation: [] }))
+  expect(disableAll.disabled).toBe(true)
+  view.rerender(board(state, true))
+  expect(disableAll.disabled).toBe(true)
+  const readOnlyToggle = view.getByRole('switch', { name: t('boardStageAutomation', { stage: en.development }) }) as HTMLButtonElement
+  expect(readOnlyToggle.disabled).toBe(true)
+})
+
 it('shows a drained stage as inactive while its running invocation finishes', async () => {
   const state = initialState()
   const setStageAutomatic = vi.fn<Commands['setStageAutomatic']>().mockResolvedValue({ ok: true, value: undefined })
@@ -367,7 +394,9 @@ it('shows a drained stage as inactive while its running invocation finishes', as
   const automatic = view.getByRole('switch', { name: t('stageAutomatic', { stage: en.development }) })
   expect(automatic.getAttribute('aria-checked')).toBe('false')
   expect(view.getByText(`${en.boardAutomationDraining} · ${t('boardActiveRuns', { count: 1 })}`)).toBeTruthy()
-  await act(async () => { fireEvent.click(automatic) })
+  const monitorToggle = view.getByRole('switch', { name: t('boardStageAutomation', { stage: en.development }) })
+  expect(monitorToggle.getAttribute('aria-checked')).toBe('false')
+  await act(async () => { fireEvent.click(monitorToggle) })
   expect(setStageAutomatic).toHaveBeenCalledWith('development', true)
 })
 

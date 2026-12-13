@@ -42,6 +42,21 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       expect(await page.getByRole('textbox', { name: 'Archive filename', exact: true }).inputValue()).toBe('design.md')
 
       await page.getByRole('tab', { name: 'Board', exact: true }).click()
+      const disableAll = page.getByRole('button', { name: 'Disable all', exact: true })
+      expect(await disableAll.isDisabled()).toBe(true)
+      await page.getByRole('button', { name: 'Enable (3)', exact: true }).click()
+      const stageSwitch = page.getByRole('switch', { name: 'Board automation for Technical analysis', exact: true })
+      await stageSwitch.waitFor()
+      await expect.poll(() => stageSwitch.isEnabled()).toBe(true)
+      await page.setViewportSize({ width: 620, height: 900 })
+      await stageSwitch.press('Space')
+      await stageSwitch.waitFor({ state: 'hidden' })
+      expect(await page.getByRole('heading', { name: 'Automatic runs', exact: true }).first().evaluate(element => element === document.activeElement)).toBe(true)
+      await disableAll.click()
+      await page.getByRole('switch', { name: /^Board automation for /u }).first().waitFor({ state: 'hidden' })
+      expect(await disableAll.isDisabled()).toBe(true)
+      await page.setViewportSize({ width: 1680, height: 1000 })
+
       await page.getByRole('button', { name: 'New requirement', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: 'New requirement', exact: true })
       const title = 'Requirement created in the stock Web profile'

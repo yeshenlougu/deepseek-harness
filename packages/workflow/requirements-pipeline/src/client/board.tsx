@@ -769,14 +769,17 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
   const [selected, setSelected] = useState<readonly AutomaticMilestone[]>(['analysis', 'development', 'audit'])
   const { action, busy, failure } = usePipelineAction(t)
   const [lastStage, setLastStage] = useState<Stage>()
+  const toolbarHeading = useRef<HTMLHeadingElement>(null)
   const availability = automationOrder.filter(stage => allowsStageAutomation(state.workflowDiagram, stage) && !stageAutomatic(state, stage))
   const enable = availability.filter(stage => selected.includes(stage))
+  const configured = automationOrder.filter(stage => state.stageAutomation?.includes(stage))
   const allSelected = availability.length > 0 && enable.length === availability.length
   const monitored = monitorOrder.flatMap((stage) => {
     const active = state.runs.filter(run => run.stage === stage && run.status === 'running')
-    const enabled = allowsStageAutomation(state.workflowDiagram, stage) && stageAutomatic(state, stage)
+    const allowed = allowsStageAutomation(state.workflowDiagram, stage)
+    const enabled = allowed && stageAutomatic(state, stage)
     const draining = active.length > 0 && state.drainedStages?.includes(stage)
-    return active.length || enabled ? [{ stage, active, enabled, draining }] : []
+    return active.length || enabled ? [{ stage, active, allowed, enabled, draining }] : []
   })
   const configure = (targets: readonly AutomaticMilestone[], enabled: boolean) => {
     action(async () => {
@@ -791,7 +794,7 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
   return <>
     <section className={boardCss.toolbar} aria-label={t('boardAutomation')}>
       <div className={boardCss.controls}>
-        <h2>{t('boardAutomation')}</h2>
+        <h2 ref={toolbarHeading} tabIndex={-1}>{t('boardAutomation')}</h2>
         <div className={boardCss.controls} role="group" aria-label={t('boardAutomationStages')}>
           {availability.map(stage => <button key={stage} type="button" className={boardCss.phasePill} data-phase={stage}
             aria-pressed={selected.includes(stage)} disabled={busy || readOnly} onClick={() => {
@@ -800,14 +803,17 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
         </div>
       </div>
       <div className={boardCss.controls}>
+        <Button size="sm" variant="outline" disabled={!configured.length || readOnly || busy} title={t('boardAutomationHint')}
+          onClick={() => {
+            toolbarHeading.current?.focus()
+            configure(configured, false)
+          }}>{t('boardDisableAllAutomation')}</Button>
         <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={onSchedule}
           icon={<IconAlarmClockOutlineRegular size={14} />}>{t('boardSchedule')}</Button>
         <Button size="sm" variant="outline" disabled={!availability.length || readOnly || busy} aria-pressed={allSelected}
           onClick={() => { setSelected(allSelected ? [] : availability) }}>{t('boardSelectAll')}</Button>
         <Button variant="primary" size="sm" disabled={!enable.length || readOnly || busy} icon={<IconPlayOutlineRegular size={14} />}
           onClick={() => { configure(enable, true) }}>{t('boardEnableCount', { count: enable.length })}</Button>
-        {monitored.some(entry => entry.active.length > 0) && <Button size="sm" variant="outline" disabled
-          title={t('boardForceUnavailable')}>{t('boardForceStop')}</Button>}
       </div>
       {failure && <p className={boardCss.notice} role="alert">{lastStage === undefined ? failure
         : t('boardPartialFailure', { title: t(lastStage), error: failure })}</p>}
@@ -815,8 +821,18 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
     {!!monitored.length && <section className={boardCss.monitor} aria-label={t('boardAutomation')}>
       <h2>{t('boardAutomation')}</h2>
       <div className={boardCss.monitorCards}>
-        {monitored.map(({ stage, active, enabled, draining }) => <article key={stage} className={boardCss.monitorCard} data-phase={stage}>
-          <h3><span className={boardCss.dot} aria-hidden="true" />{t(stage)}</h3>
+        {monitored.map(({ stage, active, allowed, enabled, draining }) => <article key={stage}
+          className={boardCss.monitorCard} data-phase={stage}>
+          <header className={boardCss.monitorHeading}>
+            <h3><span className={boardCss.dot} aria-hidden="true" />{t(stage)}</h3>
+            <Switch checked={enabled} disabled={!allowed || busy || readOnly}
+              label={t('boardStageAutomation', { stage: t(stage) })}
+              title={t(!allowed ? 'boardNodeAutomationOff' : 'boardAutomationHint')}
+              onChange={(next) => {
+                if (!next && !active.length) toolbarHeading.current?.focus()
+                configure([stage], next)
+              }} />
+          </header>
           <p>{t(draining ? 'boardAutomationDraining' : enabled ? 'boardAutomationEnabled' : 'boardAutomationDisabled')} · {t('boardActiveRuns', { count: active.length })}</p>
           {active.length ? active.map((run) => {
             const item = state.requirements.find(entry => entry.id === run.item)
@@ -824,8 +840,6 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
             return <div key={run.id} className={boardCss.liveRun}><span>{item.title}</span><Button variant="outline" size="sm"
               onClick={(event) => { onOpen(item.id, event.currentTarget) }}>{t('openDetails')}</Button></div>
           }) : <p>{t('boardNoActiveRuns')}</p>}
-          {enabled && <Button variant="outline" size="sm" disabled={busy || readOnly} title={t('boardAutomationHint')}
-            onClick={() => { configure([stage], false) }}>{t('boardDisableAutomation')}</Button>}
         </article>)}
       </div>
     </section>}

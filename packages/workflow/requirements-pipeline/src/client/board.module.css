@@ -108,6 +108,7 @@
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-card-fill);
 }
+.monitorHeading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; }
 .monitorCard h3, .liveRun { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .monitorCard p, .hint, .remaining, .emptyLane { color: var(--dsw-alias-label-secondary); }
 .liveRun { justify-content: space-between; width: 100%; }
