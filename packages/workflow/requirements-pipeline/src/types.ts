@@ -141,6 +141,8 @@ export interface Run extends Binding {
   retryOf: RunId | null
   /** Node documents committed when the requirement leaves this visit. Absent on older runs. */
   documents?: WorkflowDocument[]
+  /** Node filenames fixed at dispatch for a run that produces archive files. */
+  archiveTargets?: WorkflowDocument[]
   /** Owner-edited Markdown per archived node. The original invocation result is retained. */
   documentEdits?: { nodeId: string; markdown: string }[]
 }

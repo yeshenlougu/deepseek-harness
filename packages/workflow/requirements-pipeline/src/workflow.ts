@@ -192,7 +192,7 @@ export function advance(state: PipelineState, item: Requirement, automatic = fal
   const terminal = automaticTrigger(state, item.stage)
   requireCondition(terminal, 'invalid', 'Bind a role operation before confirming this milestone.')
   requireCondition(run?.stage === item.stage && run.trigger === terminal && run.status === 'success', 'result', 'Complete the current stage invocation before confirming.')
-  run.documents = documentsForStage(state.workflowDiagram, item.stage)
+  run.documents = run.archiveTargets ?? documentsForStage(state.workflowDiagram, item.stage)
   enterStage(item, advanceMilestones[item.stage], automatic ? item.stage : 'owner')
 }
 
@@ -251,6 +251,8 @@ export function reserve(
     id: randomUUID() as RunId, sessionId: queued?.sessionId ?? `session-${randomUUID()}`, item: item.id, repo,
     ...(repositories.length > 1 ? { repositories } : {}), ...(queued ? { initialAnalysis: true } : {}),
     stage: item.stage, visit: item.visit, trigger, input: earlier?.input ?? input, template: binding.template, version: binding.version,
+    ...(trigger !== 'chat' && (trigger === automaticTrigger(state, item.stage))
+      ? { archiveTargets: documentsForStage(state.workflowDiagram, item.stage) } : {}),
     started: Date.now(), ended: null, status: 'running', outcome: '', result: '', retryOf, documents: [],
   }
   if (queued) {

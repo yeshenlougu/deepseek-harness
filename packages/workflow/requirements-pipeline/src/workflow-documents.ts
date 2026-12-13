@@ -1,4 +1,4 @@
-/** Resolve workflow node filenames and select committed results for the detail view. */
+/** Resolve node filenames and select committed archive references for the detail view. */
 import { automaticMilestones } from './milestones.ts'
 import type { Requirement, Run, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDocument } from './types.ts'
 
@@ -9,7 +9,6 @@ export const workflowDocumentLimit = 64_000
 export interface ArchivedDocument extends WorkflowDocument {
   stage: Stage
   runId: Run['id']
-  markdown: string
 }
 
 const defaultNames: Record<Stage, string> = {
@@ -42,7 +41,7 @@ export function documentsForStage(diagram: WorkflowDiagram | undefined, stage: S
   })
 }
 
-/** Select the latest archived Markdown for each node. Older runs use the final successful result from a past visit.
+/** Select the latest archive reference for each node, including legacy runs that lack recorded document metadata.
  * @param item - Requirement whose records are selected.
  * @param runs - The requirement's invocations in reservation order.
  * @param diagram - Current node configuration, used for historical runs without archive metadata.
@@ -60,12 +59,9 @@ export function archivedDocuments(item: Requirement, runs: readonly Run[], diagr
   }
   const documents = new Map<string, ArchivedDocument>()
   for (const run of runs) {
-    if (run.status !== 'success' || !run.result.trim()) continue
+    if (run.status !== 'success') continue
     const archived = run.documents ?? (pastVisits.has(run.id) && run.trigger !== 'chat' ? documentsForStage(diagram, run.stage) : [])
-    for (const document of archived) {
-      const markdown = run.documentEdits?.find(edit => edit.nodeId === document.nodeId)?.markdown ?? run.result
-      documents.set(document.nodeId, { ...document, stage: run.stage, runId: run.id, markdown })
-    }
+    for (const document of archived) documents.set(document.nodeId, { ...document, stage: run.stage, runId: run.id })
   }
   return [...documents.values()]
 }

@@ -227,14 +227,22 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>
 
-/** Save an owner edit to the current archived document without rewriting invocation history.
- * @param id - Requirement that owns the document.
- * @param nodeId - Workflow node whose document is being edited.
- * @param runId - Invocation that supplied the document when editing began.
- * @param expected - Markdown visible when editing began.
+/** Read the current node's archived Markdown.
+ * @param id - Requirement that owns the file.
+ * @param nodeId - Workflow node whose archive is open.
+ * @param runId - Run selected by the document tab.
+ * @returns Markdown from the file or a saved owner edit, or null if there is no archived content.
+ */
+@Remote async readDocument(id: RequirementId, nodeId: string, runId: RunId): Promise<string | null>
+
+/** Replace a node's archived Markdown if it still matches the editor's starting content.
+ * @param id - Requirement that owns the file.
+ * @param nodeId - Workflow node whose archive is open.
+ * @param runId - Run selected by the document tab.
+ * @param expected - Markdown read when editing began, or null if the file did not exist.
  * @param markdown - Replacement Markdown, including its original whitespace.
  */
-@Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string, markdown: string): Promise<void>
+@Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string | null, markdown: string): Promise<void>
 
 /** Group an existing pipeline Session using the directory recorded in its header.
  * @param id - Session linked to a saved invocation in this pipeline.

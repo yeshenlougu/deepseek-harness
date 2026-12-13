@@ -19,7 +19,7 @@ export type Commands = Pick<Context['remote']['requirementsPipeline'],
   'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'removeRequirement' | 'setRepositories' | 'addCriterion' | 'block' | 'confirm' | 'sendBack'
   | 'setDefaults' | 'setConcurrency' | 'setWorkflowDiagram' | 'saveTemplate' | 'bindRole' | 'invoke'
   | 'addSchedule' | 'removeSchedule' | 'setStageAutomatic'
-  | 'openDesignDiscussion' | 'saveDocument' | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
+  | 'openDesignDiscussion' | 'readDocument' | 'saveDocument' | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
   & { openSession: (sessionId: string) => Promise<void>; pickDirectory?: () => Promise<string | null> }
 /** Start or look up a design discussion and navigate to its Session.
  * @param commands - Current profile's pipeline and workspace commands.

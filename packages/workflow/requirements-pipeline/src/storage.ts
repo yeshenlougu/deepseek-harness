@@ -56,6 +56,10 @@ const analysis = z.object({
 }).refine(entry => ((entry.status === 'queued' && !entry.sessionAvailable) || entry.sessionId !== undefined)
   && (entry.retryOf === undefined || (entry.status === 'queued' && entry.sessionId !== undefined)))
 
+const documentList = z.array(z.object({
+  nodeId, name: z.string().max(workflowDiagramLimits.maxNameLength), fileName: z.string().refine(isWorkflowDocumentName),
+})).max(workflowDiagramLimits.maxNodes)
+
 /** Durable version-one workflow records. */
 export const stateSchema: z.ZodType<PipelineState> = z.object({
   version: z.literal(1), revision: z.int().nonnegative(),
@@ -80,9 +84,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     repositories: z.array(repositoryId).optional(), initialAnalysis: z.literal(true).optional(),
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
-    documents: z.array(z.object({
-      nodeId, name: z.string().max(workflowDiagramLimits.maxNameLength), fileName: z.string().refine(isWorkflowDocumentName),
-    })).max(workflowDiagramLimits.maxNodes).optional(),
+    documents: documentList.optional(), archiveTargets: documentList.optional(),
     documentEdits: z.array(z.object({ nodeId, markdown: z.string().max(workflowDocumentLimit) })).max(workflowDiagramLimits.maxNodes)
       .refine(edits => new Set(edits.map(edit => edit.nodeId)).size === edits.length).optional(),
   })),
@@ -100,10 +102,11 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     ...(defaults === undefined ? {} : { defaults }),
     ...(concurrency === undefined ? {} : { concurrency }),
     ...(workflowDiagram === undefined ? {} : { workflowDiagram }),
-    runs: runs.map(({ initialAnalysis, repositories, documents, documentEdits, ...run }) => ({
+    runs: runs.map(({ initialAnalysis, repositories, documents, documentEdits, archiveTargets, ...run }) => ({
       ...run,
       ...(initialAnalysis === undefined ? {} : { initialAnalysis }),
       ...(documents === undefined ? {} : { documents }),
+      ...(archiveTargets === undefined ? {} : { archiveTargets }),
       ...(documentEdits === undefined ? {} : { documentEdits }),
       ...(repositories === undefined ? {} : { repositories }),
     })),

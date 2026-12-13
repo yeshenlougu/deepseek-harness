@@ -40,7 +40,8 @@ function fixture(overrides: Partial<Commands> = {}): Commands {
     addSchedule: unexpected, removeSchedule: unexpected, removeRequirement: unexpected,
     setPriority: unexpected, setAutoExcluded: unexpected,
     discover: unexpected, register: unexpected, inspect: unexpected, fetch: unexpected, change: unexpected,
-    openSession: unexpected, openDesignDiscussion: unexpected, saveDocument: unexpected, previewAnalysis: async () => previewDefault,
+    openSession: unexpected, openDesignDiscussion: unexpected, readDocument: unexpected, saveDocument: unexpected,
+    previewAnalysis: async () => previewDefault,
     ...overrides,
   }
 }
@@ -425,13 +426,18 @@ it('edits and previews archived Markdown without discarding the draft on tab cha
   const analysis: Run = {
     id: 'analysis-doc' as RunId, sessionId: 'session-analysis', item: itemId, repo: null, stage: 'analysis',
     visit: 1, trigger: 'run', input: '', started: 0, ended: 1, status: 'success', outcome: 'completed',
-    result: '## Analysis evidence', retryOf: null, template: 'technical-analysis', version: 1,
+    result: 'Brief chat summary', retryOf: null, template: 'technical-analysis', version: 1,
     documents: [{ nodeId: 'investigation', name: 'Investigation', fileName: 'anliyze.md' }],
   }
   state.runs = [analysis, { ...analysis, id: 'draft' as RunId, stage: 'design', visit: 2, trigger: 'chat',
     result: 'Discussion draft', documents: [] }]
-  const saveDocument = vi.fn<Commands['saveDocument']>().mockResolvedValue({ ok: true, value: undefined })
-  const view = render(<Board state={state} t={t} commands={fixture({ saveDocument })} readOnly={false} />)
+  let content = '## Analysis evidence'
+  const readDocument: Commands['readDocument'] = async () => ({ ok: true, value: content })
+  const saveDocument = vi.fn<Commands['saveDocument']>(async (_item, _node, _run, _expected, markdown) => {
+    content = markdown
+    return { ok: true, value: undefined }
+  })
+  const view = render(<Board state={state} t={t} commands={fixture({ readDocument, saveDocument })} readOnly={false} />)
   fireEvent.click(view.getByRole('button', { name: item.title }))
   const detail = within(view.getByRole('dialog', { name: item.title }))
   const tabs = within(detail.getByRole('tablist', { name: en.boardDocumentTabs }))
@@ -444,11 +450,12 @@ it('edits and previews archived Markdown without discarding the draft on tab cha
   expect(investigation.getAttribute('aria-selected')).toBe('true')
   expect(document.activeElement).toBe(investigation)
   const panel = within(detail.getByRole('tabpanel', { name: 'Investigation' }))
-  expect(panel.getByRole('heading', { name: 'Analysis evidence' })).toBeTruthy()
+  expect(await panel.findByRole('heading', { name: 'Analysis evidence' })).toBeTruthy()
+  expect(panel.queryByText('Brief chat summary')).toBeNull()
   expect(panel.getByText('anliyze.md')).toBeTruthy()
   fireEvent.click(panel.getByRole('button', { name: en.boardEditDocument }))
   const input = panel.getByRole('textbox', { name: en.boardDocumentSource }) as HTMLTextAreaElement
-  expect(input.value).toBe(analysis.result)
+  expect(input.value).toBe('## Analysis evidence')
   const markdown = '# Revised analysis\n'
   fireEvent.change(input, { target: { value: markdown } })
   fireEvent.click(original)
@@ -457,7 +464,7 @@ it('edits and previews archived Markdown without discarding the draft on tab cha
   fireEvent.click(panel.getByRole('button', { name: en.boardPreviewDocument }))
   expect(panel.getByRole('heading', { name: 'Revised analysis' })).toBeTruthy()
   await act(async () => { fireEvent.click(panel.getByRole('button', { name: en.boardSaveDocument })) })
-  expect(saveDocument).toHaveBeenCalledWith(itemId, 'investigation', analysis.id, analysis.result, markdown)
+  expect(saveDocument).toHaveBeenCalledWith(itemId, 'investigation', analysis.id, '## Analysis evidence', markdown)
   expect(panel.getByRole('status').textContent).toBe(en.boardDocumentSaved)
   expect(panel.getByRole('heading', { name: 'Revised analysis' })).toBeTruthy()
   const history = within(detail.getByRole('region', { name: en.boardTransitionHistory }))

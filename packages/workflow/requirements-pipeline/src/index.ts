@@ -14,9 +14,10 @@ import {
 } from './analysis-workspace.ts'
 import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
 import { executeRole } from './execute.ts'
+import { readArchivedFile, writeArchivedFile } from './archive-files.ts'
 import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
-import { allowsStageAutomation, workflowDiagramLimits } from './workflow-diagram.ts'
-import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
+import { allowsStageAutomation } from './workflow-diagram.ts'
+import { archivedDocuments, documentsForStage } from './workflow-documents.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
@@ -95,7 +96,6 @@ function reserveInvocation(
   const repo = reserved.run.repo
   const history = state.runs.filter(run => run.item === item.id)
   const documents = archivedDocuments(item, history, state.workflowDiagram)
-    .filter(doc => history.some(run => run.id === doc.runId && run.documentEdits?.some(edit => edit.nodeId === doc.nodeId)))
   const repository = repo === null ? null : repositoryAt(state, repo)
   const repositories = reserved.run.repositories?.map(id => repositoryAt(state, id)) ?? (repository === null ? [] : [repository])
   return { item, ...reserved, repository, repositories, history, documents }
@@ -659,7 +659,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       item.feedback = text(reason, 4_000)
       const last = state.runs.findLast(run => run.item === id && run.visit === item.visit)
       if (last?.stage === item.stage && last.stage !== 'done' && last.status === 'success' && last.trigger === automaticTrigger(state, last.stage)) {
-        last.documents = documentsForStage(state.workflowDiagram, last.stage)
+        last.documents = last.archiveTargets ?? documentsForStage(state.workflowDiagram, last.stage)
       }
       enterStage(item, destination, 'owner')
     })
@@ -705,30 +705,46 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
-  /** Save an owner edit to the current archived document without rewriting invocation history.
-   * @param id - Requirement that owns the document.
-   * @param nodeId - Workflow node whose document is being edited.
-   * @param runId - Invocation that supplied the document when editing began.
-   * @param expected - Markdown visible when editing began.
+  private resolveDocument(state: PipelineState, id: RequirementId, nodeId: string, runId: RunId): ArchivedDocument {
+    const item = state.requirements.find(entry => entry.id === id)
+    requireCondition(item, 'missing', 'The requirement could not be found.')
+    const runs = state.runs.filter(run => run.item === id)
+    const document = archivedDocuments(item, runs, state.workflowDiagram).find(entry => entry.nodeId === nodeId)
+    requireCondition(document?.runId === runId, 'documentChanged', 'The node now points to a different archived file.')
+    return document
+  }
+
+  /** Read the current node's archived Markdown.
+   * @param id - Requirement that owns the file.
+   * @param nodeId - Workflow node whose archive is open.
+   * @param runId - Run selected by the document tab.
+   * @returns Markdown from the file or a saved owner edit, or null if there is no archived content.
+   */
+  @Remote async readDocument(id: RequirementId, nodeId: string, runId: RunId): Promise<string | null> {
+    return this.owner(async () => {
+      await this.available()
+      const document = this.resolveDocument(this.state, id, nodeId, runId)
+      const run = this.state.runs.find(entry => entry.id === runId)
+      return await readArchivedFile(id, runId, document) ?? run?.documentEdits?.find(edit => edit.nodeId === nodeId)?.markdown ?? null
+    })
+  }
+
+  /** Replace a node's archived Markdown if it still matches the editor's starting content.
+   * @param id - Requirement that owns the file.
+   * @param nodeId - Workflow node whose archive is open.
+   * @param runId - Run selected by the document tab.
+   * @param expected - Markdown read when editing began, or null if the file did not exist.
    * @param markdown - Replacement Markdown, including its original whitespace.
    */
-  @Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string, markdown: string): Promise<void> {
-    await this.edit((state) => {
-      requireCondition(typeof markdown === 'string' && markdown.length <= workflowDocumentLimit,
-        'invalid', 'The Markdown exceeds the document length limit.')
-      const item = state.requirements.find(entry => entry.id === id)
-      requireCondition(item, 'missing', 'The requirement could not be found.')
-      const runs = state.runs.filter(run => run.item === id)
-      const document = archivedDocuments(item, runs, state.workflowDiagram).find(entry => entry.nodeId === nodeId)
-      requireCondition(document?.runId === runId && document.markdown === expected,
-        'documentChanged', 'The document changed after editing began.')
-      const run = runs.find(entry => entry.id === runId)
-      requireCondition(run, 'missing', 'The archived invocation could not be found.')
-      const edits = (run.documentEdits ?? []).filter(edit => edit.nodeId !== nodeId)
-      const limit = workflowDiagramLimits.maxNodes
-      requireCondition(edits.length < limit, 'invalid', 'The archived invocation has too many edited documents.')
-      run.documentEdits = [...edits, { nodeId, markdown }]
-    })
+  @Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string | null, markdown: string): Promise<void> {
+    await this.owner(() => this.transact(async (state) => {
+      const document = this.resolveDocument(state, id, nodeId, runId)
+      const run = state.runs.find(entry => entry.id === runId)
+      const legacyEdit = run?.documentEdits?.find(edit => edit.nodeId === nodeId)?.markdown
+      const current = await readArchivedFile(id, runId, document) ?? legacyEdit ?? null
+      requireCondition(current === expected, 'documentChanged', 'The file changed after editing began.')
+      await writeArchivedFile(id, runId, document, markdown)
+    }, () => false))
   }
 
   private async attachWorkspace(session: SessionId, cwd: string, title?: string): Promise<void> {
@@ -898,7 +914,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       }
       Object.assign(saved, result, { ended: Date.now() })
       if (run.stage === 'done') {
-        if (result.status === 'success') saved.documents = documentsForStage(state.workflowDiagram, run.stage)
+        if (result.status === 'success') saved.documents = run.archiveTargets ?? documentsForStage(state.workflowDiagram, run.stage)
         return
       }
       const current = editable(state, item.id)

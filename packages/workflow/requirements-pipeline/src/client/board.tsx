@@ -92,13 +92,15 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
     if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
     return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'runHint' }
   }
-  if (analysisOwnsStage && analysis.status !== 'success') return { ...condition, ...analysisProgress[analysis.status] }
+  if (analysisOwnsStage && analysis.status !== 'success') return { ...condition, ...analysisProgress[analysis.status],
+    ...(latest?.outcome === 'archiveMissing' ? { hint: 'boardArchiveRunMissing' as const } : {}) }
   if (role === undefined) return { ...condition, statusKey: 'done', tone: 'complete', hint: undefined }
   if (active) return { ...condition, statusKey: 'running', tone: 'running', hint: 'runningHint' }
   if (item.block) return { ...condition, statusKey: 'blocked', tone: 'warning', hint: 'unblockHint' }
   if (canConfirm) return { ...condition, statusKey: 'awaitingReview', tone: 'warning', hint: item.stage === 'audit' ? 'auditReviewHint' : 'confirmHint' }
   if (latest?.status === 'failed' || latest?.status === 'interrupted' || latest?.status === 'blocked') {
-    return { ...condition, statusKey: latest.status === 'failed' ? 'runFailed' : latest.status, tone: 'error', hint: occupied ? 'waitRepository' : 'retryHint' }
+    const hint = latest.outcome === 'archiveMissing' ? 'boardArchiveRunMissing' : occupied ? 'waitRepository' : 'retryHint'
+    return { ...condition, statusKey: latest.status === 'failed' ? 'runFailed' : latest.status, tone: 'error', hint }
   }
   if (item.stage === 'done') return { ...condition, statusKey: 'done', tone: 'complete', hint: undefined }
   if (discussion && (item.repo === null || !item.tasks.length)) {
@@ -604,7 +606,7 @@ function RequirementDetail({
           </ul>}
         </section>
       </section>
-      {documents.map(document => <section key={document.nodeId} role="tabpanel" tabIndex={0}
+      {documents.map(document => <section key={`${document.nodeId}:${document.runId}`} role="tabpanel" tabIndex={0}
         id={`${documentId}-panel-${document.nodeId}`} aria-labelledby={`${documentId}-node-${document.nodeId}`}
         hidden={activeTab?.value !== document.nodeId} className={boardCss.documentPanel}>
         <DocumentEditor document={document} active={activeTab?.value === document.nodeId} item={item.id} commands={commands}

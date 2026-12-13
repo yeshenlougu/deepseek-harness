@@ -21,6 +21,10 @@ class FixtureAdapter extends LlmAdapter {
   async *stream({ messages }) {
     const prompt = messages.findLast(message => message.role === 'user')?.content[0]?.text ?? ''
     this.prompts.push(prompt)
+    const marker = prompt.lastIndexOf('\n\n{')
+    const targets = marker === -1 ? [] : JSON.parse(prompt.slice(marker + 2)).archiveTargets ?? []
+    const archives = messages.slice(messages.findLastIndex(message => message.role === 'user') + 1)
+      .filter(message => message.role === 'tool').length
     if (prompt.includes('Queue holder')) {
       this.holderStarted.resolve()
       await this.releaseHolder.promise
@@ -29,8 +33,16 @@ class FixtureAdapter extends LlmAdapter {
       this.milestoneStarted.resolve()
       await this.releaseMilestone.promise
     }
-    if (prompt.includes('Failed milestone') && ++this.attempts === 1) {
-      yield { type: 'finish', reason: { kind: 'stop' } }
+    const omitArchive = !archives && prompt.includes('Failed milestone') && ++this.attempts === 1
+    if (targets[archives] && !omitArchive) {
+      const { nodeId, fileName } = targets[archives]
+      const name = 'save_pipeline_document'
+      const id = `archive-${archives}`
+      const args = JSON.stringify({ nodeId, markdown: `# Archived ${fileName}\n\nFull analysis for the next stage.\n` })
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return
     }
     const text = prompt.startsWith('Report the audit findings.') ? auditResult : 'Role invocation completed.'
@@ -47,6 +59,7 @@ const packageName = '@deepseek-ai/dsh-requirements-pipeline'
 const config = fileURLToPath(new URL('./cordis.yml', import.meta.url))
 const workspace = await mkdtemp(join(process.argv[2] ?? tmpdir(), 'dsh-pipeline-composition-'))
 try {
+  process.env.DSH_HOME = workspace
   process.env.DSH_PIPELINE_TEST_STORAGE = join(workspace, 'storage')
   process.env.DSH_PIPELINE_TEST_SESSIONS = join(workspace, 'sessions')
   const checkout = join(workspace, 'checkout')
@@ -194,8 +207,13 @@ try {
     assert.equal(analysis.state.runs.some(run => run.item === unassigned), false)
     await assert.rejects(setRepositories(id, related, []), invalid)
     assert.deepEqual((await rpc('snapshot')).requirements.find(item => item.id === id).relatedRepos, [related])
-    await rpc('saveDocument', { id, nodeId: 'analysis', runId: analysis.record.id,
-      expected: analysis.record.result, markdown: '# Owner edited the analysis.' })
+    const document = { id, nodeId: 'analysis', runId: analysis.record.id }
+    const expected = '# Archived anliyze.md\n\nFull analysis for the next stage.\n'
+    assert.notEqual(analysis.record.result, expected)
+    assert.equal(await rpc('readDocument', document), expected)
+    await rpc('saveDocument', { ...document, expected, markdown: '# Owner edited the analysis.' })
+    assert.equal(await readFile(join(workspace, 'data/requirements-pipeline/documents', id, analysis.record.id, 'analysis', 'anliyze.md'), 'utf8'),
+      '# Owner edited the analysis.')
     const designSession = await rpc('openDesignDiscussion', { id })
     const discussion = await waitForRun('design', 2, id, 'success', null, 'chat')
     assert.equal(discussion.record.sessionId, designSession)
@@ -333,6 +351,8 @@ try {
 
     await setAutomatic('analysis', true)
     const failed = await waitForRun('analysis', 1, failedMilestone, 'failed')
+    assert.equal(failed.record.outcome, 'archiveMissing')
+    assert.equal(failed.state.requirements.find(item => item.id === failedMilestone).stage, 'analysis')
     await rpc('invoke', { id: failedMilestone, trigger: 'run', input: '', retryOf: failed.record.id })
     const retried = await waitForRun('analysis', 1, failedMilestone, 'success', failed.record.id)
     assert.equal(retried.state.requirements.find(item => item.id === failedMilestone).stage, 'design')

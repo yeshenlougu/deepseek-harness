@@ -1,0 +1,77 @@
+/** Private Markdown files addressed by requirement, run, and node. */
+import { constants } from 'node:fs'
+import { lstat, mkdir, open } from 'node:fs/promises'
+import { join } from 'node:path'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import type { RequirementId, RunId, WorkflowDocument } from './types.ts'
+import { isWorkflowDocumentName } from './workflow-diagram.ts'
+import { workflowDocumentLimit } from './workflow-documents.ts'
+import { PipelineError, requireCondition } from './workflow.ts'
+
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === code
+}
+
+async function archivePath(item: RequirementId, run: RunId, doc: WorkflowDocument, create: boolean): Promise<string> {
+  requireCondition([item, run, doc.nodeId].every(id => /^[\w-]{1,100}$/u.test(id)) && isWorkflowDocumentName(doc.fileName),
+    'invalid', 'The archive coordinates are invalid.')
+  let path = resolveDshHome()
+  for (const segment of ['data', 'requirements-pipeline', 'documents', item, run, doc.nodeId]) {
+    path = join(path, segment)
+    if (create) {
+      try { await mkdir(path, { mode: 0o700 }) }
+      catch (cause) { if (!hasCode(cause, 'EEXIST')) throw cause }
+    }
+    const entry = await lstat(path)
+    const uid = process.getuid?.()
+    requireCondition(entry.isDirectory() && (uid === undefined || (entry.uid === uid && (entry.mode & 0o022) === 0)),
+      'storage', 'The archive directory must be controlled by the Host owner.')
+  }
+  return join(path, doc.fileName)
+}
+
+/** Read one bounded UTF-8 archive without following a symlink at the file path.
+ * @param item - Requirement owning the archive.
+ * @param run - Invocation owning this version of the archive.
+ * @param doc - Validated node coordinates and configured filename.
+ * @returns File contents or null if the archive has not been created.
+ */
+export async function readArchivedFile(item: RequirementId, run: RunId, doc: WorkflowDocument): Promise<string | null> {
+  try {
+    const path = await archivePath(item, run, doc, false)
+    const entry = await lstat(path)
+    requireCondition(entry.isFile(), 'storage', 'The archive must be a regular file.')
+    const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    await using file = await open(path, flags)
+    const actual = await file.stat()
+    const bytes = Buffer.alloc(workflowDocumentLimit * 3 + 1)
+    requireCondition(actual.isFile() && actual.size < bytes.length, 'storage', 'The archive is not a supported Markdown file.')
+    const { bytesRead } = await file.read({ buffer: bytes, length: actual.size + 1 })
+    requireCondition(bytesRead === actual.size, 'documentChanged', 'The file changed while it was being read.')
+    const markdown = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, bytesRead))
+    requireCondition(markdown.length <= workflowDocumentLimit, 'storage', 'The archive exceeds the document length limit.')
+    return markdown
+  } catch (cause) {
+    if (hasCode(cause, 'ENOENT')) return null
+    if (cause instanceof PipelineError) throw cause
+    throw new PipelineError('storage', 'The Markdown archive could not be read.', { cause })
+  }
+}
+
+/** Atomically save one node's Markdown in the private archive directory.
+ * @param item - Requirement owning the archive.
+ * @param run - Invocation owning this version of the archive.
+ * @param doc - Validated node coordinates and configured filename.
+ * @param markdown - Exact Markdown to store.
+ */
+export async function writeArchivedFile(item: RequirementId, run: RunId, doc: WorkflowDocument, markdown: string): Promise<void> {
+  requireCondition(markdown.length <= workflowDocumentLimit && markdown.isWellFormed(), 'invalid', 'Enter valid Markdown within the length limit.')
+  try {
+    const path = await archivePath(item, run, doc, true)
+    await writeFileAtomic(path, markdown, { mode: 0o600 })
+  } catch (cause) {
+    if (cause instanceof PipelineError) throw cause
+    throw new PipelineError('storage', 'The Markdown archive could not be saved.', { cause })
+  }
+}

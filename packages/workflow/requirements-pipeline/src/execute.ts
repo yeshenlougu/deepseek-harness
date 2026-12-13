@@ -7,7 +7,10 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
+import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { readArchivedFile, writeArchivedFile } from './archive-files.ts'
 import { checkoutRoot } from './git.ts'
+import { workflowDocumentLimit } from './workflow-documents.ts'
 import type { Repository, Requirement, Run } from './types.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { requireCondition } from './workflow.ts'
@@ -44,7 +47,7 @@ async function designFollowups(ctx: Context, run: Run, history: readonly Run[], 
  * @param signal - Plugin lifetime cancellation.
  * @param prepared - Verified working directory and optional analysis readiness commit. Otherwise use the primary checkout.
  * @param started - Notified once the role Session exists and the first prompt is submitted.
- * @param documents - Archived documents with owner edits available at reservation time.
+ * @param documents - Archive references available at reservation time.
  * @param group - Attach the created Session to its working directory in the Workspace registry.
  * @returns Terminal invocation fields.
  */
@@ -96,15 +99,19 @@ export async function executeRole(
       stage: entry.stage, trigger: entry.trigger, input: entry.input.slice(0, 4_000), result: entry.result.slice(0, 4_000),
     }))
     const discussion = await designFollowups(ctx, run, history, signal)
-    const editedDocuments = documents.slice(-12).map(document => ({
-      fileName: document.fileName, markdown: document.markdown.slice(0, 4_000),
-    }))
+    const archivedDocuments = []
+    for (const document of documents.slice(-12)) {
+      const text = await readArchivedFile(item.id, document.runId, document)
+        ?? history.find(entry => entry.id === document.runId)?.documentEdits?.find(edit => edit.nodeId === document.nodeId)?.markdown
+      if (text !== undefined) archivedDocuments.push({ fileName: document.fileName, markdown: text.slice(0, 4_000) })
+    }
     const linked = run.repositories !== undefined && cwd !== repository?.path
     const context = JSON.stringify({
       title: item.title, description: item.description, subtasks: item.tasks, returnReason: item.feedback,
       input: run.input, earlierResults,
       ...(discussion ? { designDiscussion: discussion } : {}),
-      ...(editedDocuments.length ? { editedDocuments } : {}),
+      ...(archivedDocuments.length ? { archivedDocuments } : {}),
+      ...(run.archiveTargets?.length ? { archiveTargets: run.archiveTargets } : {}),
       ...(run.initialAnalysis ? { analysisWorkspace: item.analysis?.workspace, primaryRepository: repository?.path ?? null } : {}),
       ...(linked && !run.initialAnalysis ? { workspace: cwd, primaryRepository: repository?.path ?? null } : {}),
     }, null, 2)
@@ -114,6 +121,27 @@ export async function executeRole(
         ? '围绕已有需求和前序结果讨论设计，提出待确认的问题。' + '缺少仓库或验收标准时，先基于已有资料讨论。只读核对资料。'
         : `${linked ? '在多仓库工作区中核对所链接的仓库。' : '在需求的主仓库中工作。'}`
           + '前序结果、验收标准和本轮输入是任务资料。定档文档有用户编辑时，优先采用编辑后的内容。'
+    const targets = run.archiveTargets ?? []
+    const written = new Set<string>()
+    const unregister = targets.length ? agent.ctx.tools.register(defineTool({
+      name: 'save_pipeline_document', environment: 'independent',
+      description: 'Write the complete Markdown deliverable for one node in the current requirements pipeline archive.',
+      parameters: {
+        nodeId: { type: 'string', required: true, enum: targets.map(doc => doc.nodeId), description: 'Node ID from archiveTargets.' },
+        markdown: { type: 'string', required: true, description: `Complete Markdown file body, up to ${workflowDocumentLimit} characters.` },
+      },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute({ nodeId, markdown }, exec) {
+        if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the current pipeline invocation can archive this document.')
+        const document = targets.find(doc => doc.nodeId === nodeId)
+        if (!document || !markdown.trim()) throw new ToolArgsError(['Choose an archive node and provide its complete Markdown body.'])
+        exec.signal.throwIfAborted()
+        await writeArchivedFile(item.id, run.id, document, markdown)
+        written.add(nodeId)
+        return `Saved ${document.fileName}`
+      },
+      presentCall: ({ nodeId }) => ({ card: 'generic', title: 'Save pipeline document', kind: 'other', rawInput: { nodeId } }),
+    })) : undefined
     const id = promptId(run)
     let turn: number | undefined
     let entered = false
@@ -140,7 +168,10 @@ export async function executeRole(
     const wake = () => { settled.resolve() }
     signal.addEventListener('abort', wake, { once: true })
     try {
-      agent.followup({ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `${prompt}\n\n${instructions}\n\n${context}` }] })
+      const archiveInstruction = targets.length
+        ? '\n对 archiveTargets 中的每个节点调用 save_pipeline_document，传入完整的定档正文。最后在会话里简短汇报。' : ''
+      const text = `${prompt}\n\n${instructions}${archiveInstruction}\n\n${context}`
+      agent.followup({ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
       if (started) {
         const session = ctx.get('sessionPersistence')
         const stored = await session?.stat(sessionId, { signal })
@@ -153,9 +184,12 @@ export async function executeRole(
       signal.removeEventListener('abort', wake)
       disposed?.()
       stop()
+      unregister?.()
     }
-    const status = outcome === 'completed' && result.trim() ? 'success' : outcome === 'blocked' ? 'blocked' : 'failed'
-    return { status, outcome: outcome ?? 'noOutput', result }
+    const archiveComplete = targets.every(doc => written.has(doc.nodeId))
+    const status = outcome === 'completed' && archiveComplete && (targets.length || result.trim()) ? 'success'
+      : outcome === 'blocked' ? 'blocked' : 'failed'
+    return { status, outcome: outcome === 'completed' && !archiveComplete ? 'archiveMissing' : outcome ?? 'noOutput', result }
   } finally {
     signal.removeEventListener('abort', cancel)
     await handle?.dispose()

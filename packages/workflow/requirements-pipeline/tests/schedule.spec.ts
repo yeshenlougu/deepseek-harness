@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import Storage from '@deepseek-ai/dsh-storage'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -31,6 +34,7 @@ afterEach(async () => {
   try {
     for (const close of cleanup.splice(0).reverse()) await close()
   } finally {
+    vi.unstubAllEnvs()
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.mocked(executeRole).mockReset()
@@ -85,7 +89,10 @@ it('allows a design discussion before adding criteria, while finalization still 
   expect(run).toMatchObject({ item: item.id, stage: 'design', repo: null, trigger: 'chat' })
 })
 
-it('commits owner document edits and rejects a stale draft without overwriting the invocation result', async () => {
+it('saves Markdown files, rejects a stale draft, and keeps legacy chat summaries out of the archive', async (test) => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-pipeline-doc-'))
+  test.onTestFinished(() => rm(home, { recursive: true, force: true }))
+  vi.stubEnv('DSH_HOME', home)
   const state = initialState()
   const item = addRequirement(state, { stage: 'design', visit: 2 })
   const runId = randomUUID() as RunId
@@ -94,7 +101,8 @@ it('commits owner document edits and rejects a stale draft without overwriting t
     outcome: 'completed', result: '# Original', retryOf: null,
     documents: [{ nodeId: 'analysis', name: 'Technical analysis', fileName: 'analysis.md' }] })
   const { service, pool, close } = await mount(await poolWithState(state))
-  await service.saveDocument(item.id, 'analysis', runId, '# Original', '# Owner edit\n')
+  await expect(service.readDocument(item.id, 'analysis', runId)).resolves.toBeNull()
+  await service.saveDocument(item.id, 'analysis', runId, null, '# Owner edit\n')
   await expect(service.saveDocument(item.id, 'analysis', runId, '# Original', '# Stale')).rejects.toMatchObject({
     details: { reason: 'documentChanged' },
   })
@@ -102,7 +110,7 @@ it('commits owner document edits and rejects a stale draft without overwriting t
   const reloaded = await mount(pool)
   const snapshot = await reloaded.service.snapshot()
   expect(snapshot.runs[0]?.result).toBe('# Original')
-  expect(archivedDocuments(item, snapshot.runs, undefined)).toMatchObject([{ markdown: '# Owner edit\n' }])
+  await expect(reloaded.service.readDocument(item.id, 'analysis', runId)).resolves.toBe('# Owner edit\n')
 })
 
 it('commits simultaneous daily start and once drain before dispatch and consumes the one-time rule', async () => {
@@ -275,7 +283,7 @@ it('runs a bound completion role once and retains the completed stage across res
       documents: [{ nodeId: 'done', name: 'done', fileName: 'completion.md' }] },
   ])
   expect(archivedDocuments(item, finished.runs, finished.workflowDiagram)).toMatchObject([
-    { stage: 'done', fileName: 'completion.md', markdown: success.result },
+    { stage: 'done', fileName: 'completion.md' },
   ])
 })
 

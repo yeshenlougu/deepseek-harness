@@ -76,7 +76,7 @@ function register(ctx: Context): void {
       setStageAutomatic: api.setStageAutomatic,
       setPriority: api.setPriority, setAutoExcluded: api.setAutoExcluded,
       addCriterion: api.addCriterion, block: api.block, confirm: api.confirm,
-      openDesignDiscussion: api.openDesignDiscussion, saveDocument: api.saveDocument,
+      openDesignDiscussion: api.openDesignDiscussion, readDocument: api.readDocument, saveDocument: api.saveDocument,
       sendBack: api.sendBack, saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
       discover: api.discover, register: api.register, inspect: api.inspect, fetch: api.fetch, change: api.change,
       pickDirectory: () => ctx.uiWorkspace.pickDirectory(),

@@ -9,7 +9,7 @@ import { usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
 import css from './board.module.css'
 
-type Draft = { original: ArchivedDocument; markdown: string }
+type Draft = { original: string | null; markdown: string }
 
 /** Render the document preview and let owners save a Markdown edit in place.
  * @param props - Current archive, tab visibility, owner commands, and localized strings.
@@ -26,41 +26,56 @@ export function DocumentEditor({ document, active, item, commands, readOnly, lab
 }) {
   const [draft, setDraft] = useState<Draft>()
   const [preview, setPreview] = useState(false)
-  const [saved, setSaved] = useState<Draft>()
+  const [body, setBody] = useState<string | null>()
+  const [readFailed, setReadFailed] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [attempt, retry] = useState(0)
   const textarea = useRef<HTMLTextAreaElement>(null)
   const { action, busy, failure, clearFailure } = usePipelineAction(t)
+  const { runId, nodeId } = document
+  const { readDocument, saveDocument } = commands
   const editing = draft !== undefined && !preview && !readOnly
   useEffect(() => { if (active && editing) textarea.current?.focus() }, [active, editing])
-  const committed = saved?.original.runId === document.runId
-    && (saved.original.markdown === document.markdown || saved.markdown === document.markdown) ? saved : undefined
-  const markdown = draft?.markdown ?? committed?.markdown ?? document.markdown
+  useEffect(() => {
+    if (!active || busy || draft !== undefined) return
+    let cancelled = false
+    void readDocument(item, nodeId, runId).then((reply) => {
+      if (cancelled) return
+      setReadFailed(!reply.ok)
+      setBody(reply.ok ? reply.value : undefined)
+    }, () => { if (!cancelled) { setReadFailed(true); setBody(undefined) } })
+    return () => { cancelled = true }
+  }, [active, attempt, busy, draft, item, nodeId, readDocument, runId])
+  const markdown = draft?.markdown ?? body
   const edit = useCallback(() => {
-    setDraft({ original: { ...document, markdown }, markdown })
+    if (body === undefined) return
+    setDraft({ original: body, markdown: body ?? '' })
     setPreview(false)
-    setSaved(undefined)
+    setSaved(false)
     clearFailure()
-  }, [document, markdown, clearFailure])
+  }, [body, clearFailure])
   const togglePreview = useCallback(() => { setPreview(value => !value) }, [])
-  const cancel = useCallback(() => { setDraft(undefined); clearFailure() }, [clearFailure])
+  const cancel = useCallback(() => { setDraft(undefined); setBody(undefined); clearFailure() }, [clearFailure])
+  const retryRead = useCallback(() => { setReadFailed(false); retry(value => value + 1) }, [])
   const save = useCallback(() => {
     if (!draft) return
-    const saveDraft = () => commands.saveDocument(item, document.nodeId, draft.original.runId, draft.original.markdown, draft.markdown)
-    action(saveDraft, () => {
-      setSaved(draft)
+    action(() => saveDocument(item, nodeId, runId, draft.original, draft.markdown), () => {
+      setBody(draft.markdown)
+      setSaved(true)
       setDraft(undefined)
     })
-  }, [action, commands, document.nodeId, draft, item])
+  }, [action, draft, item, nodeId, runId, saveDocument])
   if (!active) return null
   return <>
     <header className={css.documentToolbar}>
       <code>{document.fileName}</code>
       {!readOnly && <div className={css.documentActions}>
-        {draft === undefined ? <Button size="sm" variant="outline" onClick={edit}>{t('boardEditDocument')}</Button> : <>
+        {draft === undefined ? <Button size="sm" variant="outline" disabled={body === undefined} onClick={edit}>{t('boardEditDocument')}</Button> : <>
           <Button size="sm" variant="outline" disabled={busy} onClick={togglePreview}>
             {t(preview ? 'boardEditDocument' : 'boardPreviewDocument')}
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={cancel}>{t('cancel')}</Button>
-          <Button variant="primary" size="sm" disabled={busy || draft.markdown === draft.original.markdown} onClick={save}>
+          <Button variant="primary" size="sm" disabled={busy || draft.markdown === (draft.original ?? '')} onClick={save}>
             {t('boardSaveDocument')}
           </Button>
         </>}
@@ -71,9 +86,14 @@ export function DocumentEditor({ document, active, item, commands, readOnly, lab
       <textarea ref={textarea} rows={8} maxLength={workflowDocumentLimit} value={draft.markdown} disabled={busy}
         onChange={(event) => { setDraft({ ...draft, markdown: event.currentTarget.value }) }} />
     </label> : <div className={css.documentMarkdown}>
-      {markdown.trim() ? <MarkdownText text={markdown} labels={labels} omitHtml /> : <p>{t('boardDocumentEmpty')}</p>}
+      {readFailed && <div className={css.documentActions}>
+        <p role="alert">{t('boardDocumentReadFailed')}</p><Button size="sm" variant="outline" onClick={retryRead}>{t('retry')}</Button>
+      </div>}
+      {!readFailed && markdown === undefined && <p role="status">{t('boardDocumentLoading')}</p>}
+      {markdown === null && <p>{t('boardDocumentMissing')}</p>}
+      {typeof markdown === 'string' && (markdown.trim() ? <MarkdownText text={markdown} labels={labels} omitHtml /> : <p>{t('boardDocumentEmpty')}</p>)}
     </div>}
     {failure && <p className={css.documentFeedback} role="alert">{failure}</p>}
-    {committed && <p className={css.documentFeedback} role="status">{t('boardDocumentSaved')}</p>}
+    {saved && <p className={css.documentFeedback} role="status">{t('boardDocumentSaved')}</p>}
   </>
 }

@@ -153,8 +153,9 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       if (await singleGroup.getAttribute('aria-expanded') === 'false') await singleGroup.click()
       await singleGroup.locator('xpath=../..').locator(`[data-row-key="session:${singleSessionId}"]`).waitFor()
       const records = await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')
-      expect(records).toContain('# Revised analysis')
-      expect(records).toContain('# Initial analysis')
+      const archivePath = join(directory, 'home/data/requirements-pipeline/documents', requirementId, runId, 'analysis', 'analysis.md')
+      expect(await readFile(archivePath, 'utf8')).toBe('# Revised analysis\n')
+      expect(records).toContain('Brief analysis handoff')
       expect(errors).toEqual([])
     } finally {
       await browser.close()
@@ -186,8 +187,11 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
           tasks: [], stage: 'design', visit: 2, block: '', feedback: '', automaticMilestones: [] }
         const analysis = { id: runId, sessionId: 'session-initial-analysis', item: requirementId, repo: null, stage: 'analysis',
           visit: 1, trigger: 'run', input: '', started: 0, ended: 1, status: 'success', outcome: 'completed',
-          result: '# Initial analysis', retryOf: null, template: 'technical-analysis', version: 1,
+          result: 'Brief analysis handoff', retryOf: null, template: 'technical-analysis', version: 1,
           documents: [{ nodeId: 'analysis', name: '', fileName: 'analysis.md' }] }
+        const archiveDirectory = join(home, 'data/requirements-pipeline/documents', requirementId, runId, 'analysis')
+        await mkdir(archiveDirectory, { recursive: true, mode: 0o700 })
+        await writeFile(join(archiveDirectory, 'analysis.md'), '# Initial analysis\n')
         await writeFile(join(storage, 'requirements_pipeline.json'), JSON.stringify({
           unit: { name: 'requirements_pipeline', version: 1 },
           global: { ...state, requirements: [design, { ...design, id: singleId, title: singleTitle, relatedRepos: [] }],
