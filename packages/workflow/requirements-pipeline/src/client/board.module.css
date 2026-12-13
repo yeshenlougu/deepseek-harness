@@ -203,6 +203,7 @@
 .cardMeta [data-priority='high'] { color: var(--dsw-alias-label-primary); }
 .itemSummary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--dsw-alias-label-secondary); }
 .cardHint { color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xxs-12); }
+.cardDiscussion { padding: 2px 9px 8px; }
 .requirementMenu { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; }
 .iconButton, .laneSchedule { width: 28px; padding: 0; }
 .laneSchedule[data-scheduled='true'] {
@@ -246,7 +247,24 @@
   border-bottom: 0.5px solid var(--dsw-alias-border-l1);
   color: var(--dsw-alias-label-secondary);
 }
-.documentToolbar a { color: var(--dsw-alias-link); }
+.documentToolbar code { min-width: 0; overflow-wrap: anywhere; }
+.documentActions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.documentSource { display: grid; gap: 6px; padding: 12px; }
+.documentSource textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 9rem;
+  width: 100%;
+  padding: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-family: monospace;
+  resize: vertical;
+}
+.documentFeedback { padding: 0 12px 8px; }
 .documentMarkdown { padding: 12px; min-width: 0; }
 .documentPanel .documentMarkdown { max-block-size: min(55dvh, 34rem); overflow: auto; }
 .transitionList { list-style: none; margin: 0; padding-inline-start: 16px; }

@@ -7,7 +7,7 @@ import { executeRole } from '../src/execute.ts'
 import RequirementsPipeline from '../src/index.ts'
 import { addScheduleRule, applyDueSchedules } from '../src/schedule.ts'
 import { stateSchema } from '../src/storage.ts'
-import type { PipelineScheduleRequest, PipelineState, RepositoryId, Requirement, RequirementId } from '../src/types.ts'
+import type { PipelineScheduleRequest, PipelineState, RepositoryId, Requirement, RequirementId, RunId } from '../src/types.ts'
 import { initialWorkflowDiagram } from '../src/workflow-diagram.ts'
 import { archivedDocuments } from '../src/workflow-documents.ts'
 import { initialState, nextAutomatic, queueInitialAnalysisRetry, reserve } from '../src/workflow.ts'
@@ -76,6 +76,34 @@ async function poolWithState(state: PipelineState): Promise<MemoryMediaPool> {
   await backend.close()
   return pool
 }
+
+it('allows a design discussion before adding criteria, while finalization still requires them', () => {
+  const state = initialState()
+  const item = addRequirement(state, { stage: 'design', repo: null, tasks: [] })
+  expect(() => reserve(state, item, 'finalize', '', null)).toThrow('acceptance criterion')
+  const { run } = reserve(state, item, 'chat', '', null)
+  expect(run).toMatchObject({ item: item.id, stage: 'design', repo: null, trigger: 'chat' })
+})
+
+it('commits owner document edits and rejects a stale draft without overwriting the invocation result', async () => {
+  const state = initialState()
+  const item = addRequirement(state, { stage: 'design', visit: 2 })
+  const runId = randomUUID() as RunId
+  state.runs.push({ id: runId, sessionId: 'session-archived', item: item.id, repo: item.repo, stage: 'analysis', visit: 1,
+    template: 'technical-analysis', version: 1, trigger: 'run', status: 'success', started: 0, ended: 1, input: '',
+    outcome: 'completed', result: '# Original', retryOf: null,
+    documents: [{ nodeId: 'analysis', name: 'Technical analysis', fileName: 'analysis.md' }] })
+  const { service, pool, close } = await mount(await poolWithState(state))
+  await service.saveDocument(item.id, 'analysis', runId, '# Original', '# Owner edit\n')
+  await expect(service.saveDocument(item.id, 'analysis', runId, '# Original', '# Stale')).rejects.toMatchObject({
+    details: { reason: 'documentChanged' },
+  })
+  await close()
+  const reloaded = await mount(pool)
+  const snapshot = await reloaded.service.snapshot()
+  expect(snapshot.runs[0]?.result).toBe('# Original')
+  expect(archivedDocuments(item, snapshot.runs, undefined)).toMatchObject([{ markdown: '# Owner edit\n' }])
+})
 
 it('commits simultaneous daily start and once drain before dispatch and consumes the one-time rule', async () => {
   const state = initialState()

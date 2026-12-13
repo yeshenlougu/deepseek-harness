@@ -48,6 +48,7 @@ const config = fileURLToPath(new URL('./cordis.yml', import.meta.url))
 const workspace = await mkdtemp(join(process.argv[2] ?? tmpdir(), 'dsh-pipeline-composition-'))
 try {
   process.env.DSH_PIPELINE_TEST_STORAGE = join(workspace, 'storage')
+  process.env.DSH_PIPELINE_TEST_SESSIONS = join(workspace, 'sessions')
   const checkout = join(workspace, 'checkout')
   process.env.DSH_PIPELINE_TEST_DEFAULT_WORKSPACE = checkout
   process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT = join(workspace, 'analysis')
@@ -193,8 +194,13 @@ try {
     assert.equal(analysis.state.runs.some(run => run.item === unassigned), false)
     await assert.rejects(setRepositories(id, related, []), invalid)
     assert.deepEqual((await rpc('snapshot')).requirements.find(item => item.id === id).relatedRepos, [related])
-    await invoke(id, 'chat')
-    await waitForRun('design', 2)
+    await rpc('saveDocument', { id, nodeId: 'analysis', runId: analysis.record.id,
+      expected: analysis.record.result, markdown: '# Owner edited the analysis.' })
+    const designSession = await rpc('openDesignDiscussion', { id })
+    const discussion = await waitForRun('design', 2, id, 'success', null, 'chat')
+    assert.equal(discussion.record.sessionId, designSession)
+    assert.equal(await rpc('openDesignDiscussion', { id }), designSession)
+    assert.ok(adapter.prompts.at(-1).includes('# Owner edited the analysis.'))
     await invoke(id, 'finalize')
     await waitForRun('design', 2, id, 'success', null, 'finalize')
     await bindAuto('audit', 'review-checkout')
@@ -238,7 +244,8 @@ try {
     ])
 
     for (const { id: template, versions: [{ prompt }] } of factory.templates) {
-      assert.ok(adapter.prompts.some(message => message.startsWith(`${prompt}\n\n在需求的主仓库中工作。`)
+      const instruction = template === 'design-chat' ? '围绕已有需求和前序结果讨论设计' : '在需求的主仓库中工作。'
+      assert.ok(adapter.prompts.some(message => message.startsWith(`${prompt}\n\n${instruction}`)
         && message.includes('"title": "Prepared requirement"') && message.includes('Local changes remain untouched.')), template)
     }
     assert.equal(await readFile(dirtyFile, 'utf8'), localWork)

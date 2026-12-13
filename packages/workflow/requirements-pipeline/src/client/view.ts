@@ -4,8 +4,9 @@ import type { SubmitEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-requirements-pipeline/remote'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { PipelineRefusalReason, PipelineState, Stage, Trigger } from '../types.ts'
+import type { PipelineRefusalReason, PipelineState, RequirementId, Stage, Trigger } from '../types.ts'
 import type { Key } from './locale.ts'
 
 /** Display order follows the main flow, with the return lane before audit. */
@@ -18,8 +19,24 @@ export type Commands = Pick<Context['remote']['requirementsPipeline'],
   'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'removeRequirement' | 'setRepositories' | 'addCriterion' | 'block' | 'confirm' | 'sendBack'
   | 'setDefaults' | 'setConcurrency' | 'setWorkflowDiagram' | 'saveTemplate' | 'bindRole' | 'invoke'
   | 'addSchedule' | 'removeSchedule' | 'setStageAutomatic'
-  | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
+  | 'openDesignDiscussion' | 'saveDocument' | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
   & { openSession: (sessionId: string) => Promise<void>; pickDirectory?: () => Promise<string | null> }
+/** Start or look up a design discussion and navigate to its Session.
+ * @param commands - Current profile's pipeline and workspace commands.
+ * @param id - Requirement whose current design visit owns the discussion.
+ * @returns Success after opening the Session, or the command's refusal.
+ */
+export async function openDesignSession(commands: Commands, id: RequirementId): Promise<RemoteResult<string>> {
+  const result = await commands.openDesignDiscussion(id)
+  if (!result.ok) return result
+  try { await commands.openSession(result.value) }
+  catch (cause) {
+    return { ok: false, error: new RemoteError('requirementsPipeline/refused', 'Could not open the design conversation.',
+      { reason: 'discussionUnavailable' }, { cause }) }
+  }
+  return result
+}
+
 /** Page labels supplied through the standard locale seat. */
 export type T = (key: Key, params?: Record<string, string | number>) => string
 /** Run one mutating command; callbacks run only on a successful reply. */
@@ -31,7 +48,7 @@ const refusalLabels = {
   invalid: 'invalidRequest', missing: 'missingRecord', running: 'repositoryBusy', blocked: 'requestBlocked',
   criteria: 'needsCriterion', result: 'needsResult', checkout: 'checkoutFailed', dirty: 'dirtyCheckout',
   upstream: 'upstreamMissing', scan: 'scanFailed', storage: 'storageUnavailable', repositoryRequired: 'repositoryRequired',
-  workspace: 'boardWorkspaceFailed',
+  workspace: 'boardWorkspaceFailed', documentChanged: 'boardDocumentChanged', discussionUnavailable: 'boardDiscussionUnavailable',
 } as const
 
 type RefusalLabels = Partial<Record<PipelineRefusalReason, Key>>

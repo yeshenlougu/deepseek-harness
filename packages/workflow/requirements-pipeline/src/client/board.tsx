@@ -9,7 +9,7 @@ import {
   SegmentedTabs, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
-import { defaultPipelineDefaults } from '../milestones.ts'
+import { canEditRepositories, defaultPipelineDefaults } from '../milestones.ts'
 import type {
   AnalysisWorkspacePreview, AutomaticMilestone, Criterion, InitialAnalysis, PipelineState,
   Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowDiagram,
@@ -17,8 +17,9 @@ import type {
 import { archivedDocuments } from '../workflow-documents.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from '../workflow-diagram.ts'
 import { BoardSchedule } from './board-schedule.tsx'
+import { DocumentEditor } from './document-editor.tsx'
 import type { Key } from './locale.ts'
-import { field, stages, submit, triggers, usePipelineAction } from './view.ts'
+import { field, openDesignSession, stages, submit, triggers, usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
 import css from './page.module.css'
 import boardCss from './board.module.css'
@@ -45,6 +46,7 @@ interface Progress {
   canRun: boolean
   canConfirm: boolean
   choices: readonly Trigger[]
+  discussion: { existing: boolean; disabled: boolean } | undefined
 }
 
 const analysisProgress = {
@@ -79,8 +81,12 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   const terminalFirst = (item.stage === 'design' && item.flow?.design === 'automatic') || item.stage === 'done'
   const orderedTriggers = terminalFirst ? ['finalize', 'run', 'chat'] as const : triggers
   const choices = role === undefined ? [] : orderedTriggers
-    .filter(trigger => role.calls[trigger] !== undefined)
-  const condition = { latest, canRun, canConfirm, choices }
+    .filter(trigger => role.calls[trigger] !== undefined && (item.stage !== 'design' || trigger !== 'chat'))
+  const existingDiscussion = runs.some(run => run.visit === item.visit && run.stage === 'design' && run.trigger === 'chat'
+    && (run.status === 'success' || run.status === 'running'))
+  const discussion = item.stage === 'design' && (role?.calls.chat !== undefined || existingDiscussion)
+    ? { existing: existingDiscussion, disabled: !existingDiscussion && (!!item.block || active || occupied || canConfirm) } : undefined
+  const condition = { latest, canRun, canConfirm, choices, discussion }
   if (manualInitial) {
     if (item.block) return { ...condition, statusKey: 'blocked', tone: 'warning', hint: 'unblockHint' }
     if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
@@ -95,6 +101,9 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
     return { ...condition, statusKey: latest.status === 'failed' ? 'runFailed' : latest.status, tone: 'error', hint: occupied ? 'waitRepository' : 'retryHint' }
   }
   if (item.stage === 'done') return { ...condition, statusKey: 'done', tone: 'complete', hint: undefined }
+  if (discussion && (item.repo === null || !item.tasks.length)) {
+    return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'boardDesignFinalizePrerequisites' }
+  }
   if (item.repo === null) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'repositoryRequired' }
   if (!item.tasks.length) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'needsCriterion' }
   if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
@@ -507,9 +516,8 @@ function RequirementDetail({
   const [editingRepositories, setEditingRepositories] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const analysis = item.analysis
-  const canBindAfterAnalysis = analysis !== undefined && !analysisPending(analysis)
-    && runs.every(run => run.initialAnalysis && run.repo === null)
-  const repositoriesLocked = item.stage === 'done' || (runs.length !== 0 && !canBindAfterAnalysis)
+  const repositoriesLocked = !canEditRepositories(item, runs)
+    || runs.some(run => run.status === 'running')
   const primaryPath = item.repo === null ? undefined : repositoryPaths.get(item.repo)
   const relatedPaths = (item.relatedRepos ?? []).flatMap((repo) => {
     const path = repositoryPaths.get(repo)
@@ -528,7 +536,6 @@ function RequirementDetail({
     value: document.nodeId, id: `${documentId}-node-${document.nodeId}`, panelId: `${documentId}-panel-${document.nodeId}`,
     label: document.name || t(document.stage),
   }))
-  const activeDocument = documents.find(document => document.nodeId === selectedDocument)
   const activeTab = documentTabs.find(tab => tab.value === selectedDocument)
   const markdownLabels = useMemo(() => ({
     code: { copyLabel: t('boardDocumentCopyCode'), copiedLabel: t('boardDocumentCopiedCode') }, footnotes: t('boardDocumentFootnotes'),
@@ -549,9 +556,17 @@ function RequirementDetail({
             {item.autoExcluded && <span className={css.exclusion}>{t('excludedAutomatic')}</span>}
           </div>
         </div>
-        <Button variant="outline" size="sm" aria-haspopup="dialog" disabled={busy || readOnly || deleteBlocked}
-          title={deleteBlocked ? t('boardDeleteRunning') : undefined} onClick={() => { setConfirmingDelete(true) }}>{t('boardDelete')}</Button>
+        <div className={css.actionRow}>
+          {progress.discussion && <Button variant="primary" size="sm" disabled={busy || readOnly || progress.discussion.disabled}
+            onClick={() => {
+              action(() => openDesignSession(commands, item.id), onClose)
+            }}>{t(progress.discussion.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion')}</Button>}
+          <Button variant="outline" size="sm" aria-haspopup="dialog" disabled={busy || readOnly || deleteBlocked}
+            title={deleteBlocked ? t('boardDeleteRunning') : undefined}
+            onClick={() => { setConfirmingDelete(true) }}>{t('boardDelete')}</Button>
+        </div>
       </header>
+      {failure && <p className={css.notice} role="alert">{failure}</p>}
       <SegmentedTabs items={[original, ...documentTabs]} value={activeTab?.value ?? original.value}
         label={t('boardDocumentTabs')} className={boardCss.documentTabs} size="sm" onChange={setSelectedDocument} />
       <section className={css.detailSection} role="tabpanel" id={original.panelId} aria-labelledby={original.id}
@@ -576,7 +591,6 @@ function RequirementDetail({
             </fieldset>
           </form>
         </details>}
-        {failure && <p className={css.notice} role="alert">{failure}</p>}
         <section className={css.detailSection}>
           <div className={css.sectionHeading}>
             <h3>{t('associatedRepositories')}</h3>
@@ -592,17 +606,9 @@ function RequirementDetail({
       </section>
       {documents.map(document => <section key={document.nodeId} role="tabpanel" tabIndex={0}
         id={`${documentId}-panel-${document.nodeId}`} aria-labelledby={`${documentId}-node-${document.nodeId}`}
-        hidden={activeDocument !== document} className={boardCss.documentPanel}>
-        {activeDocument === document && <>
-          <header className={boardCss.documentToolbar}>
-            <code>{document.fileName}</code>
-            <a href={`data:text/markdown;charset=utf-8,${encodeURIComponent(document.markdown.toWellFormed())}`}
-              download={document.fileName}>{t('boardDownloadDocument')}</a>
-          </header>
-          <div className={boardCss.documentMarkdown}>
-            <MarkdownText text={document.markdown} labels={markdownLabels} omitHtml />
-          </div>
-        </>}
+        hidden={activeTab?.value !== document.nodeId} className={boardCss.documentPanel}>
+        <DocumentEditor document={document} active={activeTab?.value === document.nodeId} item={item.id} commands={commands}
+          readOnly={readOnly} labels={markdownLabels} t={t} />
       </section>)}
       <TransitionHistory item={item} runs={runs} t={t} />
       {editingRepositories && <EditRepositories item={item} repositories={repositories} commands={commands} t={t}
@@ -656,7 +662,8 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
   const { action, navigate, busy, failure } = usePipelineAction(t)
   const retry = failedRun(progress.latest)
   const analysisSession = item.analysis?.sessionAvailable ? item.analysis.sessionId : undefined
-  const latestSession = lastRun?.initialAnalysis ? undefined : lastRun?.sessionId
+  const latestSession = lastRun?.initialAnalysis || (item.stage === 'design' && lastRun?.trigger === 'chat')
+    ? undefined : lastRun?.sessionId
   const active = progress.tone === 'running'
   const disabled = busy || readOnly
   const stageDisabled = disabled || active
@@ -697,6 +704,11 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
       <span className={boardCss.itemSummary}>{item.description || t('boardNoDescription')}</span>
       {progress.hint && <span className={boardCss.cardHint}>{t(progress.hint)}</span>}
     </button>
+    {!multi && progress.discussion && <div className={boardCss.cardDiscussion}>
+      <Button variant="outline" size="sm" disabled={disabled || progress.discussion.disabled} onClick={() => {
+        action(() => openDesignSession(commands, item.id))
+      }}>{t(progress.discussion.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion')}</Button>
+    </div>}
     <div className={boardCss.requirementMenu}>
       <Menu open={menu !== undefined} onClose={() => { setMenu(undefined) }} align={menu === 'button' ? 'end' : 'start'}
         anchorPoint={typeof menu === 'object' ? menu : undefined} returnFocus={menuFocus} portal autoFocus
@@ -717,7 +729,7 @@ function RequirementCard({ item, progress, lastRun, commands, readOnly, multi, s
         {latestSession && latestSession !== analysisSession && <MenuItemButton disabled={busy} onSelect={() => {
           select(() => { navigate(() => commands.openSession(latestSession)) })
         }}>{t('openConversation')}</MenuItemButton>}
-        {retry && (canChangeStage || item.stage === 'done')
+        {retry && !(item.stage === 'design' && retry.trigger === 'chat') && (canChangeStage || item.stage === 'done')
           && (progress.canRun || (retry.initialAnalysis && !analysisPending(item.analysis)))
           && <MenuItemButton disabled={stageDisabled} onSelect={() => {
             select(() => { action(() => commands.invoke(item.id, retry.trigger, '', retry.id)) })

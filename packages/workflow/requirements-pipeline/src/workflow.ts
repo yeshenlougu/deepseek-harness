@@ -227,11 +227,14 @@ export function reserve(
     && !allowsAutomaticInitialAnalysis(state, item)
   requireCondition(!queued || fromQueue || manualClaim, 'running', 'The first technical analysis is already queued.')
   const earlier = retryOf === null ? undefined : retryTarget(state, item, trigger, retryOf)
+  const discussion = item.stage === 'design' && trigger === 'chat'
   if (!queued) {
     requireCondition(!earlier?.initialAnalysis, 'invalid', 'Retry the initial analysis through its queue.')
     requireCondition(!state.runs.some(run => run.item === item.id && run.visit === item.visit && run.initialAnalysis), 'invalid', 'Retry or confirm the technical analysis already recorded for this stage.')
-    requireCondition(item.tasks.length > 0, 'criteria', 'Add at least one subtask with an acceptance criterion.')
-    requireCondition(item.repo !== null, 'repositoryRequired', 'Select a primary repository before running this requirement.')
+    if (!discussion) {
+      requireCondition(item.tasks.length > 0, 'criteria', 'Add at least one subtask with an acceptance criterion.')
+      requireCondition(item.repo !== null, 'repositoryRequired', 'Select a primary repository before running this requirement.')
+    }
   }
   const repositories = reservedRepositories(item, earlier)
   requireCondition(!repositories.some(id => repositoryBusy(state, id)), 'running', 'A repository has an active invocation.')
@@ -243,7 +246,6 @@ export function reserve(
   const template = state.templates.find(entry => entry.id === binding.template)
   const version = template?.versions.find(entry => entry.version === binding.version)
   requireCondition(version, 'invalid', 'The bound role function version is unavailable.')
-  if (!queued) requireCondition(item.repo !== null && item.tasks.length > 0, 'criteria', 'A repository and acceptance criterion are required to run this stage.')
   const repo = earlier?.initialAnalysis ? earlier.repo : item.repo
   const run: Run = {
     id: randomUUID() as RunId, sessionId: queued?.sessionId ?? `session-${randomUUID()}`, item: item.id, repo,

@@ -2,6 +2,16 @@
 import { automaticMilestones } from './milestones.ts'
 import type { Requirement, Run, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDocument } from './types.ts'
 
+/** Maximum length of a saved, editable document. */
+export const workflowDocumentLimit = 64_000
+
+/** Archived Markdown and the run that owns it. */
+export interface ArchivedDocument extends WorkflowDocument {
+  stage: Stage
+  runId: Run['id']
+  markdown: string
+}
+
 const defaultNames: Record<Stage, string> = {
   analysis: 'analysis.md', design: 'design.md', development: 'implementation.md',
   audit: 'audit.md', acceptance: 'review.md', rework: 'rework.md', done: 'completion.md',
@@ -38,8 +48,7 @@ export function documentsForStage(diagram: WorkflowDiagram | undefined, stage: S
  * @param diagram - Current node configuration, used for historical runs without archive metadata.
  * @returns The documents in the order each node first archived a result.
  */
-export function archivedDocuments(item: Requirement, runs: readonly Run[], diagram: WorkflowDiagram | undefined):
-(WorkflowDocument & { stage: Stage; markdown: string })[] {
+export function archivedDocuments(item: Requirement, runs: readonly Run[], diagram: WorkflowDiagram | undefined): ArchivedDocument[] {
   const pastVisits = new Set<string>()
   let nextStage = item.stage
   let nextVisit = item.visit
@@ -49,11 +58,14 @@ export function archivedDocuments(item: Requirement, runs: readonly Run[], diagr
     nextStage = run.stage
     nextVisit = run.visit
   }
-  const documents = new Map<string, WorkflowDocument & { stage: Stage; markdown: string }>()
+  const documents = new Map<string, ArchivedDocument>()
   for (const run of runs) {
     if (run.status !== 'success' || !run.result.trim()) continue
     const archived = run.documents ?? (pastVisits.has(run.id) && run.trigger !== 'chat' ? documentsForStage(diagram, run.stage) : [])
-    for (const document of archived) documents.set(document.nodeId, { ...document, stage: run.stage, markdown: run.result })
+    for (const document of archived) {
+      const markdown = run.documentEdits?.find(edit => edit.nodeId === document.nodeId)?.markdown ?? run.result
+      documents.set(document.nodeId, { ...document, stage: run.stage, runId: run.id, markdown })
+    }
   }
   return [...documents.values()]
 }

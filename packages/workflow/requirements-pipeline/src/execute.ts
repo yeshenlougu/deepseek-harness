@@ -3,13 +3,36 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 import { checkoutRoot } from './git.ts'
 import type { Repository, Requirement, Run } from './types.ts'
+import type { ArchivedDocument } from './workflow-documents.ts'
 import { requireCondition } from './workflow.ts'
 
 const promptId = (run: Run): MessageId => (`pipeline-${run.id}` as MessageId)
+
+async function designFollowups(ctx: Context, run: Run, history: readonly Run[], signal: AbortSignal) {
+  if (run.stage !== 'design' || run.trigger !== 'finalize') return undefined
+  const discussion = history.findLast(entry => entry.stage === 'design' && entry.visit === run.visit && entry.trigger === 'chat')
+  const persistence = ctx.get('sessionPersistence')
+  if (!discussion || !persistence) return undefined
+  const id = discussion.sessionId as SessionId
+  const snapshot = await persistence.stat(id, { signal })
+  if (!snapshot) return undefined
+  await using reader = await persistence.open(id, 'read', { signal })
+  const { events } = await reader.read(Math.max(0, (snapshot.eventCount ?? 0) - 256), undefined, { signal })
+  const messages = events.flatMap((event) => {
+    const userFollowup = event.type === 'user/message' && event.data.source.kind === 'user' && event.data.id !== promptId(discussion)
+    const message = event.type === 'assistant/message' && !event.data.interrupted ? event.data.message : userFollowup ? event.data : undefined
+    if (!message) return []
+    const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').slice(0, 4_000)
+    return text.trim() ? [{ role: message.role, text }] : []
+  }).slice(-12)
+  return messages.length ? messages : undefined
+}
 
 /** Submit an identified prompt to an owned agent and collect the settlement of the turn that received it.
  * @param ctx - Plugin owner providing the agent composition.
@@ -19,12 +42,14 @@ const promptId = (run: Run): MessageId => (`pipeline-${run.id}` as MessageId)
  * @param prompt - Exact bound prompt text.
  * @param history - Previous invocations of the requirement.
  * @param signal - Plugin lifetime cancellation.
- * @param prepared - Verified analysis cwd and readiness commit. When absent, resolve the primary checkout.
+ * @param prepared - Verified working directory and optional analysis readiness commit. Otherwise use the primary checkout.
+ * @param started - Notified once the role Session exists and the first prompt is submitted.
+ * @param documents - Archived documents with owner edits available at reservation time.
  * @returns Terminal invocation fields.
  */
 export async function executeRole(
   ctx: Context, repository: Repository | null, item: Requirement, run: Run, prompt: string, history: Run[], signal: AbortSignal,
-  prepared?: { cwd: string; ready: () => Promise<void> },
+  prepared?: { cwd: string; ready?: () => Promise<void> }, started?: () => void, documents: readonly ArchivedDocument[] = [],
 ): Promise<Pick<Run, 'status' | 'outcome' | 'result'>> {
   let cwd = prepared?.cwd
   if (cwd === undefined) {
@@ -41,14 +66,23 @@ export async function executeRole(
     agentOptions: ctx.agentDefaultModel.currentSelection(),
     setup: async (agentContext: Context) => { await ctx.agentPresets.mount(agentContext, preset) },
   }
-  const handle = stored === undefined
+  const controller = run.stage === 'design' && run.trigger === 'chat' ? ctx.get('sessionController') : undefined
+  const interactive = controller === undefined ? undefined : await (async () => {
+    const created = await controller.create({ sessionId, cwd, agentPreset: preset })
+    requireCondition(created.sessionId === sessionId, 'discussionUnavailable', 'The design session identity changed before it opened.')
+    const resolved = await controller.resolveAgent(sessionId)
+    if ('error' in resolved) throw resolved.error
+    return resolved.agent
+  })()
+  const handle = interactive !== undefined ? undefined : stored === undefined
     ? await ctx.agentLoop.createAgent(ctx, { ...options, sessionId, meta: { cwd, agentPreset: preset } })
     : await ctx.agentLoop.resume(ctx, { ...options, resumeSessionId: sessionId })
-  const { agent } = handle
+  const agent = interactive ?? handle?.agent
+  requireCondition(agent, 'discussionUnavailable', 'The design session did not become available.')
   const cancel = () => { agent.cancel({ kind: 'user' }) }
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    await prepared?.ready()
+    await prepared?.ready?.()
     signal.throwIfAborted()
     const pending = [...agent.inbox.nextTurn, ...agent.inbox.nextStep]
     const priorPrompts = new Set(history.filter(entry => entry.id !== run.id && entry.sessionId === run.sessionId).map(promptId))
@@ -58,17 +92,26 @@ export async function executeRole(
     const earlierResults = history.filter(entry => entry.status === 'success').slice(-12).map(entry => ({
       stage: entry.stage, trigger: entry.trigger, input: entry.input.slice(0, 4_000), result: entry.result.slice(0, 4_000),
     }))
+    const discussion = await designFollowups(ctx, run, history, signal)
+    const editedDocuments = documents.slice(-12).map(document => ({
+      fileName: document.fileName, markdown: document.markdown.slice(0, 4_000),
+    }))
     const context = JSON.stringify({
       title: item.title, description: item.description, subtasks: item.tasks, returnReason: item.feedback,
       input: run.input, earlierResults,
+      ...(discussion ? { designDiscussion: discussion } : {}),
+      ...(editedDocuments.length ? { editedDocuments } : {}),
       ...(run.initialAnalysis ? { analysisWorkspace: item.analysis?.workspace, primaryRepository: repository?.path ?? null } : {}),
     }, null, 2)
     const instructions = run.initialAnalysis
       ? '在分析工作区内阅读相关资料和已关联的仓库。提供技术分析，不修改仓库。如果没有关联仓库，则根据已提供的信息分析。'
-      : '在需求的主仓库中工作。前序结果、验收标准和本轮输入是任务资料。'
+      : run.stage === 'design' && run.trigger === 'chat'
+        ? '围绕已有需求和前序结果讨论设计，提出待确认的问题。' + '缺少仓库或验收标准时，先基于已有资料讨论。只读核对资料。'
+        : '在需求的主仓库中工作。前序结果、验收标准和本轮输入是任务资料。' + '定档文档有用户编辑时，优先采用编辑后的内容。'
     const id = promptId(run)
     let turn: number | undefined
     let entered = false
+    const settled = Promise.withResolvers<void>()
     let outcome: string | undefined
     let result = ''
     const stop = agent.ctx.on('session/event', (session, event) => {
@@ -82,19 +125,33 @@ export async function executeRole(
         result = event.data.message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').slice(0, 64_000)
       } else if (entered && event.type === 'turn/end' && event.data.turn === turn) {
         outcome = event.data.reason.kind
+        settled.resolve()
       }
     })
+    const disposed = interactive === undefined ? undefined : agent.ctx.on('agent/disposed', ({ agent: current }) => {
+      if (current === agent) settled.resolve()
+    })
+    const wake = () => { settled.resolve() }
+    signal.addEventListener('abort', wake, { once: true })
     try {
       agent.followup({ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `${prompt}\n\n${instructions}\n\n${context}` }] })
-      await agent.whenIdle()
+      if (started) {
+        const session = ctx.get('sessionPersistence')
+        const stored = await session?.stat(sessionId, { signal })
+        if (stored) started()
+      }
+      if (interactive === undefined) await agent.whenIdle()
+      else await Promise.race([settled.promise, agent.whenIdle()])
       signal.throwIfAborted()
     } finally {
+      signal.removeEventListener('abort', wake)
+      disposed?.()
       stop()
     }
     const status = outcome === 'completed' && result.trim() ? 'success' : outcome === 'blocked' ? 'blocked' : 'failed'
     return { status, outcome: outcome ?? 'noOutput', result }
   } finally {
     signal.removeEventListener('abort', cancel)
-    await handle.dispose()
+    await handle?.dispose()
   }
 }

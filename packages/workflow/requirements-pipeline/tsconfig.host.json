@@ -4,11 +4,13 @@
   "include": ["src/*.ts"],
   "references": [
     { "path": "../../../vendor/cordis" },
+    { "path": "../../api/session-controller/tsconfig.host.json" },
     { "path": "../../core/agent-default-model" },
     { "path": "../../core/agent-loop" },
     { "path": "../../core/session" },
     { "path": "../../llm/llm" },
     { "path": "../../preset/agent-preset-registry" },
+    { "path": "../../session/session-persistence" },
     { "path": "../../storage/storage" },
     { "path": "../../typert/protocol" },
     { "path": "../../util/brand" },

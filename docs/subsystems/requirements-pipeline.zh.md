@@ -227,6 +227,21 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>
 
+/** Save an owner edit to the current archived document without rewriting invocation history.
+ * @param id - Requirement that owns the document.
+ * @param nodeId - Workflow node whose document is being edited.
+ * @param runId - Invocation that supplied the document when editing began.
+ * @param expected - Markdown visible when editing began.
+ * @param markdown - Replacement Markdown, including its original whitespace.
+ */
+@Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string, markdown: string): Promise<void>
+
+/** Open the design Session for this visit or start the design role and return its Session once available.
+ * @param id - Requirement in the design stage.
+ * @returns The Session ID to open in the workspace.
+ */
+@Remote async openDesignDiscussion(id: RequirementId): Promise<SessionId>
+
 /** Start an invocation, or retry one using its original prompt version and input.
  * @param id - Requirement to run.
  * @param trigger - Stage trigger to invoke.
@@ -235,6 +250,8 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void>
 ```
+
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/workflow/requirements-pipeline/src/index.ts`](../../packages/workflow/requirements-pipeline/src/index.ts)
 <!-- END GENERATED cordis-surface -->

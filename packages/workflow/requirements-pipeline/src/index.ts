@@ -3,15 +3,17 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { KvUnit } from '@deepseek-ai/dsh-storage'
 import { z } from 'zod'
 import { isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, previewAnalysisWorkspace } from './analysis-workspace.ts'
 import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
 import { executeRole } from './execute.ts'
-import { advanceMilestones, automaticMilestones, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
-import { allowsStageAutomation } from './workflow-diagram.ts'
-import { documentsForStage } from './workflow-documents.ts'
+import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
+import { allowsStageAutomation, workflowDiagramLimits } from './workflow-diagram.ts'
+import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
+import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
@@ -40,8 +42,7 @@ const MAX_SUBTASKS = 50
 function repositoryEditable(state: PipelineState, id: RequirementId): { item: Requirement; hasHistory: boolean } {
   const item = editable(state, id)
   const runs = state.runs.filter(run => run.item === id)
-  const canBindAfterAnalysis = item.analysis && item.analysis.status !== 'queued' && runs.every(run => run.initialAnalysis && run.repo === null)
-  requireCondition(!runs.length || canBindAfterAnalysis, 'invalid', 'Repository associations are locked after the first invocation.')
+  requireCondition(canEditRepositories(item, runs), 'invalid', 'Repository associations are locked after the first invocation.')
   return { item, hasHistory: runs.length > 0 }
 }
 
@@ -79,6 +80,7 @@ type Invocation = {
   prompt: string
   repository: Repository | null
   history: Run[]
+  documents: ArchivedDocument[]
 }
 
 function reserveInvocation(
@@ -86,10 +88,10 @@ function reserveInvocation(
 ): Invocation {
   const reserved = reserve(state, item, trigger, input, retryOf, fromQueue)
   const repo = reserved.run.repo
-  return {
-    item, ...reserved, repository: repo === null ? null : repositoryAt(state, repo),
-    history: state.runs.filter(run => run.item === item.id),
-  }
+  const history = state.runs.filter(run => run.item === item.id)
+  const documents = archivedDocuments(item, history, state.workflowDiagram)
+    .filter(doc => history.some(run => run.id === doc.runId && run.documentEdits?.some(edit => edit.nodeId === doc.nodeId)))
+  return { item, ...reserved, repository: repo === null ? null : repositoryAt(state, repo), history, documents }
 }
 
 const absoluteDirectory = z.string().max(4_096).refine(isAbsolute, 'Enter an absolute Host directory.')
@@ -689,6 +691,63 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
+  /** Save an owner edit to the current archived document without rewriting invocation history.
+   * @param id - Requirement that owns the document.
+   * @param nodeId - Workflow node whose document is being edited.
+   * @param runId - Invocation that supplied the document when editing began.
+   * @param expected - Markdown visible when editing began.
+   * @param markdown - Replacement Markdown, including its original whitespace.
+   */
+  @Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string, markdown: string): Promise<void> {
+    await this.edit((state) => {
+      requireCondition(typeof markdown === 'string' && markdown.length <= workflowDocumentLimit,
+        'invalid', 'The Markdown exceeds the document length limit.')
+      const item = state.requirements.find(entry => entry.id === id)
+      requireCondition(item, 'missing', 'The requirement could not be found.')
+      const runs = state.runs.filter(run => run.item === id)
+      const document = archivedDocuments(item, runs, state.workflowDiagram).find(entry => entry.nodeId === nodeId)
+      requireCondition(document?.runId === runId && document.markdown === expected,
+        'documentChanged', 'The document changed after editing began.')
+      const run = runs.find(entry => entry.id === runId)
+      requireCondition(run, 'missing', 'The archived invocation could not be found.')
+      const edits = (run.documentEdits ?? []).filter(edit => edit.nodeId !== nodeId)
+      const limit = workflowDiagramLimits.maxNodes
+      requireCondition(edits.length < limit, 'invalid', 'The archived invocation has too many edited documents.')
+      run.documentEdits = [...edits, { nodeId, markdown }]
+    })
+  }
+
+  /** Open the design Session for this visit or start the design role and return its Session once available.
+   * @param id - Requirement in the design stage.
+   * @returns The Session ID to open in the workspace.
+   */
+  @Remote async openDesignDiscussion(id: RequirementId): Promise<SessionId> {
+    return this.owner(async () => {
+      const persistence = this.ctx.get('sessionPersistence')
+      requireCondition(persistence, 'discussionUnavailable', 'Design sessions need profile session storage.')
+      const selection = await this.transact(async (state) => {
+        const item = state.requirements.find(entry => entry.id === id)
+        requireCondition(item?.stage === 'design', 'invalid', 'Open the discussion while the requirement is in design.')
+        const runs = state.runs.filter(run => run.item === id && run.visit === item.visit && run.stage === 'design')
+        const prior = runs.findLast(run => run.trigger === 'chat')
+        const signal = this.lifetime.signal
+        const session = prior?.sessionId as SessionId | undefined
+        const stored = session && await persistence.stat(session, { signal })
+        if (stored) return { session: stored.header.id } as const
+        const latest = runs.at(-1)
+        requireCondition(latest?.trigger !== 'finalize' || latest.status !== 'success', 'invalid', 'The design is already finalized.')
+        return { invocation: reserveInvocation(state, item, 'chat', '', null) } as const
+      }, selection => 'invocation' in selection)
+      if ('session' in selection) return selection.session
+      const ready = Promise.withResolvers<boolean>()
+      const task = this.launch(selection.invocation, () => ready.resolve(true))
+      const started = await Promise.race([ready.promise, task.then(() => false)])
+      requireCondition(started, 'discussionUnavailable',
+        'The design session could not be opened. Check the configured model and workspace.')
+      return selection.invocation.run.sessionId as SessionId
+    })
+  }
+
   /** Start an invocation, or retry one using its original prompt version and input.
    * @param id - Requirement to run.
    * @param trigger - Stage trigger to invoke.
@@ -707,17 +766,18 @@ export default class RequirementsPipeline extends TypertRemoteService {
         return reserveInvocation(state, item, trigger, supplied, retryOf)
       })
       if (invocation === undefined) this.pump()
-      else this.launch(invocation)
+      else void this.launch(invocation)
     })
   }
 
-  private launch(invocation: Invocation): void {
-    const task = this.complete(invocation)
+  private launch(invocation: Invocation, started?: () => void): Promise<void> {
+    const task = this.complete(invocation, started)
     this.tasks.add(task)
     void task.then(() => { this.tasks.delete(task); this.pump() }, (error: unknown) => {
       this.tasks.delete(task)
       if (!this.lifetime.signal.aborted) this.ctx.logger.error('requirements-pipeline: could not record invocation result', error)
     })
+    return task
   }
 
   private async verifyAnalysisRoot({ workspace }: InitialAnalysis): Promise<void> {
@@ -734,7 +794,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     }
   }
 
-  private async complete({ repository, item, run, prompt, history }: Invocation): Promise<void> {
+  private async complete({ repository, item, run, prompt, history, documents }: Invocation, started?: () => void): Promise<void> {
     const analysis = run.initialAnalysis ? item.analysis : undefined
     const signal = this.lifetime.signal
     let failure: InitialAnalysis['failure']
@@ -742,7 +802,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     let result: Pick<Run, 'status' | 'outcome' | 'result'>
     try {
       signal.throwIfAborted()
-      let prepared: { cwd: string; ready: () => Promise<void> } | undefined
+      let prepared: { cwd: string; ready?: () => Promise<void> } | undefined
       if (analysis) {
         failure = 'workspace'
         await this.verifyAnalysisRoot(analysis)
@@ -754,8 +814,11 @@ export default class RequirementsPipeline extends TypertRemoteService {
           current.status = 'running'
           current.sessionAvailable = true
         }) }
+      } else if (run.stage === 'design' && run.trigger === 'chat' && repository === null) {
+        const workspace = await planAnalysisWorkspace(await this.analysisDirectories(0), [], undefined, [], signal)
+        prepared = { cwd: workspace.path }
       }
-      result = await executeRole(this.ctx, repository, item, run, prompt, history, signal, prepared)
+      result = await executeRole(this.ctx, repository, item, run, prompt, history, signal, prepared, started, documents)
       if (result.status !== 'failed') failure = undefined
     } catch (error) {
       if (signal.aborted) {

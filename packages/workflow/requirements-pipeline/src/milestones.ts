@@ -1,5 +1,5 @@
 /** Stage routes and profile settings shared by the Host workflow and Client. */
-import type { ActiveStage, PipelineConcurrency, PipelineDefaults, Stage } from './types.ts'
+import type { ActiveStage, PipelineConcurrency, PipelineDefaults, Requirement, Run, Stage } from './types.ts'
 
 /** The primary path, with rework branching back into audit. */
 export const primaryMilestones = ['analysis', 'design', 'development', 'audit', 'acceptance', 'done'] as const
@@ -38,4 +38,14 @@ export function isValidPipelineConcurrency(value: PipelineConcurrency): boolean 
   return value.development === 1 && value.rework === 1
     && [value.global, ...roleLimits].every(limit => Number.isInteger(limit) && limit >= 1 && limit <= maxPipelineConcurrency)
     && roleLimits.reduce((sum, limit) => sum + limit, 0) <= value.global
+}
+
+/** Decide whether repository associations can still be edited.
+ * @param item - Requirement at its current stage.
+ * @param runs - Invocations belonging to this requirement.
+ * @returns Whether no repository-backed work has locked the associations.
+ */
+export function canEditRepositories(item: Requirement, runs: readonly Run[]): boolean {
+  if (item.stage === 'done' || (runs.length && item.analysis?.status === 'queued')) return false
+  return runs.every(run => run.repo === null && (run.initialAnalysis || (run.stage === 'design' && run.trigger === 'chat')))
 }

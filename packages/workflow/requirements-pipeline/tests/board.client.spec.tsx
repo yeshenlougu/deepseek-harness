@@ -4,6 +4,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Board } from '../src/client/board.tsx'
 import { en } from '../src/client/locale.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Commands, T } from '../src/client/view.ts'
 import type { InitialAnalysis, PipelineScheduleRule, PipelineState, RequirementId, RepositoryId, Run, RunId } from '../src/types.ts'
 
@@ -39,7 +40,7 @@ function fixture(overrides: Partial<Commands> = {}): Commands {
     addSchedule: unexpected, removeSchedule: unexpected, removeRequirement: unexpected,
     setPriority: unexpected, setAutoExcluded: unexpected,
     discover: unexpected, register: unexpected, inspect: unexpected, fetch: unexpected, change: unexpected,
-    openSession: unexpected, previewAnalysis: async () => previewDefault,
+    openSession: unexpected, openDesignDiscussion: unexpected, saveDocument: unexpected, previewAnalysis: async () => previewDefault,
     ...overrides,
   }
 }
@@ -400,7 +401,27 @@ it('shows a drained stage as inactive while its running invocation finishes', as
   expect(setStageAutomatic).toHaveBeenCalledWith('development', true)
 })
 
-it('shows only archived node tabs and previews and downloads the committed Markdown', () => {
+it('starts a real design conversation from the card or detail before repository and criteria setup', async () => {
+  const state = initialState()
+  state.requirements = [{ id: itemId, title: 'Discuss checkout design', description: 'Compare options', repo: null,
+    tasks: [], stage: 'design', visit: 1, block: '', feedback: '', automaticMilestones: [] }]
+  const openDesignDiscussion = vi.fn<Commands['openDesignDiscussion']>()
+    .mockResolvedValue({ ok: true, value: 'session-design' as SessionId })
+  const openSession = vi.fn<Commands['openSession']>().mockResolvedValue(undefined)
+  const commands = fixture({ openDesignDiscussion, openSession })
+  const view = render(<Board state={state} t={t} commands={commands} readOnly={false} />)
+  expect(view.getByText(en.boardDesignFinalizePrerequisites)).toBeTruthy()
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: en.boardStartDiscussion })) })
+  expect(openDesignDiscussion).toHaveBeenLastCalledWith(itemId)
+  expect(openSession).toHaveBeenLastCalledWith('session-design')
+  fireEvent.click(view.getByRole('button', { name: 'Discuss checkout design' }))
+  const detail = within(view.getByRole('dialog', { name: 'Discuss checkout design' }))
+  await act(async () => { fireEvent.click(detail.getByRole('button', { name: en.boardStartDiscussion })) })
+  expect(openSession).toHaveBeenCalledTimes(2)
+  expect(view.queryByRole('dialog', { name: 'Discuss checkout design' })).toBeNull()
+})
+
+it('edits and previews archived Markdown without discarding the draft on tab changes', async () => {
   const state = initialState()
   const item = { id: itemId, title: 'Review pipeline documents', repo: null, description: 'Original request', tasks: [],
     stage: 'design', visit: 2, block: '', feedback: '', automaticMilestones: [] } as const
@@ -413,7 +434,8 @@ it('shows only archived node tabs and previews and downloads the committed Markd
   }
   state.runs = [analysis, { ...analysis, id: 'draft' as RunId, stage: 'design', visit: 2, trigger: 'chat',
     result: 'Discussion draft', documents: [] }]
-  const view = render(<Board state={state} t={t} commands={fixture()} readOnly={false} />)
+  const saveDocument = vi.fn<Commands['saveDocument']>().mockResolvedValue({ ok: true, value: undefined })
+  const view = render(<Board state={state} t={t} commands={fixture({ saveDocument })} readOnly={false} />)
   fireEvent.click(view.getByRole('button', { name: item.title }))
   const detail = within(view.getByRole('dialog', { name: item.title }))
   const tabs = within(detail.getByRole('tablist', { name: en.boardDocumentTabs }))
@@ -427,9 +449,21 @@ it('shows only archived node tabs and previews and downloads the committed Markd
   expect(document.activeElement).toBe(investigation)
   const panel = within(detail.getByRole('tabpanel', { name: 'Investigation' }))
   expect(panel.getByRole('heading', { name: 'Analysis evidence' })).toBeTruthy()
-  const link = panel.getByRole('link', { name: en.boardDownloadDocument })
-  expect(link.getAttribute('download')).toBe('anliyze.md')
-  expect(decodeURIComponent(link.getAttribute('href')?.split(',')[1] ?? '')).toBe(analysis.result)
+  expect(panel.getByText('anliyze.md')).toBeTruthy()
+  fireEvent.click(panel.getByRole('button', { name: en.boardEditDocument }))
+  const input = panel.getByRole('textbox', { name: en.boardDocumentSource }) as HTMLTextAreaElement
+  expect(input.value).toBe(analysis.result)
+  const markdown = '# Revised analysis\n'
+  fireEvent.change(input, { target: { value: markdown } })
+  fireEvent.click(original)
+  fireEvent.click(investigation)
+  expect((panel.getByRole('textbox', { name: en.boardDocumentSource }) as HTMLTextAreaElement).value).toBe(markdown)
+  fireEvent.click(panel.getByRole('button', { name: en.boardPreviewDocument }))
+  expect(panel.getByRole('heading', { name: 'Revised analysis' })).toBeTruthy()
+  await act(async () => { fireEvent.click(panel.getByRole('button', { name: en.boardSaveDocument })) })
+  expect(saveDocument).toHaveBeenCalledWith(itemId, 'investigation', analysis.id, analysis.result, markdown)
+  expect(panel.getByRole('status').textContent).toBe(en.boardDocumentSaved)
+  expect(panel.getByRole('heading', { name: 'Revised analysis' })).toBeTruthy()
   const history = within(detail.getByRole('region', { name: en.boardTransitionHistory }))
   expect(history.getAllByRole('listitem').map(row => row.textContent)).toEqual([en.analysis, en.design])
 })

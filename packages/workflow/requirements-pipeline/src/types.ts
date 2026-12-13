@@ -6,7 +6,7 @@ import type { automaticMilestones } from './milestones.ts'
 /** Stable reasons a pipeline operation can be refused, for choosing a recovery action. */
 export type PipelineRefusalReason =
   | 'invalid' | 'missing' | 'running' | 'blocked' | 'criteria' | 'result' | 'repositoryRequired'
-  | 'checkout' | 'dirty' | 'upstream' | 'scan' | 'storage' | 'workspace'
+  | 'checkout' | 'dirty' | 'upstream' | 'scan' | 'storage' | 'workspace' | 'documentChanged' | 'discussionUnavailable'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -141,6 +141,8 @@ export interface Run extends Binding {
   retryOf: RunId | null
   /** Node documents committed when the requirement leaves this visit. Absent on older runs. */
   documents?: WorkflowDocument[]
+  /** Owner-edited Markdown per archived node. The original invocation result is retained. */
+  documentEdits?: { nodeId: string; markdown: string }[]
 }
 /** Editable milestone with role references and a position in canvas coordinates. */
 export interface WorkflowDiagramNode {

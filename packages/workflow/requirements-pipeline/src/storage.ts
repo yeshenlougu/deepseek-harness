@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { automaticMilestones, defaultAutomaticMilestones, isValidPipelineConcurrency } from './milestones.ts'
 import { schedulesSchema } from './schedule.ts'
 import type { PipelineState, RepositoryId, RequirementId, RunId } from './types.ts'
+import { workflowDocumentLimit } from './workflow-documents.ts'
 import { isWorkflowDocumentName, validateWorkflowDiagram, workflowDiagramLimits } from './workflow-diagram.ts'
 
 const requirementId = z.uuid().transform(id => id as RequirementId)
@@ -15,6 +16,7 @@ const version = z.int().positive()
 const binding = z.object({ template: z.string(), version })
 const role = z.object({ auto: z.boolean().optional(), calls: z.partialRecord(trigger, binding) })
 const enabledMilestones = z.array(z.enum(automaticMilestones))
+const nodeId = z.string().max(workflowDiagramLimits.maxIdLength).regex(/^[\w-]+$/u)
 
 /** Flow preferences shared by the saved defaults and individual requirements. */
 export const defaultsSchema = z.object({ analysis: z.boolean(), design: z.enum(['interactive', 'automatic']), audit: z.boolean() })
@@ -79,10 +81,10 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
     documents: z.array(z.object({
-      nodeId: z.string().max(workflowDiagramLimits.maxIdLength).regex(/^[\w-]+$/u),
-      name: z.string().max(workflowDiagramLimits.maxNameLength),
-      fileName: z.string().refine(isWorkflowDocumentName),
+      nodeId, name: z.string().max(workflowDiagramLimits.maxNameLength), fileName: z.string().refine(isWorkflowDocumentName),
     })).max(workflowDiagramLimits.maxNodes).optional(),
+    documentEdits: z.array(z.object({ nodeId, markdown: z.string().max(workflowDocumentLimit) })).max(workflowDiagramLimits.maxNodes)
+      .refine(edits => new Set(edits.map(edit => edit.nodeId)).size === edits.length).optional(),
   })),
   roles: z.record(active, role),
   templates: z.array(z.object({ id: z.string(), versions: z.array(z.object({ version, prompt: z.string() })) })),
@@ -98,10 +100,11 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     ...(defaults === undefined ? {} : { defaults }),
     ...(concurrency === undefined ? {} : { concurrency }),
     ...(workflowDiagram === undefined ? {} : { workflowDiagram }),
-    runs: runs.map(({ initialAnalysis, repositories, documents, ...run }) => ({
+    runs: runs.map(({ initialAnalysis, repositories, documents, documentEdits, ...run }) => ({
       ...run,
       ...(initialAnalysis === undefined ? {} : { initialAnalysis }),
       ...(documents === undefined ? {} : { documents }),
+      ...(documentEdits === undefined ? {} : { documentEdits }),
       ...(repositories === undefined ? {} : { repositories }),
     })),
     requirements: requirements.map(({

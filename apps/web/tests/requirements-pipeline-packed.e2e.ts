@@ -1,20 +1,29 @@
 /** Install a requirements pipeline tarball into the stock Web profile. */
-import { readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execa } from 'execa'
 import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
+import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import {
   hostPlatform, packBundleArtifacts, readReleaseMembers, readWorkspacePackages, selectBundleDependencies, startBundleRegistry,
 } from '../../../scripts/local-bundle-registry.ts'
 import { withDefaultWeb } from '../../cli/tests/profiles/web/tests/default-web-process.ts'
+import { initialState } from '../../../packages/workflow/requirements-pipeline/src/workflow.ts'
 import { newEnglishPage } from './support.ts'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const name = '@deepseek-ai/dsh-requirements-pipeline'
 
 it('uses the packed requirements pipeline on the stock Web profile', async (test) => {
+  const responseText = 'Design discussion response from the fixture model'
+  const model = await startMockLlmServer({ sequence: ['success', 'success'], successText: responseText })
+  test.onTestFinished(() => model.close())
+  const designTitle = 'Design a requirements workspace'
+  const requirementId = randomUUID()
+  const runId = randomUUID()
   await withDefaultWeb(test, async ({ root: directory, url }) => {
     const browser = await chromium.launch()
     try {
@@ -64,6 +73,38 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await dialog.getByRole('button', { name: 'Create requirement', exact: true }).click()
       await page.getByRole('heading', { name: title, exact: true }).waitFor()
       expect(await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')).toContain(title)
+      await page.getByRole('button', { name: 'Back to board', exact: true }).click()
+      await page.getByRole('button', { name: designTitle, exact: true }).click()
+      const detail = page.getByRole('dialog', { name: designTitle })
+      await detail.getByRole('tab', { name: 'Technical analysis', exact: true }).click()
+      const panel = detail.getByRole('tabpanel', { name: 'Technical analysis' })
+      await panel.getByRole('heading', { name: 'Initial analysis', exact: true }).waitFor()
+      await panel.getByRole('button', { name: 'Edit', exact: true }).click()
+      await panel.getByRole('textbox', { name: 'Markdown content' }).fill('# Revised analysis\n')
+      await panel.getByRole('button', { name: 'Preview', exact: true }).click()
+      await panel.getByRole('heading', { name: 'Revised analysis', exact: true }).waitFor()
+      await panel.getByRole('button', { name: 'Save document', exact: true }).click()
+      await panel.getByRole('status').getByText('Document saved', { exact: true }).waitFor()
+      await detail.getByRole('button', { name: 'Start design discussion', exact: true }).click()
+      await page.getByText(responseText, { exact: true }).first().waitFor()
+      await expect.poll(() => model.requests.length).toBe(1)
+      const conversation = page.locator('[data-conversation-session]').filter({ hasText: responseText }).first()
+      const sessionId = await conversation.getAttribute('data-conversation-session')
+      expect(sessionId).toBeTruthy()
+      const composer = conversation.locator('[data-composer-input][contenteditable="true"]').last()
+      await composer.fill('Keep the requirements editor inline')
+      await composer.press('Enter')
+      await expect.poll(() => model.requests.length).toBe(2)
+      await conversation.getByText(responseText, { exact: true }).nth(1).waitFor()
+      await sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
+      await page.getByRole('tab', { name: 'Board', exact: true }).click()
+      await page.getByRole('button', { name: 'Open design conversation', exact: true }).click()
+      await page.getByText(responseText, { exact: true }).first().waitFor()
+      expect(await conversation.getAttribute('data-conversation-session')).toBe(sessionId)
+      expect(model.requests).toHaveLength(2)
+      const records = await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')
+      expect(records).toContain('# Revised analysis')
+      expect(records).toContain('# Initial analysis')
       expect(errors).toEqual([])
     } finally {
       await browser.close()
@@ -81,6 +122,26 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       const registry = await startBundleRegistry({ directory: registryDirectory, artifacts, workspaceNames: selection.workspaceNames })
       try {
         const home = join(directory, 'home')
+        const storage = join(home, 'storages')
+        await mkdir(storage, { recursive: true })
+        const state = initialState()
+        const design = { id: requirementId, title: designTitle, description: 'Plan workspace interactions before finalizing', repo: null,
+          tasks: [], stage: 'design', visit: 2, block: '', feedback: '', automaticMilestones: [] }
+        const analysis = { id: runId, sessionId: 'session-initial-analysis', item: requirementId, repo: null, stage: 'analysis',
+          visit: 1, trigger: 'run', input: '', started: 0, ended: 1, status: 'success', outcome: 'completed',
+          result: '# Initial analysis', retryOf: null, template: 'technical-analysis', version: 1,
+          documents: [{ nodeId: 'analysis', name: '', fileName: 'analysis.md' }] }
+        await writeFile(join(storage, 'requirements_pipeline.json'), JSON.stringify({
+          unit: { name: 'requirements_pipeline', version: 1 }, global: { ...state, requirements: [design], runs: [analysis] }, tables: {},
+        }))
+        await writeFile(join(home, 'cordis.patch.yml'), JSON.stringify([
+          { id: 'llm-pi-ai', config: { providers: { 'pipeline-fixture': {
+            displayName: 'Pipeline fixture', api: 'anthropic-messages', apiKeyEnv: 'DEEPSEEK_API_KEY', baseURL: model.baseURL,
+            models: [{ id: 'fixture-model', contextWindow: 32_000, maxTokens: 4_000 }],
+          } } } },
+          { id: 'agent-default-model', config: { provider: 'pipeline-fixture', model: 'fixture-model' } },
+          { id: 'session-title-llm', disabled: true },
+        ]))
         const userConfig = join(directory, 'empty.npmrc')
         await writeFile(userConfig, '')
         await execa(process.execPath, [join(root, 'apps/cli/lib/bin.js'), 'plugin', '--profile', 'web', 'add', archive, '--registry', registry.url], {
