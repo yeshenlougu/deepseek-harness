@@ -21,6 +21,13 @@ describe('desktop package target', () => {
     })
   })
 
+  it('builds official Ubuntu AppImages by default', () => {
+    const invocation = parseDesktopPackageInvocation([], 'linux', 'x64')
+    expect(invocation.unsigned).toBe(false)
+    expect(desktopElectronBuilderArguments(invocation.target, false)).toContain('--linux')
+    expect(desktopElectronBuilderArguments(invocation.target, true)).toContain('--dir')
+  })
+
   it('allows an Apple Silicon host to build the Intel target through Rosetta', () => {
     expect(resolveDesktopPackageTarget('mac-x64', 'darwin', 'arm64').arch).toBe('x64')
   })
@@ -45,10 +52,14 @@ describe('desktop package target', () => {
       .toThrow(/at most one target/u)
   })
 
-  it('selects an unsigned Debian build on a Linux x64 host', () => {
-    const build = parseDesktopPackageInvocation([], 'linux', 'x64')
-    expect(build).toMatchObject({ unsigned: true, target: { name: 'linux-x64', platform: 'linux', arch: 'x64' } })
-    expect(desktopElectronBuilderArguments(build.target, false)).toContain('--linux')
+  it('requires an unsigned Linux installer invocation for Debian builds', () => {
+    const build = parseDesktopPackageInvocation(['--unsigned', '--deb'], 'linux', 'x64')
+    expect(build).toMatchObject({ unsigned: true, deb: true, target: { name: 'linux-x64', platform: 'linux', arch: 'x64' } })
+    expect(() => parseDesktopPackageInvocation(['--deb'], 'linux', 'x64')).toThrow(/requires an unsigned Linux x64 installer/u)
+    expect(() => parseDesktopPackageInvocation(['--unsigned', '--deb', '--dir'], 'linux', 'x64'))
+      .toThrow(/requires an unsigned Linux x64 installer/u)
+    expect(() => parseDesktopPackageInvocation(['--unsigned', '--deb'], 'darwin', 'arm64'))
+      .toThrow(/requires an unsigned Linux x64 installer/u)
     expect(() => parseDesktopPackageInvocation(['--skip-notarization'], 'linux', 'x64')).toThrow(/requires a signed macOS build/u)
   })
 

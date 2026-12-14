@@ -64,25 +64,26 @@ export interface LauncherGrants {
  * @param resolvePackageJson - test hook over `require.resolve` (the default
  *   covers real installs); receives the platform package's `package.json`
  *   specifier and returns its absolute path, throwing when unresolvable.
- * @returns The absolute launcher path to probe and exec. In Electron, an
- * archived platform package must ship its launcher in `app.asar.unpacked`.
+ * @returns the absolute launcher path to probe and exec. In Electron, both resolved and fallback
+ *   paths inside an ASAR archive point into its adjacent `.asar.unpacked`
+ *   directory. Packagers must unpack the launcher executable at that path.
  */
 export function launcherPath(
   resolvePackageJson: (specifier: string) => string = createRequire(import.meta.url).resolve,
 ): string {
   const platformPackage = `@deepseek-ai/node-addon-system-${process.platform}-${process.arch}`
+  let executable: string
   try {
-    const launcher = join(dirname(resolvePackageJson(`${platformPackage}/package.json`)), 'bin', LAUNCHER_BIN)
-    return process.versions.electron === undefined ? launcher
-      : launcher.replace(/([\\/])app\.asar(?=[\\/])/u, '$1app.asar.unpacked')
+    executable = join(dirname(resolvePackageJson(`${platformPackage}/package.json`)), 'bin', LAUNCHER_BIN)
   } catch {
     // Unresolvable platform package: no such package exists for this host, or
     // it was not installed. Fall back to the path pnpm's layout WOULD use —
     // absolute, inside this package's boundary (never cwd-relative: a
     // spawnable relative path here would hand cwd control over which binary
     // confines), and nonexistent exactly when the package is absent.
-    return fileURLToPath(new URL(`../node_modules/${platformPackage}/bin/${LAUNCHER_BIN}`, import.meta.url))
+    executable = fileURLToPath(new URL(`../node_modules/${platformPackage}/bin/${LAUNCHER_BIN}`, import.meta.url))
   }
+  return process.versions.electron === undefined ? executable : executable.replace(/\.asar(?=[\\/])/u, '.asar.unpacked')
 }
 
 /**
