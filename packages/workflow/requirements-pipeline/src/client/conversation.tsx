@@ -1,0 +1,249 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Controls capture the current Session or document. */
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import { Button, IconCheckCircleOutlineRegular, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { closedSession, discussionStage, isDiscussion, openDiscussion } from '../discussions.ts'
+import { advanceMilestones, primaryMilestones } from '../milestones.ts'
+import type { PipelineState, Requirement, Run, Stage } from '../types.ts'
+import { workflowDocumentLimit } from '../workflow-documents.ts'
+import { NS } from './locale.ts'
+import { usePipelineAction } from './view.ts'
+import type { T } from './view.ts'
+import css from './conversation.module.css'
+
+const profile = 'dsh-resource://requirements-pipeline/profile'
+const previewKind = 'requirements-pipeline-document'
+const previewPrefix = `dsh-resource://${previewKind}/session/`
+
+type Api = Pick<Context['remote']['requirementsPipeline'], 'resumeDiscussion' | 'endDiscussion' | 'generateDiscussionDraft'
+  | 'saveDiscussionDraft' | 'finalizeDiscussion' | 'readSessionArchive'>
+
+function selectRun(state: PipelineState | undefined, sessionId: SessionId): Run | undefined {
+  return state?.runs.findLast(run => run.sessionId === sessionId)
+}
+
+function previewLabel(stage: Stage): 'pipelinePreviewDesign' | 'pipelinePreviewAcceptance' | 'pipelinePreviewArchive' {
+  if (stage === 'design') return 'pipelinePreviewDesign'
+  return stage === 'acceptance' ? 'pipelinePreviewAcceptance' : 'pipelinePreviewArchive'
+}
+
+function previewSession(address: string): SessionId | undefined {
+  if (!address.startsWith(previewPrefix)) return undefined
+  const id = address.slice(previewPrefix.length)
+  return /^[\w-]{1,100}$/u.test(id) ? id as SessionId : undefined
+}
+
+function Progress({ sessionId, t, useResource }: PropsRuntime<'conversation.session.header.actions'> & PropsLocale<typeof NS>) {
+  const state = useResource<'requirements-pipeline'>(profile).value
+  const run = selectRun(state, sessionId)
+  const item = state?.requirements.find(item => item.id === run?.item)
+  if (!item || !run) return null
+  const index = primaryMilestones.findIndex(stage => stage === item.stage)
+  const steps: readonly Stage[] = item.stage === 'rework' ? ['audit', 'rework', 'audit'] : primaryMilestones.slice(Math.max(0, index - 1), index + 2)
+  return <ol className={css.progress} aria-label={t('pipelineProgress')} title={`${item.title} · ${t('pipelineSessionStage', { stage: t(run.stage) })}`}>
+    {steps.map((stage, position) => <li key={`${stage}:${position}`} aria-current={item.stage === stage ? 'step' : undefined}
+      data-completed={position === 0 && stage !== item.stage ? true : undefined}>
+      {position === 0 && stage !== item.stage && <IconCheckCircleOutlineRegular size={12} />}{t(stage)}
+    </li>)}
+  </ol>
+}
+
+type DialogRequest = {
+  get: () => SessionId | undefined
+  subscribe: (notify: () => void) => () => void
+  set: (id: SessionId | undefined) => void
+}
+
+function SessionActions({ sessionId, t, useResource, api, onPreview, onBoard, ending }: PropsRuntime<'conversation.session.header.utilities'>
+  & PropsLocale<typeof NS> & { api: Api; onPreview: (id: SessionId) => void; onBoard: () => void; ending: DialogRequest }) {
+  const snapshot = useResource<'requirements-pipeline'>(profile)
+  const run = selectRun(snapshot.value, sessionId)
+  const open = run && openDiscussion(run)
+  const ready = open && run.status === 'success'
+  const end = useSyncExternalStore(ending.subscribe, ending.get) === sessionId
+  const resumed = useRef<SessionId | undefined>(undefined)
+  const { action, busy, failure } = usePipelineAction(t)
+  useEffect(() => {
+    if (!ready || resumed.current === sessionId) return
+    resumed.current = sessionId
+    action(() => api.resumeDiscussion(sessionId))
+  }, [ready, sessionId, api, action])
+  const removed = snapshot.value?.closedSessions?.includes(sessionId)
+  if (!run && !removed) return null
+  const hasDocument = Boolean(run?.documents?.length || run?.archiveTargets?.length)
+  return <div className={css.controls}>
+    {run && hasDocument && <Button size="sm" variant="outline" onClick={() => { onPreview(sessionId) }}>{t(previewLabel(run.stage))}</Button>}
+    {ready && hasDocument && <Button size="sm" variant="primary" disabled={busy || snapshot.status === 'failed'} onClick={() => { onPreview(sessionId) }}>
+      {t('pipelineReviewFinalize')}
+    </Button>}
+    {(removed || (run && closedSession(run))) && <Button size="sm" className={css.closed} onClick={onBoard}
+      title={t('pipelineShowCard')}>{t('pipelineClosed')}</Button>}
+    {failure && !end && <span className={css.error} role="alert">{failure}</span>}
+    {end && ready && <Modal open title={t('pipelineEndTitle')} closeLabel={t('close')} description={t('pipelineEndDescription')}
+      onClose={() => { if (!busy) ending.set(undefined) }}
+      footer={<><Button variant="outline" disabled={busy} onClick={() => { ending.set(undefined) }}>{t('cancel')}</Button>
+        <Button variant="primary" disabled={busy} onClick={() => { action(() => api.endDiscussion(sessionId), () => { ending.set(undefined) }) }}>{t('pipelineEnd')}</Button></>}>
+      {failure && <p className={css.error} role="alert">{failure}</p>}
+    </Modal>}
+  </div>
+}
+
+function PreviewTab({ t, useTabInfo, useResource, api }: PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<typeof NS> & { api: Api }) {
+  const { tab } = useTabInfo()
+  const id = previewSession(tab.contentId)
+  const snapshot = useResource<'requirements-pipeline'>(profile)
+  const run = id && selectRun(snapshot.value, id)
+  const item = snapshot.value?.requirements.find(entry => entry.id === run?.item)
+  if (!run || !item || !id) return <p className={css.empty}>{t(snapshot.value ? 'missingRecord' : 'loading')}</p>
+  return <Preview key={id} id={id} run={run} item={item} api={api} readOnly={snapshot.status === 'failed'} t={t} />
+}
+
+function Preview({ id, run, item, api, readOnly, t }: { id: SessionId; run: Run; item: Requirement; api: Api; readOnly: boolean; t: T }) {
+  const targets = run.archiveTargets ?? run.documents ?? []
+  const [selected, setSelected] = useState('')
+  const target = targets.find(value => value.nodeId === selected) ?? targets[0]
+  const nodeId = target?.nodeId
+  const saved = run.drafts?.find(value => value.nodeId === nodeId)?.markdown ?? null
+  const archived = run.documents?.some(value => value.nodeId === nodeId) === true
+  const [body, setBody] = useState<{ nodeId: string; markdown: string | null }>()
+  const [edit, setEdit] = useState<{ nodeId: string; expected: string | null; value: string }>()
+  const [confirmation, setConfirmation] = useState<NonNullable<Run['drafts']>>()
+  const [reason, setReason] = useState<string>()
+  const { action, busy, failure } = usePipelineAction(t)
+  const ready = openDiscussion(run) && run.status === 'success' && item.stage === run.stage && item.visit === run.visit
+  const allowed = ready && !readOnly && !item.block
+  const canFinalize = allowed && item.repo !== null && item.tasks.length > 0
+  const markdown = archived ? (body?.nodeId === nodeId ? body?.markdown : undefined) : saved
+  useEffect(() => {
+    if (!archived || !nodeId) return
+    let active = true
+    void api.readSessionArchive(id, nodeId).then((reply) => {
+      if (active) setBody({ nodeId, markdown: reply.ok ? reply.value : null })
+    }, () => { if (active) setBody({ nodeId, markdown: null }) })
+    return () => { active = false }
+  }, [api, archived, id, nodeId])
+  const editing = allowed && edit?.nodeId === nodeId && edit !== undefined
+  const allSaved = targets.length > 0 && targets.every(doc => run.drafts?.some(draft => draft.nodeId === doc.nodeId))
+  const nextStage = discussionStage(run.stage) ? advanceMilestones[run.stage] : item.stage
+  const labels = { code: { copyLabel: t('boardDocumentCopyCode'), copiedLabel: t('boardDocumentCopiedCode') }, footnotes: t('boardDocumentFootnotes') }
+  if (!target) return <p className={css.empty}>{t('boardDocumentMissing')}</p>
+  return <section className={css.preview} aria-label={t(previewLabel(run.stage))}>
+    <header className={css.previewHeader}>
+      {targets.length === 1 ? <code>{target.fileName}</code> : <select aria-label={t('boardDocumentTabs')} value={target.nodeId}
+        disabled={busy || editing} onChange={(event) => { setSelected(event.currentTarget.value) }}>
+        {targets.map(doc => <option key={doc.nodeId} value={doc.nodeId}>{doc.fileName}</option>)}
+      </select>}
+      <span className={archived ? css.archived : css.draft}>{t(archived ? 'pipelineArchived' : 'pipelineDraft')}</span>
+      {allowed && !editing && <Button size="sm" onClick={() => { setEdit({ nodeId: target.nodeId, expected: saved, value: saved ?? '' }) }}>{t('boardEditDocument')}</Button>}
+    </header>
+    {failure && !confirmation && <p className={css.error} role="alert">{failure}</p>}
+    {editing ? <div className={css.document}>
+      <textarea aria-label={t('boardDocumentSource')} rows={10} maxLength={workflowDocumentLimit} value={edit.value}
+        onChange={(event) => { setEdit({ ...edit, value: event.currentTarget.value }) }} />
+      <div className={css.controls}><Button size="sm" variant="outline" disabled={busy} onClick={() => { setEdit(undefined) }}>{t('cancel')}</Button>
+        <Button size="sm" variant="primary" disabled={busy || !edit.value.trim()} onClick={() => {
+          action(() => api.saveDiscussionDraft(id, target.nodeId, edit.expected, edit.value), () => { setEdit(undefined) })
+        }}>{t('pipelineSaveDraft')}</Button></div>
+    </div> : <div className={css.document}>
+      {markdown ? <MarkdownText text={markdown} labels={labels} omitHtml />
+        : <p>{t(markdown === undefined ? 'boardDocumentLoading' : archived ? 'boardDocumentMissing' : 'pipelineNoDraft')}</p>}
+      {allowed && !saved && <Button size="sm" variant="outline" disabled={busy} onClick={() => { action(() => api.generateDiscussionDraft(id, target.nodeId)) }}>
+        {t('pipelineMakeDraft')}
+      </Button>}
+    </div>}
+    {ready && <footer className={css.previewFooter}>
+      <span>{t(item.repo === null ? 'repositoryRequired' : !item.tasks.length ? 'needsCriterion' : allSaved ? 'pipelineFinalizeNext' : 'pipelineFinalizeIncomplete', { stage: t(nextStage) })}</span>
+      <Button variant="primary" size="sm" disabled={!canFinalize || busy || editing || !allSaved} onClick={() => { setConfirmation(run.drafts ?? []) }}>{t('pipelineFinalize')}</Button>
+      {run.stage === 'acceptance' && <Button variant="outline" size="sm" disabled={!canFinalize || busy || editing || !allSaved}
+        onClick={() => { setReason(''); setConfirmation(run.drafts ?? []) }}>{t('pipelineFinalizeReturn')}</Button>}
+    </footer>}
+    {confirmation && ready && <Modal open title={t('pipelineFinalizeTitle')} closeLabel={t('close')}
+      description={t('pipelineFinalizeDescription', { stage: t(reason === undefined ? nextStage : 'rework') })}
+      onClose={() => { if (!busy) { setConfirmation(undefined); setReason(undefined) } }} footer={<>
+        <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(undefined); setReason(undefined) }}>{t('cancel')}</Button>
+        <Button variant="primary" disabled={!canFinalize || !allSaved || busy || (reason !== undefined && !reason.trim())}
+          onClick={() => {
+            action(() => api.finalizeDiscussion(id, confirmation, reason ?? null), () => {
+              setConfirmation(undefined)
+              setReason(undefined)
+            })
+          }}>
+          {t(reason === undefined ? 'pipelineFinalize' : 'pipelineFinalizeReturn')}
+        </Button>
+      </>}>
+      {reason !== undefined && <textarea aria-label={t('pipelineReturnReason')} placeholder={t('pipelineReturnReason')} rows={3} maxLength={4000}
+        value={reason} onChange={(event) => { setReason(event.currentTarget.value) }} />}
+      {failure && <p className={css.error} role="alert">{failure}</p>}
+    </Modal>}
+  </section>
+}
+
+/** Add the workflow controls to the native DSH conversation without replacing its message view. */
+export function registerPipelineConversation(ctx: Context, onBoard: () => void): void {
+  const api = ctx.remote.requirementsPipeline
+  const t = ctx.locale.bind(NS)
+  const source = ctx.resources.source(profile)
+  const blocked = new Map<SessionId, string>()
+  const notify = new Set<() => void>()
+  let requested: SessionId | undefined
+  const ending: DialogRequest = {
+    get: () => requested,
+    subscribe(listener) { notify.add(listener); return () => { notify.delete(listener) } },
+    set(id) { requested = id; for (const listener of notify) listener() },
+  }
+  const updateComposer = () => {
+    const state = source.getSnapshot().value as PipelineState | undefined
+    const next = new Map<SessionId, string>()
+    for (const run of state?.runs ?? []) {
+      if (!openDiscussion(run)) next.set(run.sessionId as SessionId, t(closedSession(run) ? 'pipelineClosed' : 'pipelineAutoInput'))
+    }
+    for (const id of state?.closedSessions ?? []) next.set(id as SessionId, t('pipelineClosed'))
+    for (const [id, reason] of next) {
+      if (blocked.get(id) !== reason) { ctx.conversation.blocks.set(id, { reason }); blocked.set(id, reason) }
+    }
+    for (const id of blocked.keys()) {
+      if (!next.has(id) && state !== undefined) { ctx.conversation.blocks.set(id, undefined); blocked.delete(id) }
+    }
+  }
+  ctx.effect(() => {
+    const unsubscribe = source.subscribe(updateComposer)
+    updateComposer()
+    return () => { unsubscribe(); for (const id of blocked.keys()) ctx.conversation.blocks.set(id, undefined) }
+  }, 'requirements-pipeline: Session input state')
+  ctx.effect(() => ctx.sidebarRightTabs.register({
+    id: previewKind, kind: previewKind, patterns: [`${previewPrefix}**`], canOpen: address => previewSession(address) !== undefined,
+    title: (address) => {
+      const id = previewSession(address)
+      const run = id && selectRun(source.getSnapshot().value as PipelineState | undefined, id)
+      return t(run ? previewLabel(run.stage) : 'pipelinePreviewArchive')
+    },
+  }), 'requirements-pipeline: right sidebar preview')
+  ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab', key: previewKind, locale: NS, inject: () => ({ api }),
+  }, PreviewTab))
+  ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+    name: 'conversation.session.header.actions', id: 'requirements-pipeline.progress', locale: NS, order: -4,
+  }, Progress))
+  ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+    name: 'conversation.session.header.utilities', id: 'requirements-pipeline.actions', locale: NS, order: -4,
+    inject: () => ({ api, onBoard, ending, onPreview: (id: SessionId) => {
+      ctx.sidebarRight.openResourceIn(id, `${previewPrefix}${id}`, { destination: 'sidebar' })
+    } }),
+  }, SessionActions))
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'requirements-pipeline.end-discussion', target: 'sessionHeader', order: 160, observe: () => [source, ctx.locale],
+    resolve: ({ sessionId }) => {
+      const snapshot = source.getSnapshot()
+      const run = selectRun(snapshot.value as PipelineState | undefined, sessionId)
+      return run && isDiscussion(run) && openDiscussion(run) ? [{
+        id: 'end-discussion', label: t('pipelineEnd'), disabled: run.status !== 'success' || snapshot.status === 'failed',
+        run: () => { ending.set(sessionId) },
+      }] : []
+    },
+  }), 'requirements-pipeline: end discussion menu')
+}

@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import remote from '@deepseek-ai/dsh-requirements-pipeline/remote'
 import type { PipelineState } from '../types.ts'
+import { registerPipelineConversation } from './conversation.tsx'
 import { en, NS, zh } from './locale.ts'
 import { PipelineIcon, PipelinePage } from './page.tsx'
 
@@ -66,6 +67,10 @@ function register(ctx: Context): void {
     },
   }), 'requirements pipeline snapshot provider')
   const id = 'requirements-pipeline' as MainPanelId
+  // Wait for the stock chat adapters without making the board depend on them.
+  ctx.inject(['contextMenus', 'conversation', 'sidebarRight', 'sidebarRightTabs'], (scope) => {
+    registerPipelineConversation(scope, () => { ctx.layout.selectPanel(id) })
+  })
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: id, locale: NS,
     inject: () => ({ refresh, onExit: () => { ctx.layout.selectPanel(null) }, commands: {

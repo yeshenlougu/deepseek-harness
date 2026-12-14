@@ -405,3 +405,6 @@
   .laneSchedule { width: 36px; min-height: 36px; }
   .requirementCard { --card-action-size: 44px; }
 }
+
+.sessionHistory { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sessionHistory li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }

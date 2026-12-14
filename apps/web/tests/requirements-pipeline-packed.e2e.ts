@@ -166,6 +166,31 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await page.getByText(responseText, { exact: true }).first().waitFor()
       expect(await conversation.getAttribute('data-conversation-session')).toBe(sessionId)
       expect(model.requests).toHaveLength(2)
+      if (sessionId === null) throw new Error('The design conversation has no identity')
+      const progress = page.getByRole('list', { name: 'Requirement progress' })
+      await progress.getByText('Design', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Preview design', exact: true }).click()
+      const preview = page.getByRole('region', { name: 'Preview design' })
+      await preview.getByText('No draft for this node yet').waitFor()
+      await preview.getByRole('button', { name: 'Edit', exact: true }).click()
+      await preview.getByRole('textbox', { name: 'Markdown content' }).fill('# Confirmed permissions\n')
+      await preview.getByRole('button', { name: 'Save draft', exact: true }).click()
+      await preview.getByRole('heading', { name: 'Confirmed permissions' }).waitFor()
+      if (process.env.DSH_PIPELINE_TEST_SCREENSHOT) await page.screenshot({ path: process.env.DSH_PIPELINE_TEST_SCREENSHOT })
+      await preview.getByRole('button', { name: 'Confirm archive', exact: true }).click()
+      const finalize = page.getByRole('dialog', { name: 'Archive and advance?' })
+      await finalize.getByRole('button', { name: 'Confirm archive', exact: true }).click()
+      await progress.locator('[aria-current="step"]').getByText('Development', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Session ended · Read only' }).waitFor()
+      const nativePrompt = await page.request.post(new URL('/api/session/prompt', url).href, { data: {
+        type: 'client-request', method: 'session/prompt', rpcId: randomUUID(), payload: { args: { request: {
+          requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: 'Closed session must reject this message' }],
+        } } },
+      } })
+      const rejected = await nativePrompt.json() as { result: { ok: boolean; error?: { code: string; message: string } } }
+      expect(rejected.result.ok).toBe(false)
+      expect(rejected.result.error?.message).toContain('pipeline Session is closed')
+      expect(model.requests).toHaveLength(2)
       await sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
       await page.getByRole('tab', { name: 'Board', exact: true }).click()
       const singleCard = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: singleTitle, exact: true }) })
@@ -180,6 +205,21 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await page.locator(`[data-conversation-session="${singleSessionId}"]`).getByText(responseText, { exact: true }).first().waitFor()
       if (await singleGroup.getAttribute('aria-expanded') === 'false') await singleGroup.click()
       await singleGroup.locator('xpath=../..').locator(`[data-row-key="session:${singleSessionId}"]`).waitFor()
+      await page.getByRole('list', { name: 'Requirement progress' }).locator('[aria-current="step"]').getByText('Design', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'More actions', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'End discussion', exact: true }).click()
+      const end = page.getByRole('dialog', { name: 'End this discussion?' })
+      await end.getByRole('button', { name: 'End discussion', exact: true }).click()
+      await page.getByRole('button', { name: 'Session ended · Read only' }).waitFor()
+      await page.getByRole('list', { name: 'Requirement progress' }).locator('[aria-current="step"]').getByText('Design', { exact: true }).waitFor()
+      await sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
+      await page.getByRole('tab', { name: 'Board', exact: true }).click()
+      await singleCard.getByRole('button', { name: `Actions for ${singleTitle}`, exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Current node conversations', exact: true }).click()
+      const history = page.getByRole('dialog', { name: 'Current node conversations' })
+      expect(await history.getByRole('button', { name: 'View session', exact: true }).count()).toBe(1)
+      await history.getByRole('button', { name: 'View session', exact: true }).click()
+      await page.locator(`[data-conversation-session="${singleSessionId}"]`).getByText(responseText, { exact: true }).first().waitFor()
       const records = await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')
       const archivePath = join(directory, 'home/data/requirements-pipeline/documents', requirementId, runId, 'analysis', 'analysis.md')
       expect(await readFile(archivePath, 'utf8')).toBe('# Revised analysis\n')
@@ -212,7 +252,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
         }
         const design = { id: requirementId, title: designTitle, description: 'Plan workspace interactions before finalizing',
           repo: primaryId, relatedRepos: [relatedId],
-          tasks: [], stage: 'design', visit: 2, block: '', feedback: '', automaticMilestones: [] }
+          tasks: [{ title: 'Permissions', criteria: 'Validate access for each role' }], stage: 'design', visit: 2, block: '', feedback: '', automaticMilestones: [] }
         const analysis = { id: runId, sessionId: 'session-initial-analysis', item: requirementId, repo: null, stage: 'analysis',
           visit: 1, trigger: 'run', input: '', started: 0, ended: 1, status: 'success', outcome: 'completed',
           result: 'Brief analysis handoff', retryOf: null, template: 'technical-analysis', version: 1,

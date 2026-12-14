@@ -161,7 +161,11 @@ it('reports persisted analysis status and retries the failed attempt without ope
   fireEvent.contextMenu(card, { clientX: 100, clientY: 100 })
   expect(view.queryByRole('menuitem', { name: en.boardAnalysisRetry })).toBeNull()
   view.rerender(board({ workspace, status: 'running', sessionId: run.sessionId, sessionAvailable: true }, [{ ...run, status: 'running', ended: null }]))
-  await act(async () => { fireEvent.click(view.getByRole('menuitem', { name: en.boardAnalysisOpen })) })
+  expect(view.queryByRole('menuitem', { name: en.pipelineHistory })).toBeNull()
+  view.rerender(board({ workspace, status: 'failed', sessionId: run.sessionId, sessionAvailable: true }, [run]))
+  fireEvent.click(view.getByRole('menuitem', { name: en.pipelineHistory }))
+  const history = within(view.getByRole('dialog', { name: en.pipelineHistory }))
+  await act(async () => { fireEvent.click(history.getByRole('button', { name: en.pipelineHistoryOpen })) })
   expect(openSession).toHaveBeenCalledWith(run.sessionId)
 })
 

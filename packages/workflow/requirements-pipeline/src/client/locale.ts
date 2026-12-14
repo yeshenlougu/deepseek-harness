@@ -1,3 +1,4 @@
+import { conversationEn, conversationZh } from './conversation-locale.ts'
 import { boardEn, boardZh } from './board-locale.ts'
 import { repositoryEn, repositoryZh } from './repositories-locale.ts'
 import { roleEn, roleZh } from './roles-locale.ts'
@@ -8,7 +9,7 @@ import { settingsWorkflowEn, settingsWorkflowZh } from './settings-workflow-loca
 export const NS = 'requirementsPipeline'
 /** Chinese pipeline labels. */
 export const zh = {
-  ...boardZh, ...repositoryZh, ...roleZh, ...settingsZh, ...settingsWorkflowZh,
+  ...boardZh, ...conversationZh, ...repositoryZh, ...roleZh, ...settingsZh, ...settingsWorkflowZh,
   pipelineBrand: 'Pipeline Manager', pipelineOwner: '配置所有者', pipelineExit: '退出需求管道',
   navBoard: '看板', navRepositories: '仓库', navRoles: '角色', navSettings: '设置',
   pipelineStale: '连接已断开，当前显示上次同步的状态', pipelineReconnect: '重新连接',
@@ -62,7 +63,7 @@ export const zh = {
 export type Key = keyof typeof zh
 /** English pipeline labels. */
 export const en: Record<Key, string> = {
-  ...boardEn, ...repositoryEn, ...roleEn, ...settingsEn, ...settingsWorkflowEn,
+  ...boardEn, ...conversationEn, ...repositoryEn, ...roleEn, ...settingsEn, ...settingsWorkflowEn,
   pipelineBrand: 'Pipeline Manager', pipelineOwner: 'Profile owner', pipelineExit: 'Exit requirements pipeline',
   navBoard: 'Board', navRepositories: 'Repositories', navRoles: 'Roles', navSettings: 'Settings',
   pipelineStale: 'Connection lost. Showing the last synchronized state.', pipelineReconnect: 'Reconnect',
