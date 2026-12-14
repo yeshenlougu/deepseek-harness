@@ -10,7 +10,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { closedSession, discussionStage, isDiscussion, openDiscussion } from '../discussions.ts'
-import { canEditRepositories, defaultPipelineDefaults } from '../milestones.ts'
+import { canEditRepositories, defaultPipelineDefaults, rollbackDestination } from '../milestones.ts'
 import type {
   AnalysisWorkspacePreview, AutomaticMilestone, Criterion, InitialAnalysis, PipelineState,
   Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowDiagram,
@@ -19,6 +19,7 @@ import { archivedDocuments } from '../workflow-documents.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from '../workflow-diagram.ts'
 import { BoardSchedule } from './board-schedule.tsx'
 import { DocumentEditor } from './document-editor.tsx'
+import { RollbackDialog } from './rollback-dialog.tsx'
 import type { Key } from './locale.ts'
 import { field, openDesignSession, stages, submit, triggers, usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
@@ -74,7 +75,8 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   const role = roleStage === undefined ? undefined : state.roles[roleStage]
   const analysis = item.stage === 'analysis' ? item.analysis : undefined
   const analysisOwnsStage = analysis !== undefined && (analysisPending(analysis) || latest?.initialAnalysis === true)
-  const manualInitial = analysis?.status === 'queued' && analysis.retryOf === undefined && !allowsAutomaticInitialAnalysis(state, item)
+  const manualInitial = (item.stage === 'analysis' && item.manualResume === true && analysis === undefined)
+    || (analysis?.status === 'queued' && analysis.retryOf === undefined && !allowsAutomaticInitialAnalysis(state, item))
   const regularRun = !analysisOwnsStage && role !== undefined && item.repo !== null && item.tasks.length > 0
   const canRun = !active && !existingDiscussion && !occupied && !item.block && (manualInitial || regularRun)
   const terminal = role?.calls.finalize ? 'finalize' : 'run'
@@ -109,8 +111,8 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   if (item.repo === null) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'repositoryRequired' }
   if (!item.tasks.length) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'needsCriterion' }
   if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
-  const automatic = !latest && allowsStageAutomation(state.workflowDiagram, item.stage) && stageAutomatic(state, item.stage)
-    && (item.stage !== 'audit' || item.flow?.audit !== false)
+  const automatic = !latest && !item.manualResume && allowsStageAutomation(state.workflowDiagram, item.stage)
+    && stageAutomatic(state, item.stage) && (item.stage !== 'audit' || item.flow?.audit !== false)
   if (automatic && !item.autoExcluded) return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'autoRunHint' }
   if (role.calls.finalize) return { ...condition, statusKey: 'ready', tone: 'neutral', hint: latest ? 'finalizeHint' : 'discussionHint' }
   return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'runHint' }
@@ -490,9 +492,10 @@ function TransitionHistory({ item, runs, t }: { item: Requirement; runs: readonl
   return <section className={css.detailSection} aria-labelledby={title}>
     <h3 id={title}>{t('boardTransitionHistory')}</h3>
     <ol className={boardCss.transitionList}>
-      {transitions.map(({ stage, visit, actor }) => <li key={visit} className={boardCss.transitionEntry}>
+      {transitions.map(({ stage, visit, actor, rollback, reason }) => <li key={visit} className={boardCss.transitionEntry}>
         <span className={boardCss.transitionStage}>{t(stage)}</span>
-        {actor && <span>{actor === 'owner' ? t('boardTransitionOwner') : t('boardTransitionAutomatic', { stage: t(actor) })}</span>}
+        {actor && <span>{actor === 'owner' ? t(rollback ? 'boardRollbackRecord' : 'boardTransitionOwner') : t('boardTransitionAutomatic', { stage: t(actor) })}</span>}
+        {reason && <span>{reason}</span>}
       </li>)}
     </ol>
   </section>
@@ -500,7 +503,7 @@ function TransitionHistory({ item, runs, t }: { item: Requirement; runs: readonl
 
 function RequirementDetail({
   item, progress, runs, repositories, repositoryPaths, commands, t, readOnly, onClose,
-  diagram, remove, onDeleted,
+  diagram, remove, onDeleted, initialDocument,
 }: {
   item: Requirement
   progress: Progress
@@ -512,6 +515,7 @@ function RequirementDetail({
   readOnly: boolean
   onClose: () => void
   diagram: WorkflowDiagram | undefined
+  initialDocument?: string | undefined
   remove: () => ReturnType<Commands['removeRequirement']>
   onDeleted: () => void
 }) {
@@ -531,7 +535,7 @@ function RequirementDetail({
   const actionDisabled = busy || deleteBlocked || readOnly
   const close = () => { if (!confirmingDelete) onClose() }
   const documentId = useId()
-  const [selectedDocument, setSelectedDocument] = useState('')
+  const [selectedDocument, setSelectedDocument] = useState(initialDocument ?? '')
   const documents = useMemo(() => archivedDocuments(item, runs, diagram), [item, runs, diagram])
   const original = { value: '', id: `${documentId}-original`, panelId: `${documentId}-original-panel`, label: t('boardOriginalRequirement') }
   const documentTabs = documents.map(document => ({
@@ -649,16 +653,17 @@ function StageAutomaticSwitch({ stage, enabled, allowed, commands, readOnly, t }
   </div>
 }
 
-function RequirementCard({ item, progress, runs, commands, readOnly, multi, selected, t, onOpen, onToggle, date }: {
+function RequirementCard({ item, progress, runs, diagram, commands, readOnly, multi, selected, t, onOpen, onToggle, date }: {
   item: Requirement
   progress: Progress
   runs: readonly Run[]
+  diagram: WorkflowDiagram | undefined
   commands: Commands
   readOnly: boolean
   multi: boolean
   selected: boolean
   t: T
-  onOpen: (trigger: HTMLButtonElement) => void
+  onOpen: (trigger: HTMLButtonElement, document?: string) => void
   onToggle: () => void
   date: Intl.DateTimeFormat
 }) {
@@ -667,9 +672,11 @@ function RequirementCard({ item, progress, runs, commands, readOnly, multi, sele
   const [menu, setMenu] = useState<'button' | { x: number; y: number }>()
   const [operation, setOperation] = useState<{ kind: CardOperation; visit: number }>()
   const [showHistory, setShowHistory] = useState(false)
+  const [rollbackVisit, setRollbackVisit] = useState<number>()
   const { action, navigate, busy, failure } = usePipelineAction(t)
   const retry = failedRun(progress.latest)
   const lastRun = runs.at(-1)
+  const analysisArchive = menu === undefined ? undefined : archivedDocuments(item, runs, diagram).find(document => document.stage === 'analysis')
   const history = runs.filter(run => run.stage === item.stage && closedSession(run)).reverse()
   const currentHistory = history.filter(run => run.visit === item.visit)
   const earlierHistory = history.filter(run => run.visit < item.visit)
@@ -750,6 +757,13 @@ function RequirementCard({ item, progress, runs, commands, readOnly, multi, sele
             }}><IconEllipsisOutlineRegular size={16} /></Button>
         </Tooltip>}>
         <MenuItemButton onSelect={() => { select(() => { const opener = menuFocus(); if (opener) onOpen(opener) }) }}>{t('openDetails')}</MenuItemButton>
+        {analysisArchive && <MenuItemButton onSelect={() => { select(() => {
+          const opener = menuFocus()
+          if (opener) onOpen(opener, analysisArchive.nodeId)
+        }) }}>{t('boardAnalysisArchive')}</MenuItemButton>}
+        {rollbackDestination(item) && <MenuItemButton disabled={disabled} onSelect={() => {
+          select(() => { setRollbackVisit(item.visit) })
+        }}>{t('boardRollback')}</MenuItemButton>}
         {history.length > 0 && <MenuItemButton onSelect={() => { select(() => { setShowHistory(true) }) }}>
           {t('pipelineHistory')}
         </MenuItemButton>}
@@ -781,6 +795,8 @@ function RequirementCard({ item, progress, runs, commands, readOnly, multi, sele
           disabled separatorBefore={index === 0} disabledReason={t('boardUnsupported')} onSelect={() => {}}>{t(key)}</MenuItemButton>)}
       </Menu>
     </div>
+    {rollbackVisit !== undefined && <RollbackDialog item={item} visit={rollbackVisit} commands={commands} t={t}
+      onClose={() => { setRollbackVisit(undefined) }} />}
     {showHistory && <Modal open title={t('pipelineHistory')} closeLabel={t('close')} onClose={() => { setShowHistory(false) }}>
       {failure && <p className={css.notice} role="alert">{failure}</p>}
       {currentHistory.length ? historyRows(currentHistory) : <p>{t('noRuns')}</p>}
@@ -944,6 +960,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
 }) {
   const [detail, setDetail] = useState<{
     id: RequirementId
+    document?: string | undefined
     deletionSnapshot?: { item: Requirement; runs: readonly Run[] }
   }>()
   const [dialog, setDialog] = useState<'create' | 'import'>()
@@ -1024,9 +1041,9 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
       return { ok: true, value: undefined }
     }, () => { setSelected(new Set()) })
   }
-  const openDetail = (id: RequirementId, trigger: HTMLButtonElement) => {
+  const openDetail = (id: RequirementId, trigger: HTMLButtonElement, document?: string) => {
     opener.current = trigger
-    setDetail({ id })
+    setDetail({ id, document })
   }
   const dismissDetail = () => { restore.current = true; setDetail(undefined) }
   const clearFilters = () => { setQuery(''); setOnlyFailed(false); setStageFilter('all') }
@@ -1110,9 +1127,9 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
           {listed.length ? <ul className={boardCss.stack}>{listed.map((item) => {
             const runs = runsByRequirement.get(item.id) ?? []
             return <RequirementCard key={item.id} item={item} progress={describeProgress(item, state, runs, busyRepositories)}
-              runs={runs} commands={commands} readOnly={readOnly || busy} multi={multi}
+              runs={runs} diagram={state.workflowDiagram} commands={commands} readOnly={readOnly || busy} multi={multi}
               selected={selected.has(item.id)} t={t} date={date}
-              onOpen={(trigger) => { openDetail(item.id, trigger) }} onToggle={() => {
+              onOpen={(trigger, document) => { openDetail(item.id, trigger, document) }} onToggle={() => {
                 if (busy) return
                 setSelected((current) => {
                   const next = new Set(current)
@@ -1129,7 +1146,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
       })}
     </section>
     {selection ? <RequirementDetail key={selection.id} item={selection} runs={selectedRuns} diagram={state.workflowDiagram}
-      repositories={state.repositories} repositoryPaths={repositories}
+      initialDocument={detail?.document} repositories={state.repositories} repositoryPaths={repositories}
       progress={describeProgress(selection, state, selectedRuns, busyRepositories)}
       commands={commands} t={t} readOnly={readOnly || !liveSelection}
       onClose={dismissDetail}

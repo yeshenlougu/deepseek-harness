@@ -28,6 +28,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
   const relatedId = randomUUID()
   const singleTitle = 'Design in one checkout'
   const runId = randomUUID()
+  const missingRunId = randomUUID()
   await withDefaultWeb(test, async ({ root: directory, url }) => {
     const browser = await chromium.launch()
     try {
@@ -199,8 +200,8 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await singleGroup.waitFor()
       const readPipeline = async (): Promise<{ global: { runs: { item: string; sessionId: string; status: string }[] } }> =>
         JSON.parse(await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8'))
-      await expect.poll(async () => (await readPipeline()).global.runs.find(run => run.item === singleId)?.status).toBe('success')
-      const singleSessionId = (await readPipeline()).global.runs.find(run => run.item === singleId)?.sessionId
+      await expect.poll(async () => (await readPipeline()).global.runs.findLast(run => run.item === singleId)?.status).toBe('success')
+      const singleSessionId = (await readPipeline()).global.runs.findLast(run => run.item === singleId)?.sessionId
       expect(singleSessionId).toBeTruthy()
       await page.locator(`[data-conversation-session="${singleSessionId}"]`).getByText(responseText, { exact: true }).first().waitFor()
       if (await singleGroup.getAttribute('aria-expanded') === 'false') await singleGroup.click()
@@ -220,6 +221,24 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       expect(await history.getByRole('button', { name: 'View session', exact: true }).count()).toBe(1)
       await history.getByRole('button', { name: 'View session', exact: true }).click()
       await page.locator(`[data-conversation-session="${singleSessionId}"]`).getByText(responseText, { exact: true }).first().waitFor()
+      await sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
+      await page.getByRole('tab', { name: 'Board', exact: true }).click()
+      const singleMenu = singleCard.getByRole('button', { name: `Actions for ${singleTitle}`, exact: true })
+      await singleMenu.click()
+      await page.getByRole('menuitem', { name: 'View technical analysis archive', exact: true }).click()
+      const missingDetail = page.getByRole('dialog', { name: singleTitle })
+      const missingArchive = missingDetail.getByRole('tabpanel', { name: 'Technical analysis' })
+      await missingArchive.getByText('This node has no archived file yet. Choose Edit to add its content.', { exact: true }).waitFor()
+      await missingDetail.getByRole('button', { name: 'Back to board', exact: true }).click()
+      await singleMenu.click()
+      await page.getByRole('menuitem', { name: 'Roll back to previous stage', exact: true }).click()
+      const rollback = page.getByRole('dialog', { name: 'Roll back requirement?' })
+      await rollback.getByText('This visit has no Git checkpoint. You can still roll back the requirement.', { exact: true }).waitFor()
+      await rollback.getByRole('textbox', { name: 'Reason for rollback (optional)' }).fill('Regenerate the missing analysis archive')
+      if (process.env.DSH_PIPELINE_ROLLBACK_SCREENSHOT) await page.screenshot({ path: process.env.DSH_PIPELINE_ROLLBACK_SCREENSHOT })
+      await rollback.getByRole('button', { name: 'Roll back to previous stage', exact: true }).click()
+      await rollback.waitFor({ state: 'hidden' })
+      await singleCard.getByText('Technical analysis', { exact: true }).waitFor()
       const records = await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')
       const archivePath = join(directory, 'home/data/requirements-pipeline/documents', requirementId, runId, 'analysis', 'analysis.md')
       expect(await readFile(archivePath, 'utf8')).toBe('# Revised analysis\n')
@@ -264,7 +283,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
           unit: { name: 'requirements_pipeline', version: 1 },
           global: { ...state, requirements: [design, { ...design, id: singleId, title: singleTitle, relatedRepos: [] }],
             repositories: [{ id: primaryId, path: await realpath(primary) }, { id: relatedId, path: await realpath(related) }],
-            runs: [analysis] },
+            runs: [analysis, { ...analysis, id: missingRunId, item: singleId, sessionId: 'session-legacy-analysis' }] },
           tables: {},
         }))
         await writeFile(join(home, 'cordis.patch.yml'), JSON.stringify([

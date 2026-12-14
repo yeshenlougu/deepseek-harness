@@ -408,3 +408,6 @@
 
 .sessionHistory { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .sessionHistory li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+
+.rollbackBody { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.rollbackBody p, .rollbackBody ul { margin-block: 0; }

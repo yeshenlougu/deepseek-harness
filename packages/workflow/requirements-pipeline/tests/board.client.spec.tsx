@@ -38,6 +38,7 @@ function fixture(overrides: Partial<Commands> = {}): Commands {
     setWorkflowDiagram: unexpected,
     saveTemplate: unexpected, bindRole: unexpected, invoke: unexpected, setStageAutomatic: unexpected,
     addSchedule: unexpected, removeSchedule: unexpected, removeRequirement: unexpected,
+    previewRollback: unexpected, prepareRollbackGit: unexpected, rollbackStage: unexpected,
     setPriority: unexpected, setAutoExcluded: unexpected,
     discover: unexpected, register: unexpected, inspect: unexpected, fetch: unexpected, change: unexpected,
     openSession: unexpected, openDesignDiscussion: unexpected, readDocument: unexpected, saveDocument: unexpected,
