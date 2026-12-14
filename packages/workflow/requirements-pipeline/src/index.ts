@@ -13,16 +13,17 @@ import {
   isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, prepareRoleWorkspace, previewAnalysisWorkspace,
 } from './analysis-workspace.ts'
 import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
+import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { closedSession, discussionStage, isDiscussion, openDiscussion } from './discussions.ts'
 import { executeRole } from './execute.ts'
 import { readArchivedFile, writeArchivedFile } from './archive-files.ts'
 import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
-import { allowsStageAutomation } from './workflow-diagram.ts'
-import { archivedDocuments, documentsForStage } from './workflow-documents.ts'
+import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
-import { advance, automaticEnabled, automaticTrigger, editable, enterStage, initialState, invocable, nextAutomatic, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
+import { advance, automaticTrigger, editable, enterStage, initialState, invocable, nextAutomatic, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
 import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
 export type * from './types.ts'
@@ -78,6 +79,8 @@ function prepareRequirement(
     transitions: [{ stage: 'analysis', visit: 1, actor: 'owner' }],
   }
 }
+
+type DiscussionHandle = Awaited<ReturnType<Context['agentLoop']['createAgent']>>
 
 type Invocation = {
   item: Requirement
@@ -143,6 +146,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
   private readonly lifetime = new AbortController()
   private readonly tasks = new Set<Promise<void>>()
+  private readonly discussionHandles = new Map<SessionId, DiscussionHandle>()
+  private readonly discussionResumes = new Map<SessionId, Promise<DiscussionHandle>>()
+  private readonly generatingDrafts = new Set<SessionId>()
   private readonly changes = new Set<() => void>()
   private repump = false
   private readonly opened: Promise<KvUnit>
@@ -163,12 +169,23 @@ export default class RequirementsPipeline extends TypertRemoteService {
     if (!backend.kv) throw new PipelineError('storage', 'The requirements pipeline requires JSON profile storage.')
     this.opened = backend.kv.open({ name: 'requirements_pipeline', version: 1, tables: [], hasGlobal: true })
     this.ready = this.load()
+    // A synchronous Session creation veto runs before the Agent becomes addressable.
+    ctx.on('session/created', (session) => { this.requireResumableSession(session.id) })
+    ctx.on('agent/created', async ({ agent }) => {
+      await this.ready.catch(() => undefined)
+      this.requireResumableSession(agent.id)
+    })
+    ctx.on('agent/pre-step', async ({ agent }, next) => {
+      await this.ready.catch(() => undefined)
+      return this.isClosedSession(agent.id) ? { kind: 'reject' } : next()
+    })
     void this.ready.then(() => { this.pump() }, (error: unknown) => { ctx.logger.error('requirements-pipeline: could not load profile data', error) })
     ctx.effect(() => async () => {
       this.lifetime.abort()
       this.clearScheduleTimer()
       await this.ready.catch(() => undefined)
-      await Promise.allSettled([...this.tasks])
+      await Promise.allSettled([...this.tasks, ...this.discussionResumes.values()])
+      await Promise.allSettled([...this.discussionHandles.values()].map(handle => handle.dispose()))
       await this.pending
       const unit = await this.opened.catch(() => undefined)
       await unit?.close()
@@ -186,6 +203,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       for (const run of interrupted) {
         run.status = 'interrupted'
         run.outcome = 'interrupted'
+        if (openDiscussion(run)) run.discussionOpen = false
         run.ended = Date.now()
         const analysis = run.initialAnalysis ? state.requirements.find(item => item.id === run.item)?.analysis : undefined
         if (analysis) analysis.status = 'interrupted'
@@ -441,7 +459,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
       requireCondition(item, 'missing', 'The requirement could not be found.')
       const analysis = item.analysis?.status
       requireCondition(analysis !== 'preparing' && analysis !== 'running'
-        && !state.runs.some(run => run.item === id && run.status === 'running'), 'running', 'The requirement has an active invocation.')
+        && !state.runs.some(run => run.item === id && (run.status === 'running' || openDiscussion(run))), 'running', 'End the active conversation before deleting the requirement.')
+      const removed = state.runs.filter(run => run.item === id).map(run => run.sessionId)
+      if (removed.length) state.closedSessions = [...new Set([...state.closedSessions ?? [], ...removed])]
       state.requirements = state.requirements.filter(entry => entry.id !== id)
       state.runs = state.runs.filter(run => run.item !== id)
     })
@@ -586,9 +606,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
     await this.edit((state) => { requirementAt(state, id).priority = priority })
   }
 
-  /** Exclude a requirement from automatic starts and advancement without cancelling its current invocation.
+  /** Exclude a requirement from automatic starts while letting the current invocation finish.
    * @param id - An unfinished requirement.
-   * @param excluded - True to leave new runs and stage advancement to the owner, false to restore stage policy.
+   * @param excluded - True to start new runs manually, false to restore the stage's start policy.
    */
   @Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void> {
     await this.edit((state) => { requirementAt(state, id).autoExcluded = excluded })
@@ -628,7 +648,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       item.tasks.push({ title: text(title, 200), criteria: text(criteria, 2_000) })
       if (item.analysis?.status === 'queued') {
         requireCondition(item.analysis.retryOf === undefined, 'running', 'Wait for the queued technical analysis retry before adding acceptance criteria.')
-      } else item.visit++
+      } else if (!state.runs.some(run => run.item === id && openDiscussion(run))) item.visit++
     })
   }
 
@@ -644,7 +664,10 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param id - Requirement to advance.
    */
   @Remote async confirm(id: RequirementId): Promise<void> {
-    await this.edit((state) => { advance(state, editable(state, id)) })
+    await this.edit((state) => {
+      requireCondition(!state.runs.some(run => run.item === id && openDiscussion(run)), 'running', 'Finalize the open discussion in its Session.')
+      advance(state, editable(state, id))
+    })
   }
 
   /** Return a requirement from audit or acceptance to development rework.
@@ -656,6 +679,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const item = editable(state, id)
       const destination = item.stage === 'done' ? undefined : returnMilestones[item.stage]
       requireCondition(!item.block && destination, 'blocked', 'Only unblocked audit and acceptance requirements can be returned.')
+      requireCondition(!state.runs.some(run => run.item === id && openDiscussion(run)), 'running', 'Return the open discussion from its Session.')
       item.feedback = text(reason, 4_000)
       const last = state.runs.findLast(run => run.item === id && run.visit === item.visit)
       if (last?.stage === item.stage && last.stage !== 'done' && last.status === 'success' && last.trigger === automaticTrigger(state, last.stage)) {
@@ -778,34 +802,240 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
-  /** Open the design Session for this visit or start the design role and return its Session once available.
-   * @param id - Requirement in the design stage.
-   * @returns The Session ID to open in the workspace.
+  private isClosedSession(id: SessionId): boolean {
+    const run = this.state.runs.findLast(entry => entry.sessionId === id)
+    return run ? closedSession(run) : this.state.closedSessions?.includes(id) === true
+  }
+
+  private requireResumableSession(id: SessionId): void {
+    const run = this.state.runs.findLast(entry => entry.sessionId === id)
+    if (this.isClosedSession(id)) throw new PipelineError('discussionUnavailable', 'This pipeline Session is closed. Start a new Session from the requirement card.')
+    if (run && openDiscussion(run) && run.status !== 'running' && !this.discussionResumes.has(id)) {
+      throw new PipelineError('discussionUnavailable', 'Open this active discussion from its requirement card to restore it.')
+    }
+  }
+
+  private currentDiscussion(state: PipelineState, id: SessionId): { item: Requirement; run: Run } {
+    const run = state.runs.findLast(entry => entry.sessionId === id)
+    requireCondition(run && openDiscussion(run), 'discussionUnavailable', 'This discussion has ended. Open a new one from the card.')
+    const item = requirementAt(state, run.item)
+    requireCondition(item.stage === run.stage && item.visit === run.visit, 'discussionUnavailable', 'This discussion no longer belongs to the current node.')
+    return { item, run }
+  }
+
+  private async releaseDiscussion(id: SessionId): Promise<void> {
+    await this.discussionResumes.get(id)?.catch(() => undefined)
+    const handle = this.discussionHandles.get(id)
+    if (!handle) return
+    try { await handle.dispose() }
+    finally { this.discussionHandles.delete(id) }
+  }
+
+  private async ensureDiscussionAgent(id: SessionId): Promise<DiscussionHandle> {
+    await this.available()
+    const { run } = this.currentDiscussion(this.state, id)
+    requireCondition(run.status === 'success', 'running', 'Wait until the discussion is ready.')
+    const active = this.discussionHandles.get(id)
+    if (active) return active
+    const pending = this.discussionResumes.get(id)
+    if (pending) return pending
+    const signal = this.lifetime.signal
+    const resume = (async () => {
+      const stored = await this.ctx.get('sessionPersistence')?.stat(id, { signal })
+      requireCondition(stored, 'discussionUnavailable', 'The discussion history could not be found.')
+      const preset = (await this.ctx.agentPresets.resolve(stored.header.agentPreset)).id
+      this.currentDiscussion(this.state, id)
+      const handle = await this.ctx.agentLoop.resume(this.ctx, {
+        resumeSessionId: id, signal, agentOptions: this.ctx.agentDefaultModel.currentSelection(),
+        setup: async (agentContext) => { await this.ctx.agentPresets.mount(agentContext, preset) },
+      })
+      this.discussionHandles.set(id, handle)
+      return handle
+    })()
+    this.discussionResumes.set(id, resume)
+    try { return await resume }
+    finally { this.discussionResumes.delete(id) }
+  }
+
+  /** Open or create the current design or acceptance discussion from its requirement card.
+   * @param id - Requirement currently in a discussion stage.
+   * @returns Session identity to open in the workspace.
    */
   @Remote async openDesignDiscussion(id: RequirementId): Promise<SessionId> {
     return this.owner(async () => {
       const persistence = this.ctx.get('sessionPersistence')
-      requireCondition(persistence, 'discussionUnavailable', 'Design sessions need profile session storage.')
+      requireCondition(persistence, 'discussionUnavailable', 'Pipeline discussions need profile session storage.')
       const selection = await this.transact(async (state) => {
-        const item = state.requirements.find(entry => entry.id === id)
-        requireCondition(item?.stage === 'design', 'invalid', 'Open the discussion while the requirement is in design.')
-        const runs = state.runs.filter(run => run.item === id && run.visit === item.visit && run.stage === 'design')
-        const prior = runs.findLast(run => run.trigger === 'chat')
-        const signal = this.lifetime.signal
-        const session = prior?.sessionId as SessionId | undefined
-        const stored = session && await persistence.stat(session, { signal })
-        if (stored) return { session: stored.header.id } as const
-        const latest = runs.at(-1)
-        requireCondition(latest?.trigger !== 'finalize' || latest.status !== 'success', 'invalid', 'The design is already finalized.')
+        const item = requirementAt(state, id)
+        requireCondition(discussionStage(item.stage), 'invalid', 'Open a discussion in design or acceptance.')
+        const runs = state.runs.filter(run => run.item === id && run.visit === item.visit && run.stage === item.stage)
+        const prior = runs.findLast(openDiscussion)
+        if (prior) {
+          const session = prior.sessionId as SessionId
+          requireCondition(await persistence.stat(session, { signal: this.lifetime.signal }), 'discussionUnavailable', 'The discussion is still preparing.')
+          return { session, opening: prior.status === 'running' } as const
+        }
         return { invocation: reserveInvocation(state, item, 'chat', '', null) } as const
       }, selection => 'invocation' in selection)
-      if ('session' in selection) return selection.session
+      if ('session' in selection) {
+        if (!selection.opening) await this.ensureDiscussionAgent(selection.session)
+        return selection.session
+      }
       const ready = Promise.withResolvers<boolean>()
       const task = this.launch(selection.invocation, () => ready.resolve(true))
       const started = await Promise.race([ready.promise, task.then(() => false)])
-      requireCondition(started, 'discussionUnavailable',
-        'The design session could not be opened. Check the configured model and workspace.')
+      requireCondition(started, 'discussionUnavailable', 'Could not open the discussion. Check the configured model and workspace.')
       return selection.invocation.run.sessionId as SessionId
+    })
+  }
+
+  /** Read the archived Markdown that belongs to a specific Session, including past visits.
+   * @param sessionId - Session that produced the archive.
+   * @param nodeId - Node whose file to read.
+   * @returns Markdown or null when the recorded archive has no file.
+   */
+  @Remote async readSessionArchive(sessionId: SessionId, nodeId: string): Promise<string | null> {
+    return this.owner(async () => {
+      await this.available()
+      const run = this.state.runs.findLast(entry => entry.sessionId === sessionId)
+      const document = run?.documents?.find(value => value.nodeId === nodeId)
+      requireCondition(run && document, 'missing', 'The archived document was not found in this Session.')
+      const legacy = run.documentEdits?.find(value => value.nodeId === nodeId)?.markdown
+      return await readArchivedFile(run.item, run.id, document) ?? legacy ?? null
+    })
+  }
+
+  /** Restore an ongoing discussion's writer when its saved native conversation is opened directly.
+   * @param sessionId - Open discussion to restore.
+   */
+  @Remote async resumeDiscussion(sessionId: SessionId): Promise<void> {
+    await this.owner(async () => { await this.ensureDiscussionAgent(sessionId) })
+  }
+
+  /** End a discussion and release its Session writer.
+   * @param sessionId - Discussion to close while the requirement stays in its current stage.
+   */
+  @Remote async endDiscussion(sessionId: SessionId): Promise<void> {
+    await this.owner(async () => {
+      await this.transact((state) => {
+        const { run } = this.currentDiscussion(state, sessionId)
+        requireCondition(run.status !== 'running', 'running', 'Wait until the discussion is ready to close.')
+        run.discussionOpen = false
+        run.ended = Date.now()
+      })
+      await this.releaseDiscussion(sessionId)
+      this.pump()
+    })
+  }
+
+  private saveDraft(sessionId: SessionId, nodeId: string, markdown: string, expected?: string | null): Promise<void> {
+    return this.transact((state) => {
+      const { run } = this.currentDiscussion(state, sessionId)
+      requireCondition(run.archiveTargets?.some(target => target.nodeId === nodeId), 'missing', 'The discussion has no matching document.')
+      requireCondition(markdown.trim() && markdown.length <= workflowDocumentLimit && markdown.isWellFormed(), 'invalid', 'Enter a complete Markdown draft.')
+      const current = run.drafts?.find(value => value.nodeId === nodeId)?.markdown ?? null
+      requireCondition(expected === undefined || current === expected, 'documentChanged', 'The draft changed after editing began.')
+      run.drafts = [...(run.drafts ?? []).filter(value => value.nodeId !== nodeId), { nodeId, markdown }]
+    })
+  }
+
+  /** Save an editable Markdown draft against the version the owner started editing.
+   * @param sessionId - Current discussion that owns the draft.
+   * @param nodeId - Configured node document to edit.
+   * @param expected - Last observed Markdown, or null for a new draft.
+   * @param markdown - Full replacement draft body.
+   */
+  @Remote async saveDiscussionDraft(sessionId: SessionId, nodeId: string, expected: string | null, markdown: string): Promise<void> {
+    await this.owner(() => this.saveDraft(sessionId, nodeId, markdown, expected))
+  }
+
+  /** Ask the discussion's Agent to save a complete editable draft for the selected node document.
+   * @param sessionId - Idle discussion Session whose transcript guides the draft.
+   * @param nodeId - Configured node document to draft.
+   */
+  @Remote async generateDiscussionDraft(sessionId: SessionId, nodeId: string): Promise<void> {
+    await this.owner(async () => {
+      const head = await this.ensureDiscussionAgent(sessionId)
+      const { run } = this.currentDiscussion(this.state, sessionId)
+      const target = run.archiveTargets?.find(value => value.nodeId === nodeId)
+      requireCondition(target, 'missing', 'The discussion has no matching document.')
+      requireCondition(run.status === 'success' && head.agent.status === 'idle' && !this.generatingDrafts.has(sessionId),
+        'running', 'Wait for the current reply before generating a draft.')
+      this.generatingDrafts.add(sessionId)
+      const expected = run.drafts?.find(value => value.nodeId === nodeId)?.markdown ?? null
+      let saved = false
+      try {
+        const unregister = head.agent.ctx.tools.register(defineTool({
+          name: 'save_pipeline_draft', environment: 'independent',
+          description: 'Save the complete Markdown draft for the node currently being discussed.',
+          parameters: { markdown: { type: 'string', required: true, description: 'Full editable Markdown draft.' } },
+          output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+          execute: async ({ markdown }, execution) => {
+            if (execution.agent?.id !== sessionId) throw new ToolContextUnavailableError('Only the discussion can save its draft.')
+            if (!markdown.trim() || saved) throw new ToolArgsError(['Save a single complete Markdown draft.'])
+            execution.signal.throwIfAborted()
+            await this.saveDraft(sessionId, nodeId, markdown, expected)
+            saved = true
+            return `Saved draft for ${target.fileName}`
+          },
+          presentCall: () => ({ card: 'generic', title: 'Save pipeline draft', kind: 'other', rawInput: { nodeId } }),
+        }))
+        try {
+          head.agent.followup({ id: `pipeline-draft-${randomUUID()}` as Parameters<typeof head.agent.followup>[0]['id'], role: 'user', source: { kind: 'user' },
+            content: [{ type: 'text', text: `根据本会话已经讨论的内容，生成 ${target.fileName} 的完整 Markdown 草稿。用 save_pipeline_draft 保存。保留待确认事项，不修改仓库，不定档。` }] })
+          await head.agent.whenIdle()
+          requireCondition(saved, 'result', 'The Agent did not save a draft. Generate it again or enter the draft manually.')
+        } finally { unregister() }
+      } finally { this.generatingDrafts.delete(sessionId) }
+    })
+  }
+
+  /** Confirm the saved drafts, close the conversation, and advance once.
+   * @param sessionId - Current discussion to finalize.
+   * @param expected - Exact drafts included in the owner's confirmation.
+   * @param returnReason - Acceptance rework reason, or null to advance normally.
+   */
+  @Remote async finalizeDiscussion(
+    sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null,
+  ): Promise<void> {
+    await this.owner(async () => {
+      await this.transact(async (state) => {
+        const { item, run } = this.currentDiscussion(state, sessionId)
+        const stage = run.stage
+        requireCondition(discussionStage(stage) && !item.block, 'blocked', 'Unblock the requirement before finalizing.')
+        requireCondition(run.status === 'success' && !this.generatingDrafts.has(sessionId) &&
+          (this.discussionHandles.get(sessionId)?.agent.status ?? 'idle') === 'idle', 'running', 'Wait for the current reply before finalizing.')
+        requireCondition(item.repo !== null, 'repositoryRequired', 'Choose the primary repository before finalizing.')
+        requireCondition(item.tasks.length > 0, 'criteria', 'Save an acceptance criterion before finalizing.')
+        const targets = run.archiveTargets ?? []
+        requireCondition(targets.length && expected.length === targets.length, 'result', 'Save a draft for each document before finalizing.')
+        const drafts = targets.map((target) => {
+          const draft = run.drafts?.find(value => value.nodeId === target.nodeId)
+          const confirmed = expected.find(value => value.nodeId === target.nodeId)?.markdown
+          requireCondition(draft && draft.markdown.trim() && confirmed === draft.markdown,
+            'documentChanged', 'A draft changed. Preview the current draft before finalizing.')
+          return { target, markdown: draft.markdown }
+        })
+        const reason = returnReason === null ? null : text(returnReason, 4_000)
+        requireCondition(reason === null || stage === 'acceptance', 'invalid', 'Only acceptance can return for rework.')
+        for (const [index, { target, markdown }] of drafts.entries()) {
+          await writeArchivedFile(item.id, run.id, target, reason !== null && index === 0 ? `${markdown}
+
+## 返工原因
+
+${reason}
+` : markdown)
+        }
+        run.documents = targets
+        run.discussionOpen = false
+        run.ended = Date.now()
+        run.outcome = reason === null ? 'finalized' : 'returned'
+        delete run.drafts
+        if (reason !== null) item.feedback = reason
+        enterStage(item, reason === null ? advanceMilestones[stage] : 'rework', stage)
+      })
+      await this.releaseDiscussion(sessionId)
+      this.pump()
     })
   }
 
@@ -890,7 +1120,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
         failure = 'execution'
       }
       result = await executeRole(this.ctx, repository, item, run, prompt, history, signal, prepared, started, documents,
-        (id, cwd) => this.attachWorkspace(id, cwd, repositories.length > 1 && cwd !== repository?.path ? item.title : undefined))
+        (id, cwd) => this.attachWorkspace(id, cwd, repositories.length > 1 && cwd !== repository?.path ? item.title : undefined),
+        (handle) => { this.discussionHandles.set(handle.agent.id, handle) })
       if (result.status !== 'failed') failure = undefined
     } catch (error) {
       if (signal.aborted) {
@@ -913,6 +1144,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
         result = { status: 'interrupted', outcome: 'interrupted', result: '' }
       }
       Object.assign(saved, result, { ended: Date.now() })
+      if (isDiscussion(saved) && result.status !== 'success') saved.discussionOpen = false
       if (run.stage === 'done') {
         if (result.status === 'success') saved.documents = run.archiveTargets ?? documentsForStage(state.workflowDiagram, run.stage)
         return
@@ -926,9 +1158,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
         if (diagnostic) currentAnalysis.error = diagnostic
         else delete currentAnalysis.error
       }
-      if (result.status === 'success' && run.trigger === 'run' && run.stage !== 'audit' && !current.autoExcluded
-        && allowsStageAutomation(state.workflowDiagram, run.stage)
-        && (run.initialAnalysis || automaticEnabled(state, current))) advance(state, current, true)
+      if (result.status === 'success' && run.stage !== 'audit' && !isDiscussion(run) && run.trigger === automaticTrigger(state, run.stage)
+        && run.archiveTargets?.length) advance(state, current, true)
     }, undefined, true)
   }
 

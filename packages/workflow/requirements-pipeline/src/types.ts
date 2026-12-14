@@ -139,6 +139,10 @@ export interface Run extends Binding {
   outcome: string
   result: string
   retryOf: RunId | null
+  /** Explicit lifetime of an interactive discussion. Legacy discussions are closed. */
+  discussionOpen?: boolean
+  /** Editable drafts belong to this discussion until they are archived. */
+  drafts?: { nodeId: string; markdown: string }[]
   /** Node documents committed when the requirement leaves this visit. Absent on older runs. */
   documents?: WorkflowDocument[]
   /** Node filenames fixed at dispatch for a run that produces archive files. */
@@ -201,6 +205,8 @@ export interface PipelineState {
   requirements: Requirement[]
   repositories: Repository[]
   runs: Run[]
+  /** Closed Session identities retained when the owner deletes their requirements. */
+  closedSessions?: string[]
   roles: Record<ActiveStage, Role>
   templates: Template[]
 }

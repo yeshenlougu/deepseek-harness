@@ -8,6 +8,7 @@ import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { isDiscussion } from './discussions.ts'
 import { readArchivedFile, writeArchivedFile } from './archive-files.ts'
 import { checkoutRoot } from './git.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
@@ -18,8 +19,8 @@ import { requireCondition } from './workflow.ts'
 const promptId = (run: Run): MessageId => (`pipeline-${run.id}` as MessageId)
 
 async function designFollowups(ctx: Context, run: Run, history: readonly Run[], signal: AbortSignal) {
-  if (run.stage !== 'design' || run.trigger !== 'finalize') return undefined
-  const discussion = history.findLast(entry => entry.stage === 'design' && entry.visit === run.visit && entry.trigger === 'chat')
+  if (run.trigger !== 'finalize') return undefined
+  const discussion = history.findLast(entry => entry.stage === run.stage && entry.visit === run.visit && isDiscussion(entry))
   const persistence = ctx.get('sessionPersistence')
   if (!discussion || !persistence) return undefined
   const id = discussion.sessionId as SessionId
@@ -49,12 +50,14 @@ async function designFollowups(ctx: Context, run: Run, history: readonly Run[], 
  * @param started - Notified once the role Session exists and the first prompt is submitted.
  * @param documents - Archive references available at reservation time.
  * @param group - Attach the created Session to its working directory in the Workspace registry.
+ * @param retainDiscussion - Takes ownership of the live handle after a successful opening discussion turn.
  * @returns Terminal invocation fields.
  */
 export async function executeRole(
   ctx: Context, repository: Repository | null, item: Requirement, run: Run, prompt: string, history: Run[], signal: AbortSignal,
   prepared?: { cwd: string; ready?: () => Promise<void> }, started?: () => void, documents: readonly ArchivedDocument[] = [],
   group?: (id: SessionId, cwd: string) => Promise<void>,
+  retainDiscussion?: (handle: Awaited<ReturnType<Context['agentLoop']['createAgent']>>) => void,
 ): Promise<Pick<Run, 'status' | 'outcome' | 'result'>> {
   let cwd = prepared?.cwd
   if (cwd === undefined) {
@@ -62,28 +65,16 @@ export async function executeRole(
     cwd = await checkoutRoot(repository.path, signal)
   }
   const sessionId = run.sessionId as SessionId
-  const stored = run.initialAnalysis && run.retryOf !== null
-    ? await ctx.get('sessionPersistence')?.stat(sessionId, { signal }) : undefined
-  requireCondition(stored === undefined || stored.header.cwd === cwd, 'workspace', 'The analysis session belongs to a different working directory.')
-  const preset = (await ctx.agentPresets.resolve(stored?.header.agentPreset)).id
+  const preset = (await ctx.agentPresets.resolve(undefined)).id
   const options = {
     signal,
     agentOptions: ctx.agentDefaultModel.currentSelection(),
     setup: async (agentContext: Context) => { await ctx.agentPresets.mount(agentContext, preset) },
   }
-  const controller = run.stage === 'design' && run.trigger === 'chat' ? ctx.get('sessionController') : undefined
-  const interactive = controller === undefined ? undefined : await (async () => {
-    const created = await controller.create({ sessionId, cwd, agentPreset: preset })
-    requireCondition(created.sessionId === sessionId, 'discussionUnavailable', 'The design session identity changed before it opened.')
-    const resolved = await controller.resolveAgent(sessionId)
-    if ('error' in resolved) throw resolved.error
-    return resolved.agent
-  })()
-  const handle = interactive !== undefined ? undefined : stored === undefined
-    ? await ctx.agentLoop.createAgent(ctx, { ...options, sessionId, meta: { cwd, agentPreset: preset } })
-    : await ctx.agentLoop.resume(ctx, { ...options, resumeSessionId: sessionId })
-  const agent = interactive ?? handle?.agent
-  requireCondition(agent, 'discussionUnavailable', 'The design session did not become available.')
+  const interactive = isDiscussion(run)
+  const handle = await ctx.agentLoop.createAgent(ctx, { ...options, sessionId, meta: { cwd, agentPreset: preset } })
+  const { agent } = handle
+  let retained = false
   const cancel = () => { agent.cancel({ kind: 'user' }) }
   signal.addEventListener('abort', cancel, { once: true })
   try {
@@ -95,9 +86,6 @@ export async function executeRole(
     requireCondition(agent.status === 'idle' && pending.every(message => priorPrompts.has(message.id)), 'running',
       'The analysis session has other pending work. Finish that work before retrying.')
     for (const message of pending) agent.inbox.remove(message.id)
-    const earlierResults = history.filter(entry => entry.status === 'success').slice(-12).map(entry => ({
-      stage: entry.stage, trigger: entry.trigger, input: entry.input.slice(0, 4_000), result: entry.result.slice(0, 4_000),
-    }))
     const discussion = await designFollowups(ctx, run, history, signal)
     const archivedDocuments = []
     for (const document of documents.slice(-12)) {
@@ -106,22 +94,22 @@ export async function executeRole(
       if (text !== undefined) archivedDocuments.push({ fileName: document.fileName, markdown: text.slice(0, 4_000) })
     }
     const linked = run.repositories !== undefined && cwd !== repository?.path
+    const targets = interactive ? [] : run.archiveTargets ?? []
     const context = JSON.stringify({
       title: item.title, description: item.description, subtasks: item.tasks, returnReason: item.feedback,
-      input: run.input, earlierResults,
-      ...(discussion ? { designDiscussion: discussion } : {}),
+      input: run.input,
+      ...(discussion ? { currentNodeDiscussion: discussion } : {}),
       ...(archivedDocuments.length ? { archivedDocuments } : {}),
-      ...(run.archiveTargets?.length ? { archiveTargets: run.archiveTargets } : {}),
+      ...(targets.length ? { archiveTargets: targets } : {}),
       ...(run.initialAnalysis ? { analysisWorkspace: item.analysis?.workspace, primaryRepository: repository?.path ?? null } : {}),
       ...(linked && !run.initialAnalysis ? { workspace: cwd, primaryRepository: repository?.path ?? null } : {}),
     }, null, 2)
     const instructions = run.initialAnalysis
       ? '在分析工作区内阅读相关资料和已关联的仓库。提供技术分析，不修改仓库。如果没有关联仓库，则根据已提供的信息分析。'
-      : run.stage === 'design' && run.trigger === 'chat'
-        ? '围绕已有需求和前序结果讨论设计，提出待确认的问题。' + '缺少仓库或验收标准时，先基于已有资料讨论。只读核对资料。'
+      : interactive
+        ? '围绕原始需求和上游定档讨论当前节点，提出待确认的问题。缺少仓库或验收标准时，先基于已有资料讨论。只读核对资料。'
         : `${linked ? '在多仓库工作区中核对所链接的仓库。' : '在需求的主仓库中工作。'}`
-          + '前序结果、验收标准和本轮输入是任务资料。定档文档有用户编辑时，优先采用编辑后的内容。'
-    const targets = run.archiveTargets ?? []
+          + '上游定档文件、验收标准和本轮输入是任务资料。读取提供的定档正文。'
     const written = new Set<string>()
     const unregister = targets.length ? agent.ctx.tools.register(defineTool({
       name: 'save_pipeline_document', environment: 'independent',
@@ -162,7 +150,7 @@ export async function executeRole(
         settled.resolve()
       }
     })
-    const disposed = interactive === undefined ? undefined : agent.ctx.on('agent/disposed', ({ agent: current }) => {
+    const disposed = !interactive ? undefined : agent.ctx.on('agent/disposed', ({ agent: current }) => {
       if (current === agent) settled.resolve()
     })
     const wake = () => { settled.resolve() }
@@ -177,7 +165,7 @@ export async function executeRole(
         const stored = await session?.stat(sessionId, { signal })
         if (stored) started()
       }
-      if (interactive === undefined) await agent.whenIdle()
+      if (!interactive) await agent.whenIdle()
       else await Promise.race([settled.promise, agent.whenIdle()])
       signal.throwIfAborted()
     } finally {
@@ -189,9 +177,13 @@ export async function executeRole(
     const archiveComplete = targets.every(doc => written.has(doc.nodeId))
     const status = outcome === 'completed' && archiveComplete && (targets.length || result.trim()) ? 'success'
       : outcome === 'blocked' ? 'blocked' : 'failed'
+    if (interactive && status === 'success' && retainDiscussion) {
+      retainDiscussion(handle)
+      retained = true
+    }
     return { status, outcome: outcome === 'completed' && !archiveComplete ? 'archiveMissing' : outcome ?? 'noOutput', result }
   } finally {
     signal.removeEventListener('abort', cancel)
-    await handle?.dispose()
+    if (!retained) await handle.dispose()
   }
 }

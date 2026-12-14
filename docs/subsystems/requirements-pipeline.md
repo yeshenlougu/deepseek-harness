@@ -170,9 +170,9 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async setPriority(id: RequirementId, priority: Priority): Promise<void>
 
-/** Exclude a requirement from automatic starts and advancement without cancelling its current invocation.
+/** Exclude a requirement from automatic starts while letting the current invocation finish.
  * @param id - An unfinished requirement.
- * @param excluded - True to leave new runs and stage advancement to the owner, false to restore stage policy.
+ * @param excluded - True to start new runs manually, false to restore the stage's start policy.
  */
 @Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void>
 
@@ -250,11 +250,49 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async groupSession(id: SessionId, signal: AbortSignal): Promise<void>
 
-/** Open the design Session for this visit or start the design role and return its Session once available.
- * @param id - Requirement in the design stage.
- * @returns The Session ID to open in the workspace.
+/** Open or create the current design or acceptance discussion from its requirement card.
+ * @param id - Requirement currently in a discussion stage.
+ * @returns Session identity to open in the workspace.
  */
 @Remote async openDesignDiscussion(id: RequirementId): Promise<SessionId>
+
+/** Read the archived Markdown that belongs to a specific Session, including past visits.
+ * @param sessionId - Session that produced the archive.
+ * @param nodeId - Node whose file to read.
+ * @returns Markdown or null when the recorded archive has no file.
+ */
+@Remote async readSessionArchive(sessionId: SessionId, nodeId: string): Promise<string | null>
+
+/** Restore an ongoing discussion's writer when its saved native conversation is opened directly.
+ * @param sessionId - Open discussion to restore.
+ */
+@Remote async resumeDiscussion(sessionId: SessionId): Promise<void>
+
+/** End a discussion and release its Session writer.
+ * @param sessionId - Discussion to close while the requirement stays in its current stage.
+ */
+@Remote async endDiscussion(sessionId: SessionId): Promise<void>
+
+/** Save an editable Markdown draft against the version the owner started editing.
+ * @param sessionId - Current discussion that owns the draft.
+ * @param nodeId - Configured node document to edit.
+ * @param expected - Last observed Markdown, or null for a new draft.
+ * @param markdown - Full replacement draft body.
+ */
+@Remote async saveDiscussionDraft(sessionId: SessionId, nodeId: string, expected: string | null, markdown: string): Promise<void>
+
+/** Ask the discussion's Agent to save a complete editable draft for the selected node document.
+ * @param sessionId - Idle discussion Session whose transcript guides the draft.
+ * @param nodeId - Configured node document to draft.
+ */
+@Remote async generateDiscussionDraft(sessionId: SessionId, nodeId: string): Promise<void>
+
+/** Confirm the saved drafts, close the conversation, and advance once.
+ * @param sessionId - Current discussion to finalize.
+ * @param expected - Exact drafts included in the owner's confirmation.
+ * @param returnReason - Acceptance rework reason, or null to advance normally.
+ */
+@Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, ): Promise<void>
 
 /** Start an invocation, or retry one using its original prompt version and input.
  * @param id - Requirement to run.

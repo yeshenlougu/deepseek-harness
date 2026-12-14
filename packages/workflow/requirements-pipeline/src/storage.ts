@@ -85,25 +85,31 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
     documents: documentList.optional(), archiveTargets: documentList.optional(),
+    discussionOpen: z.boolean().optional(),
+    drafts: z.array(z.object({ nodeId: z.string(), markdown: z.string().max(workflowDocumentLimit) })).optional(),
     documentEdits: z.array(z.object({ nodeId, markdown: z.string().max(workflowDocumentLimit) })).max(workflowDiagramLimits.maxNodes)
       .refine(edits => new Set(edits.map(edit => edit.nodeId)).size === edits.length).optional(),
   })),
+  closedSessions: z.array(z.string()).optional(),
   roles: z.record(active, role),
   templates: z.array(z.object({ id: z.string(), versions: z.array(z.object({ version, prompt: z.string() })) })),
 }).transform(({
-  requirements, runs, roles, stageAutomation, drainedStages, schedules, defaults, concurrency, workflowDiagram, ...state
+  requirements, runs, roles, closedSessions, stageAutomation, drainedStages, schedules, defaults, concurrency, workflowDiagram, ...state
 }): PipelineState => {
   const inherited = defaultAutomaticMilestones.filter(stage => roles[stage].auto === true)
   return {
     ...state,
+    ...(closedSessions === undefined ? {} : { closedSessions }),
     ...(stageAutomation === undefined ? {} : { stageAutomation }),
     ...(drainedStages === undefined ? {} : { drainedStages }),
     ...(schedules === undefined ? {} : { schedules }),
     ...(defaults === undefined ? {} : { defaults }),
     ...(concurrency === undefined ? {} : { concurrency }),
     ...(workflowDiagram === undefined ? {} : { workflowDiagram }),
-    runs: runs.map(({ initialAnalysis, repositories, documents, documentEdits, archiveTargets, ...run }) => ({
+    runs: runs.map(({ initialAnalysis, repositories, documents, documentEdits, archiveTargets, discussionOpen, drafts, ...run }) => ({
       ...run,
+      ...(discussionOpen === undefined ? {} : { discussionOpen }),
+      ...(drafts === undefined ? {} : { drafts }),
       ...(initialAnalysis === undefined ? {} : { initialAnalysis }),
       ...(documents === undefined ? {} : { documents }),
       ...(archiveTargets === undefined ? {} : { archiveTargets }),

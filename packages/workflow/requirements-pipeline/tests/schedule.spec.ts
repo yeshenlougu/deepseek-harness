@@ -204,7 +204,8 @@ it('holds unclaimed initial analysis and admits both manual initial claims and r
   expect(() => reserve(state, waiting, 'run', '', null)).toThrow('already queued')
   expect(nextAutomatic(state)).toBe(waiting)
   const retry = reserve(state, waiting, 'run', '', attempt.id, true).run
-  expect(retry).toMatchObject({ sessionId: attempt.sessionId, retryOf: attempt.id })
+  expect(retry.retryOf).toBe(attempt.id)
+  expect(retry.sessionId).not.toBe(attempt.sessionId)
 })
 
 it('keeps first analysis available for manual execution when its node is disabled', () => {
@@ -238,7 +239,7 @@ it('applies saved node policy when the board is enabled and dispatches again aft
   expect((await reopened.service.snapshot()).runs).toMatchObject([{ item: item.id, status: 'success' }])
 })
 
-it('runs design and acceptance finalization after opt-in and waits for owner confirmation', async () => {
+it('runs design and acceptance finalization after opt-in and advances after archiving', async () => {
   const state = initialState()
   const design = addRequirement(state, { stage: 'design' })
   const acceptance = addRequirement(state, { stage: 'acceptance' })
@@ -256,7 +257,7 @@ it('runs design and acceptance finalization after opt-in and waits for owner con
     { item: design.id, stage: 'design', trigger: 'finalize', status: 'success' },
     { item: acceptance.id, stage: 'acceptance', trigger: 'finalize', status: 'success' },
   ])
-  expect(finished.requirements.map(item => item.stage)).toEqual(['design', 'acceptance'])
+  expect(finished.requirements.map(item => item.stage)).toEqual(['development', 'done'])
 })
 
 it('runs a bound completion role once and retains the completed stage across restart', async () => {

@@ -30,8 +30,11 @@ it('requires a terminal role result, serializes a checkout, and pins retries acr
   expect(retried.run.sessionId).not.toBe(first.run.sessionId)
   retried.run.status = 'success'
   advance(state, item)
-  reserve(state, item, 'chat', 'Compare options', null).run.status = 'success'
+  const chat = reserve(state, item, 'chat', 'Compare options', null).run
+  chat.status = 'success'
   expect(() => { advance(state, item) }).toThrow(/Complete the current stage/)
+  expect(() => reserve(state, item, 'finalize', '', null)).toThrow('End or finalize the active discussion first.')
+  chat.discussionOpen = false
   reserve(state, item, 'finalize', '', null).run.status = 'success'
   advance(state, item)
   expect(item.stage).toBe('development')

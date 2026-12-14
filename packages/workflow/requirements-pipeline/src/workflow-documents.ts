@@ -32,13 +32,14 @@ export function defaultWorkflowDocumentName(node: Pick<WorkflowDiagramNode, 'id'
  * @returns Metadata for each bound node. The Done node archives its own completion run.
  */
 export function documentsForStage(diagram: WorkflowDiagram | undefined, stage: Stage): WorkflowDocument[] {
-  if (diagram === undefined) return stage === 'done' ? [] : [{ nodeId: stage, name: '', fileName: defaultNames[stage] }]
-  return diagram.nodes.flatMap((node) => {
+  const documents = diagram?.nodes.flatMap((node) => {
     if (node.id === 'done') {
       if (stage !== 'done' || !node.roleStages.length) return []
     } else if (stage === 'done' || !node.roleStages.includes(stage)) return []
     return [{ nodeId: node.id, name: node.name, fileName: node.documentName ?? defaultWorkflowDocumentName(node) }]
-  })
+  }) ?? []
+  if (documents.length || stage === 'done') return documents
+  return [{ nodeId: stage, name: '', fileName: defaultNames[stage] }]
 }
 
 /** Select the latest archive reference for each node, including legacy runs that lack recorded document metadata.

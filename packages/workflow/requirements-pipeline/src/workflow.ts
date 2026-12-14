@@ -4,6 +4,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import { advanceMilestones, defaultPipelineConcurrency, defaultPipelineDefaults } from './milestones.ts'
 import { starterRolePrompts } from './starter-role-prompts.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from './workflow-diagram.ts'
+import { discussionStage, openDiscussion } from './discussions.ts'
 import { documentsForStage } from './workflow-documents.ts'
 import type { ActiveStage, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, Run, RunId, Stage, Trigger } from './types.ts'
 
@@ -227,7 +228,8 @@ export function reserve(
     && !allowsAutomaticInitialAnalysis(state, item)
   requireCondition(!queued || fromQueue || manualClaim, 'running', 'The first technical analysis is already queued.')
   const earlier = retryOf === null ? undefined : retryTarget(state, item, trigger, retryOf)
-  const discussion = item.stage === 'design' && trigger === 'chat'
+  const discussion = discussionStage(item.stage) && trigger === 'chat'
+  requireCondition(!state.runs.some(run => run.item === item.id && openDiscussion(run)), 'running', 'End or finalize the active discussion first.')
   if (!queued) {
     requireCondition(!earlier?.initialAnalysis, 'invalid', 'Retry the initial analysis through its queue.')
     requireCondition(!state.runs.some(run => run.item === item.id && run.visit === item.visit && run.initialAnalysis), 'invalid', 'Retry or confirm the technical analysis already recorded for this stage.')
@@ -248,10 +250,11 @@ export function reserve(
   requireCondition(version, 'invalid', 'The bound role function version is unavailable.')
   const repo = earlier?.initialAnalysis ? earlier.repo : item.repo
   const run: Run = {
-    id: randomUUID() as RunId, sessionId: queued?.sessionId ?? `session-${randomUUID()}`, item: item.id, repo,
+    id: randomUUID() as RunId, sessionId: `session-${randomUUID()}`, item: item.id, repo,
     ...(repositories.length > 1 ? { repositories } : {}), ...(queued ? { initialAnalysis: true } : {}),
     stage: item.stage, visit: item.visit, trigger, input: earlier?.input ?? input, template: binding.template, version: binding.version,
-    ...(trigger !== 'chat' && (trigger === automaticTrigger(state, item.stage))
+    ...(discussion ? { discussionOpen: true } : {}),
+    ...(discussion || trigger === automaticTrigger(state, item.stage)
       ? { archiveTargets: documentsForStage(state.workflowDiagram, item.stage) } : {}),
     started: Date.now(), ended: null, status: 'running', outcome: '', result: '', retryOf, documents: [],
   }
