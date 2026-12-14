@@ -12,19 +12,19 @@ import { z } from 'zod'
 import {
   isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, prepareRoleWorkspace, previewAnalysisWorkspace,
 } from './analysis-workspace.ts'
-import { changeCheckout, checkoutRoot, fetchUpstream, scan, status } from './git.ts'
+import { changeCheckout, checkoutCommit, checkoutRoot, createRecoveryBranch, fetchUpstream, scan, status } from './git.ts'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { closedSession, discussionStage, isDiscussion, openDiscussion } from './discussions.ts'
 import { executeRole } from './execute.ts'
 import { readArchivedFile, writeArchivedFile } from './archive-files.ts'
-import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
+import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, returnMilestones, rollbackDestination } from './milestones.ts'
 import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
 import { advance, automaticTrigger, editable, enterStage, initialState, invocable, nextAutomatic, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
-import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
+import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
 export type * from './types.ts'
 
@@ -98,7 +98,7 @@ function reserveInvocation(
   const reserved = reserve(state, item, trigger, input, retryOf, fromQueue)
   const repo = reserved.run.repo
   const history = state.runs.filter(run => run.item === item.id)
-  const documents = archivedDocuments(item, history, state.workflowDiagram)
+  const documents = archivedDocuments(item, history, state.workflowDiagram, true)
   const repository = repo === null ? null : repositoryAt(state, repo)
   const repositories = reserved.run.repositories?.map(id => repositoryAt(state, id)) ?? (repository === null ? [] : [repository])
   return { item, ...reserved, repository, repositories, history, documents }
@@ -146,6 +146,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
   private readonly lifetime = new AbortController()
   private readonly tasks = new Set<Promise<void>>()
+  private readonly invocationControllers = new Map<RunId, { controller: AbortController; task: Promise<void> }>()
+  private readonly rollingBack = new Set<RequirementId>()
   private readonly discussionHandles = new Map<SessionId, DiscussionHandle>()
   private readonly discussionResumes = new Map<SessionId, Promise<DiscussionHandle>>()
   private readonly generatingDrafts = new Set<SessionId>()
@@ -664,9 +666,114 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param id - Requirement to advance.
    */
   @Remote async confirm(id: RequirementId): Promise<void> {
-    await this.edit((state) => {
+    await this.edit(async (state) => {
+      this.requireNoRollback(id)
       requireCondition(!state.runs.some(run => run.item === id && openDiscussion(run)), 'running', 'Finalize the open discussion in its Session.')
-      advance(state, editable(state, id))
+      const item = editable(state, id)
+      const current = state.runs.findLast(run => run.item === id && run.visit === item.visit)
+      if (current?.status === 'success' && current.trigger === automaticTrigger(state, item.stage)) {
+        for (const target of current.archiveTargets ?? documentsForStage(state.workflowDiagram, item.stage)) {
+          const markdown = await readArchivedFile(id, current.id, target)
+            ?? current.documentEdits?.find(entry => entry.nodeId === target.nodeId)?.markdown
+          requireCondition(markdown?.trim(), 'result', 'Save the missing node archive or roll back and run the node again.')
+        }
+      }
+      advance(state, item)
+    })
+  }
+
+  private requireNoRollback(id: RequirementId): void {
+    requireCondition(!this.rollingBack.has(id), 'running', 'Wait for the stage rollback to finish.')
+  }
+
+  private planRollback(state: PipelineState, id: RequirementId): RollbackPlan {
+    const item = state.requirements.find(entry => entry.id === id)
+    requireCondition(item, 'missing', 'The requirement could not be found.')
+    const to = rollbackDestination(item)
+    requireCondition(to, 'invalid', 'Technical analysis is the first stage.')
+    const entryVisit = item.transitions?.findLast(entry => entry.stage === item.stage)?.visit ?? item.visit
+    const runs = state.runs.filter(run => run.item === id && run.stage === item.stage && run.visit >= entryVisit && run.visit <= item.visit)
+    const checkpoints = new Map<RepositoryId, string>()
+    for (const run of runs) {
+      for (const { repo, commit } of run.gitCheckpoints ?? []) if (!checkpoints.has(repo)) checkpoints.set(repo, commit)
+    }
+    const branch = `dsh-recovery/${id}-${item.visit}`
+    const branches = [...checkpoints].map(([repo, commit]) => ({ repo, commit, branch, path: repositoryAt(state, repo).path }))
+    return { from: item.stage, to, visit: item.visit, branches,
+      running: runs.some(run => run.status === 'running' || openDiscussion(run)) }
+  }
+
+  /** Preview the previous workflow stage and its available commit recovery points.
+   * @param id - Requirement being considered for rollback.
+   * @returns Previous stage, current visit and recorded Git checkpoints.
+   */
+  @Remote async previewRollback(id: RequirementId): Promise<RollbackPlan> {
+    return this.owner(async () => { await this.available(); return this.planRollback(this.state, id) })
+  }
+
+  /** Create local recovery branches from the checkpoints shown in the rollback preview.
+   * @param id - Requirement whose current visit supplies the checkpoints.
+   * @param visit - Visit captured by the preview.
+   */
+  @Remote async prepareRollbackGit(id: RequirementId, visit: number): Promise<void> {
+    await this.owner(() => this.transact(async (state) => {
+      this.requireNoRollback(id)
+      const plan = this.planRollback(state, id)
+      requireCondition(plan.visit === visit && plan.branches.length, 'invalid', 'Refresh the rollback preview for Git checkpoints.')
+      for (const { path, branch, commit } of plan.branches) await createRecoveryBranch(path, branch, commit, this.lifetime.signal)
+    }, () => false))
+  }
+
+  /** Cancel current work and roll the requirement back to its previous stage.
+   * @param id - Requirement to move back.
+   * @param visit - Current visit shown in the rollback preview.
+   * @param reason - Optional reason shown in the stage history.
+   */
+  @Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void> {
+    await this.owner(async () => {
+      const explanation = text(reason, 4_000, true)
+      await this.transact((state) => {
+        this.requireNoRollback(id)
+        requireCondition(this.planRollback(state, id).visit === visit, 'invalid', 'Refresh the rollback preview because the requirement changed stages.')
+        this.rollingBack.add(id)
+      }, () => false)
+      try {
+        const records = this.state.runs.filter(run => run.item === id && (openDiscussion(run) || run.status === 'running'))
+        const stopping = records.flatMap(run => this.invocationControllers.get(run.id) ?? [])
+        for (const active of stopping) active.controller.abort()
+        await Promise.all(stopping.map(active => active.task))
+        const closed = await this.transact((state) => {
+          const plan = this.planRollback(state, id)
+          requireCondition(plan.visit === visit, 'invalid', 'Refresh the rollback preview because the requirement changed stages.')
+          const item = invocable(state, id)
+          const sessions: SessionId[] = []
+          for (const run of state.runs) {
+            if (run.item !== id || !openDiscussion(run)) continue
+            run.discussionOpen = false
+            run.ended = Date.now()
+            sessions.push(run.sessionId as SessionId)
+          }
+          if (plan.to === 'analysis' && item.analysis) {
+            const { workspace, directoryName } = item.analysis
+            item.analysis = { workspace, status: 'queued', ...(directoryName === undefined ? {} : { directoryName }) }
+          }
+          enterStage(item, plan.to, 'owner')
+          const transition = item.transitions?.at(-1)
+          if (transition) {
+            transition.rollback = true
+            if (explanation) transition.reason = explanation
+          }
+          item.manualResume = true
+          item.block = ''
+          item.feedback = explanation
+          return sessions
+        })
+        const cleanup = await Promise.allSettled(closed.map(id => this.releaseDiscussion(id)))
+        for (const entry of cleanup) if (entry.status === 'rejected') this.ctx.logger.warn('requirements pipeline: could not release rolled-back discussion', entry.reason)
+      } finally {
+        this.rollingBack.delete(id)
+        this.pump()
+      }
     })
   }
 
@@ -676,6 +783,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    */
   @Remote async sendBack(id: RequirementId, reason: string): Promise<void> {
     await this.edit((state) => {
+      this.requireNoRollback(id)
       const item = editable(state, id)
       const destination = item.stage === 'done' ? undefined : returnMilestones[item.stage]
       requireCondition(!item.block && destination, 'blocked', 'Only unblocked audit and acceptance requirements can be returned.')
@@ -818,6 +926,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   private currentDiscussion(state: PipelineState, id: SessionId): { item: Requirement; run: Run } {
     const run = state.runs.findLast(entry => entry.sessionId === id)
     requireCondition(run && openDiscussion(run), 'discussionUnavailable', 'This discussion has ended. Open a new one from the card.')
+    this.requireNoRollback(run.item)
     const item = requirementAt(state, run.item)
     requireCondition(item.stage === run.stage && item.visit === run.visit, 'discussionUnavailable', 'This discussion no longer belongs to the current node.')
     return { item, run }
@@ -866,6 +975,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const persistence = this.ctx.get('sessionPersistence')
       requireCondition(persistence, 'discussionUnavailable', 'Pipeline discussions need profile session storage.')
       const selection = await this.transact(async (state) => {
+        this.requireNoRollback(id)
         const item = requirementAt(state, id)
         requireCondition(discussionStage(item.stage), 'invalid', 'Open a discussion in design or acceptance.')
         const runs = state.runs.filter(run => run.item === id && run.visit === item.visit && run.stage === item.stage)
@@ -1048,8 +1158,12 @@ ${reason}
   @Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void> {
     await this.owner(async () => {
       const supplied = text(input, 16_000, true)
-      const invocation = await this.transact((state) => {
+      const invocation = await this.transact(async (state) => {
+        this.requireNoRollback(id)
         const item = invocable(state, id)
+        if (item.stage === 'analysis' && item.manualResume && !item.analysis && trigger === 'run' && retryOf === null) {
+          item.analysis = await this.planAnalysis(state, item, undefined, this.lifetime.signal)
+        }
         if (retryOf !== null && state.runs.some(run => run.id === retryOf && run.initialAnalysis)) {
           queueInitialAnalysisRetry(state, item, trigger, retryOf)
           return undefined
@@ -1062,7 +1176,11 @@ ${reason}
   }
 
   private launch(invocation: Invocation, started?: () => void): Promise<void> {
-    const task = this.complete(invocation, started)
+    const id = invocation.run.id
+    const controller = new AbortController()
+    const signal = AbortSignal.any([this.lifetime.signal, controller.signal])
+    const task = this.complete(invocation, signal, started).finally(() => { this.invocationControllers.delete(id) })
+    this.invocationControllers.set(id, { controller, task })
     this.tasks.add(task)
     void task.then(() => { this.tasks.delete(task); this.pump() }, (error: unknown) => {
       this.tasks.delete(task)
@@ -1087,10 +1205,9 @@ ${reason}
     }
   }
 
-  private async complete(invocation: Invocation, started?: () => void): Promise<void> {
+  private async complete(invocation: Invocation, signal: AbortSignal, started?: () => void): Promise<void> {
     const { repository, repositories, item, run, prompt, history, documents } = invocation
     const analysis = run.initialAnalysis ? item.analysis : undefined
-    const signal = this.lifetime.signal
     let failure: InitialAnalysis['failure']
     let diagnostic: string | undefined
     let result: Pick<Run, 'status' | 'outcome' | 'result'>
@@ -1118,6 +1235,24 @@ ${reason}
           : await prepareRoleWorkspace(roots, repositories, item.id, signal)
         prepared = { cwd }
         failure = 'execution'
+      }
+      if (repositories.length) {
+        const checkpoints = await Promise.all(repositories.map(async (repository) => {
+          try {
+            const commit = await checkoutCommit(repository.path, signal)
+            return commit ? { repo: repository.id, commit } : undefined
+          } catch (cause) {
+            signal.throwIfAborted()
+            this.ctx.logger.warn('requirements pipeline: Git checkpoint unavailable', cause)
+            return undefined
+          }
+        }))
+        const saved = checkpoints.filter(entry => entry !== undefined)
+        if (saved.length) await this.transact((state) => {
+          const current = state.runs.find(entry => entry.id === run.id)
+          requireCondition(current, 'missing', 'The reserved invocation record is missing.')
+          current.gitCheckpoints = saved
+        })
       }
       result = await executeRole(this.ctx, repository, item, run, prompt, history, signal, prepared, started, documents,
         (id, cwd) => this.attachWorkspace(id, cwd, repositories.length > 1 && cwd !== repository?.path ? item.title : undefined),
@@ -1158,9 +1293,10 @@ ${reason}
         if (diagnostic) currentAnalysis.error = diagnostic
         else delete currentAnalysis.error
       }
-      if (result.status === 'success' && run.stage !== 'audit' && !isDiscussion(run) && run.trigger === automaticTrigger(state, run.stage)
+      if (result.status === 'success' && !this.rollingBack.has(item.id) && run.stage !== 'audit' && !isDiscussion(run) && run.trigger === automaticTrigger(state, run.stage)
         && run.archiveTargets?.length) advance(state, current, true)
     }, undefined, true)
+    if (isDiscussion(run) && signal.aborted) await this.releaseDiscussion(run.sessionId as SessionId)
   }
 
   private pump(): void {
@@ -1208,7 +1344,7 @@ ${reason}
     for (;;) {
       const decision = await this.transact((state) => {
         if (applyDueSchedules(state, Date.now())) return { kind: 'scheduled' } as const
-        const item = nextAutomatic(state)
+        const item = nextAutomatic(state, item => !this.rollingBack.has(item.id))
         if (item === undefined) return undefined
         const trigger = automaticTrigger(state, item.stage)
         requireCondition(trigger, 'invalid', 'Bind a role operation before starting this milestone.')

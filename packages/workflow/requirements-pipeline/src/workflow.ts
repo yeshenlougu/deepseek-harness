@@ -87,7 +87,7 @@ export function editable(state: PipelineState, id: RequirementId): Requirement {
  * @returns Whether the node and board enable the stage and the requirement is not excluded.
  */
 export function automaticEnabled(state: PipelineState, item: Requirement): boolean {
-  return item.autoExcluded !== true && (item.stage !== 'audit' || item.flow?.audit !== false)
+  return !item.manualResume && item.autoExcluded !== true && (item.stage !== 'audit' || item.flow?.audit !== false)
     && allowsStageAutomation(state.workflowDiagram, item.stage)
     && state.stageAutomation?.some(stage => stage === item.stage) === true
 }
@@ -148,13 +148,14 @@ export function queueInitialAnalysisRetry(state: PipelineState, item: Requiremen
 
 /** Find the highest-priority requirement eligible to claim an automatic invocation.
  * @param state - Current committed workflow snapshot.
+ * @param eligible - Whether the Host can reserve a new invocation right now.
  * @returns Next eligible requirement, or undefined when every milestone waits.
  */
-export function nextAutomatic(state: PipelineState): Requirement | undefined {
+export function nextAutomatic(state: PipelineState, eligible: (item: Requirement) => boolean = () => true): Requirement | undefined {
   let selected: Requirement | undefined
   let selectedRank = -1
   for (const item of state.requirements) {
-    if (item.block || !hasCapacity(state, item.stage)) continue
+    if (item.block || !eligible(item) || !hasCapacity(state, item.stage)) continue
     const rank = priorityRank[item.priority ?? 'normal']
     if (rank <= selectedRank || state.runs.some(run => run.item === item.id && run.status === 'running')) continue
     const initial = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
@@ -263,6 +264,7 @@ export function reserve(
     queued.sessionId = run.sessionId
     delete queued.retryOf
   }
+  delete item.manualResume
   state.runs.push(run)
   return { run, prompt: version.prompt }
 }

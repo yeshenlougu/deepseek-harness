@@ -12,6 +12,8 @@
 
 `ActiveStage` 标识定义角色的阶段。`AutomaticMilestone` 包含所有实际阶段，包括已完成。`Trigger` 选择角色的执行、讨论或定稿操作。每项 `Binding` 将该操作绑定到特定模板版本。
 
+`RollbackPlan` 提供上一阶段、当前轮次、活动状态及可创建 Git 恢复分支的提交检查点。回滚会创建新轮次，保留旧会话和定档。Git 恢复分支独立创建，当前检出保持原样。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -201,6 +203,25 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param id - Requirement to advance.
  */
 @Remote async confirm(id: RequirementId): Promise<void>
+
+/** Preview the previous workflow stage and its available commit recovery points.
+ * @param id - Requirement being considered for rollback.
+ * @returns Previous stage, current visit and recorded Git checkpoints.
+ */
+@Remote async previewRollback(id: RequirementId): Promise<RollbackPlan>
+
+/** Create local recovery branches from the checkpoints shown in the rollback preview.
+ * @param id - Requirement whose current visit supplies the checkpoints.
+ * @param visit - Visit captured by the preview.
+ */
+@Remote async prepareRollbackGit(id: RequirementId, visit: number): Promise<void>
+
+/** Cancel current work and roll the requirement back to its previous stage.
+ * @param id - Requirement to move back.
+ * @param visit - Current visit shown in the rollback preview.
+ * @param reason - Optional reason shown in the stage history.
+ */
+@Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void>
 
 /** Return a requirement from audit or acceptance to development rework.
  * @param id - Requirement to return.

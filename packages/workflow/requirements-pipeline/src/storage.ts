@@ -72,7 +72,9 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     relatedRepos: z.array(repositoryId).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
     autoExcluded: z.boolean().optional(), flow: defaultsSchema.optional(), analysis: analysis.optional(),
     tasks: z.array(z.object({ title: z.string(), criteria: z.string() })), stage,
-    transitions: z.array(z.object({ stage, visit: version, actor: active.or(z.literal('owner')).optional() })).optional(),
+    transitions: z.array(z.object({ stage, visit: version, actor: active.or(z.literal('owner')).optional(),
+      rollback: z.literal(true).optional(), reason: z.string().max(4_000).optional() })).optional(),
+    manualResume: z.literal(true).optional(),
     visit: version, block: z.string(), feedback: z.string(), automaticMilestones: enabledMilestones.optional(),
   }).refine(({ repo, relatedRepos }) => !relatedRepos?.length || (repo !== null
     && !relatedRepos.includes(repo) && new Set(relatedRepos).size === relatedRepos.length), {
@@ -86,6 +88,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
     documents: documentList.optional(), archiveTargets: documentList.optional(),
     discussionOpen: z.boolean().optional(),
+    gitCheckpoints: z.array(z.object({ repo: repositoryId, commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u) })).optional(),
     drafts: z.array(z.object({ nodeId: z.string(), markdown: z.string().max(workflowDocumentLimit) })).optional(),
     documentEdits: z.array(z.object({ nodeId, markdown: z.string().max(workflowDocumentLimit) })).max(workflowDiagramLimits.maxNodes)
       .refine(edits => new Set(edits.map(edit => edit.nodeId)).size === edits.length).optional(),
@@ -106,10 +109,13 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     ...(defaults === undefined ? {} : { defaults }),
     ...(concurrency === undefined ? {} : { concurrency }),
     ...(workflowDiagram === undefined ? {} : { workflowDiagram }),
-    runs: runs.map(({ initialAnalysis, repositories, documents, documentEdits, archiveTargets, discussionOpen, drafts, ...run }) => ({
+    runs: runs.map(({
+      initialAnalysis, repositories, documents, documentEdits, archiveTargets, discussionOpen, drafts, gitCheckpoints, ...run
+    }) => ({
       ...run,
       ...(discussionOpen === undefined ? {} : { discussionOpen }),
       ...(drafts === undefined ? {} : { drafts }),
+      ...(gitCheckpoints === undefined ? {} : { gitCheckpoints }),
       ...(initialAnalysis === undefined ? {} : { initialAnalysis }),
       ...(documents === undefined ? {} : { documents }),
       ...(archiveTargets === undefined ? {} : { archiveTargets }),
@@ -117,15 +123,17 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
       ...(repositories === undefined ? {} : { repositories }),
     })),
     requirements: requirements.map(({
-      relatedRepos, priority, autoExcluded, flow, analysis: initial, automaticMilestones: milestones, transitions, ...item
+      relatedRepos, priority, autoExcluded, manualResume, flow, analysis: initial, automaticMilestones: milestones, transitions, ...item
     }) => ({
       ...item,
       ...(relatedRepos?.length ? { relatedRepos } : {}),
       ...(priority === undefined ? {} : { priority }),
       ...(autoExcluded === undefined ? {} : { autoExcluded }),
+      ...(manualResume === undefined ? {} : { manualResume }),
       ...(flow === undefined ? {} : { flow }),
-      ...(transitions === undefined ? {} : { transitions: transitions.map(({ actor, ...entry }) => ({
-        ...entry, ...(actor === undefined ? {} : { actor }),
+      ...(transitions === undefined ? {} : { transitions: transitions.map(({ actor, rollback, reason, ...entry }) => ({
+        ...entry, ...(actor === undefined ? {} : { actor }), ...(rollback === undefined ? {} : { rollback }),
+        ...(reason === undefined ? {} : { reason }),
       })) }),
       ...(initial === undefined ? {} : { analysis: {
         workspace: initial.workspace, status: initial.status,

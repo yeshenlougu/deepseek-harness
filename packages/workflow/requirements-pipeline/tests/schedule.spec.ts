@@ -16,6 +16,7 @@ import { archivedDocuments } from '../src/workflow-documents.ts'
 import { initialState, nextAutomatic, queueInitialAnalysisRetry, reserve } from '../src/workflow.ts'
 
 vi.mock('../src/execute.ts', () => ({ executeRole: vi.fn() }))
+vi.mock(import('../src/git.ts'), async original => ({ ...await original(), checkoutCommit: vi.fn(async () => null) }))
 
 const unitName = 'requirements_pipeline'
 const clock = Date.parse('2026-12-04T05:59:30Z')

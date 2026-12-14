@@ -62,9 +62,9 @@ export function milestoneRole(diagram: WorkflowDiagram | undefined, stage: Stage
  * @returns Whether the node, drain state, and requirement permit an automatic claim.
  */
 export function allowsAutomaticInitialAnalysis(
-  state: Pick<PipelineState, 'workflowDiagram' | 'drainedStages'>, item: Pick<Requirement, 'autoExcluded'>,
+  state: Pick<PipelineState, 'workflowDiagram' | 'drainedStages'>, item: Pick<Requirement, 'autoExcluded' | 'manualResume'>,
 ): boolean {
-  return allowsStageAutomation(state.workflowDiagram, 'analysis') && !state.drainedStages?.includes('analysis') && !item.autoExcluded
+  return allowsStageAutomation(state.workflowDiagram, 'analysis') && !state.drainedStages?.includes('analysis') && !item.autoExcluded && !item.manualResume
 }
 
 /** Create an editable starter layout from the production milestones and routes.

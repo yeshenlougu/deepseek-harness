@@ -381,6 +381,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   PipelineConcurrency: 'requirements-pipeline.md',
   PipelineDefaults: 'requirements-pipeline.md',
   PipelineScheduleRequest: 'requirements-pipeline.md',
+  RollbackPlan: 'requirements-pipeline.md',
   WorkflowDiagram: 'requirements-pipeline.md',
   AutomaticMilestone: 'requirements-pipeline.md',
   Binding: 'requirements-pipeline.md',

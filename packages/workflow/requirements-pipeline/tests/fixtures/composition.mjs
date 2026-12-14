@@ -15,10 +15,11 @@ class FixtureAdapter extends LlmAdapter {
   releaseHolder = Promise.withResolvers()
   milestoneStarted = Promise.withResolvers()
   releaseMilestone = Promise.withResolvers()
+  rollbackStarted = Promise.withResolvers()
   attempts = 0
   prompts = []
 
-  async *stream({ messages }) {
+  async *stream({ messages, signal }) {
     const prompt = messages.findLast(message => message.role === 'user')?.content[0]?.text ?? ''
     this.prompts.push(prompt)
     const marker = prompt.lastIndexOf('\n\n{')
@@ -32,6 +33,11 @@ class FixtureAdapter extends LlmAdapter {
     if (prompt.includes('Paused milestone')) {
       this.milestoneStarted.resolve()
       await this.releaseMilestone.promise
+    }
+    if (prompt.includes('Cancel an active design') && prompt.startsWith('# 设计讨论')) {
+      this.rollbackStarted.resolve()
+      if (!signal.aborted) await new Promise(resolve => { signal.addEventListener('abort', resolve, { once: true }) })
+      signal.throwIfAborted()
     }
     if (!archives && prompt.includes('save_pipeline_draft')) {
       const name = 'save_pipeline_draft'
@@ -78,6 +84,11 @@ try {
   await mkdir(process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT, { mode: 0o700 })
   await mkdir(checkout)
   execFileSync('git', ['init', '--initial-branch=main'], { cwd: checkout, stdio: 'pipe', timeout: 10_000 })
+  const git = (...args) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 }).trim()
+  await writeFile(join(checkout, 'tracked.txt'), 'Tracked before the requirement.\n')
+  git('add', 'tracked.txt')
+  git('-c', 'user.name=Pipeline Test', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Baseline')
+  const checkpoint = git('rev-parse', 'HEAD')
   const dirtyFile = join(checkout, 'local.txt')
   const localWork = 'Keep the untracked local changes.\n'
   await writeFile(dirtyFile, localWork)
@@ -418,6 +429,49 @@ try {
     assert.equal(completed.record.initialAnalysis, true)
     assert.equal(completed.record.sessionId, analyzed.analysis.sessionId)
     assert.equal(completed.record.repo, null)
+
+    const beforeGitRecovery = git('status', '--porcelain=v1')
+    const completedPlan = await rpc('previewRollback', { id })
+    assert.equal(completedPlan.to, 'acceptance')
+    await rpc('rollbackStage', { id, visit: completedPlan.visit, reason: 'Review the acceptance again' })
+    const reopenedAcceptance = await rpc('openDesignDiscussion', { id })
+    await waitForRun('acceptance', completedPlan.visit + 1, id, 'success', null, 'chat', reopenedAcceptance)
+    const recovery = await rpc('previewRollback', { id })
+    assert.equal(recovery.to, 'audit')
+    assert.equal(recovery.branches[0].commit, checkpoint)
+    await rpc('prepareRollbackGit', { id, visit: recovery.visit })
+    await rpc('prepareRollbackGit', { id, visit: recovery.visit })
+    assert.equal(git('rev-parse', recovery.branches[0].branch), checkpoint)
+    assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'main')
+    assert.equal(git('status', '--porcelain=v1'), beforeGitRecovery)
+    assert.equal(await readFile(dirtyFile, 'utf8'), localWork)
+    // Keep the completed fixture for the remainder of the removal checks by finalizing again.
+    const reviewed = { nodeId: 'acceptance', markdown: '# Reviewed acceptance\n' }
+    await rpc('saveDiscussionDraft', { sessionId: reopenedAcceptance, nodeId: reviewed.nodeId, expected: null, markdown: reviewed.markdown })
+    await rpc('finalizeDiscussion', { sessionId: reopenedAcceptance, expected: [reviewed], returnReason: null })
+
+    const runningId = await createMilestone('Cancel an active design', 'normal')
+    await invoke(runningId, 'run')
+    const originalAnalysisRun = (await waitForRun('analysis', 1, runningId)).record
+    const runningSession = await rpc('openDesignDiscussion', { id: runningId })
+    await adapter.rollbackStarted.promise
+    const runningPlan = await rpc('previewRollback', { id: runningId })
+    assert.equal(runningPlan.running, true)
+    assert.equal(runningPlan.to, 'analysis')
+    await rpc('rollbackStage', { id: runningId, visit: runningPlan.visit, reason: 'The old archive must be regenerated' })
+    const rewound = (await rpc('snapshot')).requirements.find(item => item.id === runningId)
+    assert.equal(rewound.stage, 'analysis')
+    assert.equal(rewound.manualResume, true)
+    assert.equal(rewound.analysis, undefined)
+    assert.equal(rewound.transitions.at(-1).reason, 'The old archive must be regenerated')
+    assert.equal(rewound.transitions.at(-1).rollback, true)
+    assert.equal((await rpc('snapshot')).runs.find(run => run.sessionId === runningSession).status, 'interrupted')
+    assert.ok(await rpc('readSessionArchive', { sessionId: originalAnalysisRun.sessionId, nodeId: 'analysis' }))
+    await assert.rejects(rpc('rollbackStage', { id: runningId, visit: runningPlan.visit, reason: '' }), invalid)
+    await invoke(runningId, 'run')
+    const replayed = await waitForRun('analysis', rewound.visit, runningId)
+    assert.notEqual(replayed.record.sessionId, originalAnalysisRun.sessionId)
+    assert.equal(replayed.state.requirements.find(item => item.id === runningId).stage, 'design')
 
     await setAutomatic('audit', true)
     const schedule = { stage: 'audit', action: 'drain', frequency: 'daily', time: '06:00', timeZone: 'Asia/Shanghai' }

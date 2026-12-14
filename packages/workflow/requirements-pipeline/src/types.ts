@@ -31,6 +31,16 @@ export type AutomaticMilestone = typeof automaticMilestones[number]
 export type Trigger = 'run' | 'chat' | 'finalize'
 /** Locally registered checkout. */
 export interface Repository { id: RepositoryId; path: string }
+/** The repository commit recorded before a node starts. */
+export interface GitCheckpoint { repo: RepositoryId; commit: string }
+/** Workflow target and optional Git recovery branches for the current visit. */
+export interface RollbackPlan {
+  from: Stage
+  to: Stage
+  visit: number
+  running: boolean
+  branches: { repo: RepositoryId; path: string; commit: string; branch: string }[]
+}
 /** Current checkout and its relationship to the locally known upstream. */
 export interface RepositoryStatus { branch: string; branches: string[]; upstream: string; changes: string[]; ahead: number; behind: number }
 /** A pinned role function and immutable version. */
@@ -91,7 +101,7 @@ export interface CreateWithAnalysisRequest {
   directoryName?: string
 }
 /** Entry into a workflow stage. Legacy entries can have an unknown actor. */
-export interface StageTransition { stage: Stage; visit: number; actor?: 'owner' | ActiveStage }
+export interface StageTransition { stage: Stage; visit: number; actor?: 'owner' | ActiveStage; rollback?: true; reason?: string }
 /** Requirement and current visit to its stage. */
 export interface Requirement {
   id: RequirementId
@@ -105,6 +115,8 @@ export interface Requirement {
   priority?: Priority
   /** Whether to skip automatic starts and advancement. Absent is false. */
   autoExcluded?: boolean
+  /** A rolled-back node awaits an explicit invocation. */
+  manualResume?: true
   /** Flow choices for requirements created through the analysis-aware form. */
   flow?: PipelineDefaults
   /** Reserved workspace and status of the automatic first analysis. */
@@ -139,6 +151,8 @@ export interface Run extends Binding {
   outcome: string
   result: string
   retryOf: RunId | null
+  /** Repository commits captured before this invocation touched the workspaces. */
+  gitCheckpoints?: GitCheckpoint[]
   /** Explicit lifetime of an interactive discussion. Legacy discussions are closed. */
   discussionOpen?: boolean
   /** Editable drafts belong to this discussion until they are archived. */

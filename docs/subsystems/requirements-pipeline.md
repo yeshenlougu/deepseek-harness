@@ -12,6 +12,8 @@ The [requirements pipeline plugin](../../packages/workflow/requirements-pipeline
 
 `ActiveStage` identifies the stages that define roles. `AutomaticMilestone` includes every runtime stage, including completed requirements. A `Trigger` selects the role's run, chat, or finalize operation. Each `Binding` pins that operation to a specific template version.
 
+`RollbackPlan` shows the previous stage, the current visit, whether there is active work, and the local branches that can be created at recorded Git checkpoints. The pipeline records a rollback as a new visit and preserves older Sessions and archives. Git recovery branches are separate from the workflow change and leave the existing checkout untouched.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -201,6 +203,25 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param id - Requirement to advance.
  */
 @Remote async confirm(id: RequirementId): Promise<void>
+
+/** Preview the previous workflow stage and its available commit recovery points.
+ * @param id - Requirement being considered for rollback.
+ * @returns Previous stage, current visit and recorded Git checkpoints.
+ */
+@Remote async previewRollback(id: RequirementId): Promise<RollbackPlan>
+
+/** Create local recovery branches from the checkpoints shown in the rollback preview.
+ * @param id - Requirement whose current visit supplies the checkpoints.
+ * @param visit - Visit captured by the preview.
+ */
+@Remote async prepareRollbackGit(id: RequirementId, visit: number): Promise<void>
+
+/** Cancel current work and roll the requirement back to its previous stage.
+ * @param id - Requirement to move back.
+ * @param visit - Current visit shown in the rollback preview.
+ * @param reason - Optional reason shown in the stage history.
+ */
+@Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void>
 
 /** Return a requirement from audit or acceptance to development rework.
  * @param id - Requirement to return.

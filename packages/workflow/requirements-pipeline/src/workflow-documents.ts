@@ -1,5 +1,5 @@
 /** Resolve node filenames and select committed archive references for the detail view. */
-import { automaticMilestones } from './milestones.ts'
+import { activeStagePath, automaticMilestones } from './milestones.ts'
 import type { Requirement, Run, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDocument } from './types.ts'
 
 /** Maximum length of a saved, editable document. */
@@ -46,9 +46,13 @@ export function documentsForStage(diagram: WorkflowDiagram | undefined, stage: S
  * @param item - Requirement whose records are selected.
  * @param runs - The requirement's invocations in reservation order.
  * @param diagram - Current node configuration, used for historical runs without archive metadata.
+ * @param activeOnly - Restrict context to earlier visits on the current path after a rollback.
  * @returns The documents in the order each node first archived a result.
  */
-export function archivedDocuments(item: Requirement, runs: readonly Run[], diagram: WorkflowDiagram | undefined): ArchivedDocument[] {
+export function archivedDocuments(
+  item: Requirement, runs: readonly Run[], diagram: WorkflowDiagram | undefined, activeOnly = false,
+): ArchivedDocument[] {
+  const path = activeOnly && item.transitions?.some(transition => transition.rollback) ? activeStagePath(item) : undefined
   const pastVisits = new Set<string>()
   let nextStage = item.stage
   let nextVisit = item.visit
@@ -61,6 +65,8 @@ export function archivedDocuments(item: Requirement, runs: readonly Run[], diagr
   const documents = new Map<string, ArchivedDocument>()
   for (const run of runs) {
     if (run.status !== 'success') continue
+    if (path && !path.some(entry => entry.stage === run.stage && run.visit >= entry.visit
+      && run.visit < (item.transitions?.find(next => next.visit > entry.visit)?.visit ?? item.visit))) continue
     const archived = run.documents ?? (pastVisits.has(run.id) && run.trigger !== 'chat' ? documentsForStage(diagram, run.stage) : [])
     for (const document of archived) documents.set(document.nodeId, { ...document, stage: run.stage, runId: run.id })
   }

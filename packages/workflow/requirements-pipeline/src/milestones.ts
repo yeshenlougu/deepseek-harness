@@ -1,6 +1,6 @@
 /** Stage routes and profile settings shared by the Host workflow and Client. */
 import { openDiscussion } from './discussions.ts'
-import type { ActiveStage, PipelineConcurrency, PipelineDefaults, Requirement, Run, Stage } from './types.ts'
+import type { ActiveStage, PipelineConcurrency, PipelineDefaults, Requirement, Run, Stage, StageTransition } from './types.ts'
 
 /** The primary path, with rework branching back into audit. */
 export const primaryMilestones = ['analysis', 'design', 'development', 'audit', 'acceptance', 'done'] as const
@@ -49,4 +49,29 @@ export function isValidPipelineConcurrency(value: PipelineConcurrency): boolean 
 export function canEditRepositories(item: Requirement, runs: readonly Run[]): boolean {
   if (item.stage === 'done' || runs.some(openDiscussion) || (runs.length && item.analysis?.status === 'queued')) return false
   return runs.every(run => run.repo === null && (run.initialAnalysis || (run.stage === 'design' && run.trigger === 'chat')))
+}
+
+const priorMilestone: Readonly<Partial<Record<Stage, Stage>>> = {
+  design: 'analysis', development: 'design', audit: 'development', acceptance: 'audit', done: 'acceptance', rework: 'audit',
+}
+
+/** Replay the active path while preserving superseded visits in the recorded timeline. */
+export function activeStagePath(item: Requirement): StageTransition[] {
+  const path: StageTransition[] = []
+  for (const transition of item.transitions ?? []) {
+    if (transition.rollback) {
+      const previous = path.findLastIndex(entry => entry.stage === transition.stage)
+      if (previous === -1) path.length = 0
+      else path.length = previous
+    }
+    path.push(transition)
+  }
+  if (path.at(-1)?.stage !== item.stage) path.push({ stage: item.stage, visit: item.visit })
+  return path
+}
+
+/** Select the previous active milestone, with a fallback for pre-history requirements. */
+export function rollbackDestination(item: Requirement): Stage | undefined {
+  if (item.stage === 'analysis') return undefined
+  return activeStagePath(item).at(-2)?.stage ?? priorMilestone[item.stage]
 }
