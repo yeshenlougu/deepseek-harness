@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import { Button, IconCheckCircleOutlineRegular, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, MarkdownText, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { closedSession, discussionStage, isDiscussion, openDiscussion } from '../discussions.ts'
@@ -45,12 +45,10 @@ function Progress({ sessionId, t, useResource }: PropsRuntime<'conversation.sess
   if (!item || !run) return null
   const index = primaryMilestones.findIndex(stage => stage === item.stage)
   const steps: readonly Stage[] = item.stage === 'rework' ? ['audit', 'rework', 'audit'] : primaryMilestones.slice(Math.max(0, index - 1), index + 2)
-  return <ol className={css.progress} aria-label={t('pipelineProgress')} title={`${item.title} · ${t('pipelineSessionStage', { stage: t(run.stage) })}`}>
-    {steps.map((stage, position) => <li key={`${stage}:${position}`} aria-current={item.stage === stage ? 'step' : undefined}
-      data-completed={position === 0 && stage !== item.stage ? true : undefined}>
-      {position === 0 && stage !== item.stage && <IconCheckCircleOutlineRegular size={12} />}{t(stage)}
-    </li>)}
-  </ol>
+  const summary = `${item.title} · ${t('pipelineSessionStage', { stage: t(run.stage) })} · ${steps.map(stage => t(stage)).join(' → ')}`
+  return <Tooltip label={summary} portal side="bottom">
+    <ol className={css.progress} aria-label={t('pipelineProgress')}><li aria-current="step">{t(item.stage)}</li></ol>
+  </Tooltip>
 }
 
 type DialogRequest = {
