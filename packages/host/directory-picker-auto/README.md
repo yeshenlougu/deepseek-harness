@@ -43,6 +43,8 @@ Both `ui-directory-picker-browse` and `ui-directory-picker-native` are rows of t
 - registers the unified Factory `directory.browser`, whose definition forwards each occurrence to `directory.browser.web` or `directory.browser.native`;
 - registers one ordinary occupant into each of `conversation.hero.workspace.directoryFlow`, `sidebar.workspaces.directoryFlow`, and `workspace.picker.directoryFlow`, so `ui-workspace` shows its add-workspace affordance exactly while the flow is available.
 
+Browser panels can render `directory.browser` from the `/client` type declarations. The picker reports a Host directory or cancellation to the caller, which decides how to use the path.
+
 No advertisement or an unknown kind leaves every hole empty while both provider Factories stay registered. Access behavior is per provider and unchanged: browse occupies for every Peer; native occupies only while the current Peer may invoke `directoryPicker/pick`.
 
 ### Observable failures

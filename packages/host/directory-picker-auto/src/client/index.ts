@@ -15,12 +15,29 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 // Type-only: pulls the SlotRegistry service merge (ctx.slots).
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 // Type-only: pulls the directory-flow hole declarations and the SlotFactoryMap merges of both providers.
 import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-native/client'
 import { DIRECTORY_PICKER_BACKEND_KEY } from '../advertisement.ts'
 import { DirectoryFlow, type DirectoryFlowRouting, type DirectoryFlowSurface } from './flow.tsx'
 import { DirectoryFlowOutlet } from './outlet.tsx'
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface SlotFactoryMap {
+    /**
+     * Unified entry point of the workspace directory flow. Registered by the
+     * adaptive directory picker's browser half only while the Host advertises
+     * a usable picking backend; each occurrence forwards the owner
+     * conversation to the provider Factory that backend kind selects.
+     */
+    'directory.browser': {
+      scope: 'root'
+      props: DirectoryFlowOwnerProps
+      inject: DirectoryFlowRouting
+    }
+  }
+}
 
 /** Required services: the slot registry and, for native, the picker-access answers. */
 export const inject = ['slots', 'remoteAccess']

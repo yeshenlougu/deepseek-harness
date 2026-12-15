@@ -27,9 +27,9 @@ function selectRun(state: PipelineState | undefined, sessionId: SessionId): Run 
   return state?.runs.findLast(run => run.sessionId === sessionId)
 }
 
-function previewLabel(stage: Stage): 'pipelinePreviewDesign' | 'pipelinePreviewAcceptance' | 'pipelinePreviewArchive' {
-  if (stage === 'design') return 'pipelinePreviewDesign'
-  return stage === 'acceptance' ? 'pipelinePreviewAcceptance' : 'pipelinePreviewArchive'
+function previewLabel(t: T, stage: Stage | undefined): string {
+  if (stage === 'design') return t('pipelinePreviewDesign')
+  return t(stage === 'acceptance' ? 'pipelinePreviewAcceptance' : 'pipelinePreviewArchive')
 }
 
 function previewSession(address: string): SessionId | undefined {
@@ -75,7 +75,7 @@ function SessionActions({ sessionId, t, useResource, api, onPreview, onBoard, en
   if (!run && !removed) return null
   const hasDocument = Boolean(run?.documents?.length || run?.archiveTargets?.length)
   return <div className={css.controls}>
-    {run && hasDocument && <Button size="sm" variant="outline" onClick={() => { onPreview(sessionId) }}>{t(previewLabel(run.stage))}</Button>}
+    {run && hasDocument && <Button size="sm" variant="outline" onClick={() => { onPreview(sessionId) }}>{previewLabel(t, run.stage)}</Button>}
     {ready && hasDocument && <Button size="sm" variant="primary" disabled={busy || snapshot.status === 'failed'} onClick={() => { onPreview(sessionId) }}>
       {t('pipelineReviewFinalize')}
     </Button>}
@@ -130,7 +130,7 @@ function Preview({ id, run, item, api, readOnly, t }: { id: SessionId; run: Run;
   const nextStage = discussionStage(run.stage) ? advanceMilestones[run.stage] : item.stage
   const labels = { code: { copyLabel: t('boardDocumentCopyCode'), copiedLabel: t('boardDocumentCopiedCode') }, footnotes: t('boardDocumentFootnotes') }
   if (!target) return <p className={css.empty}>{t('boardDocumentMissing')}</p>
-  return <section className={css.preview} aria-label={t(previewLabel(run.stage))}>
+  return <section className={css.preview} aria-label={previewLabel(t, run.stage)}>
     <header className={css.previewHeader}>
       {targets.length === 1 ? <code>{target.fileName}</code> : <select aria-label={t('boardDocumentTabs')} value={target.nodeId}
         disabled={busy || editing} onChange={(event) => { setSelected(event.currentTarget.value) }}>
@@ -218,7 +218,7 @@ export function registerPipelineConversation(ctx: Context, onBoard: () => void):
     title: (address) => {
       const id = previewSession(address)
       const run = id && selectRun(source.getSnapshot().value as PipelineState | undefined, id)
-      return t(run ? previewLabel(run.stage) : 'pipelinePreviewArchive')
+      return previewLabel(t, run?.stage)
     },
   }), 'requirements-pipeline: right sidebar preview')
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({

@@ -1,4 +1,4 @@
-.page { display: grid; gap: 12px; min-inline-size: 0; }
+.page { display: grid; gap: 12px; min-inline-size: 0; container: pipeline-repositories / inline-size; }
 .toolbar, .list { min-inline-size: 0; padding: 12px 16px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-card-fill); }
 .toolbarLine, .toolbarActions, .rowActions, .heading, .detailActions, .footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-inline-size: 0; }
 .toolbarLine { justify-content: space-between; gap: 12px; }
@@ -10,7 +10,7 @@
 .table th, .table td { padding: 8px; border-block-end: 1px solid var(--dsw-alias-border-l1); text-align: start; overflow-wrap: anywhere; }
 .table th { color: var(--dsw-alias-label-secondary); font-weight: 500; }
 .table td:last-child { width: 1%; }
-.rowActions { flex-wrap: nowrap; }
+.rowActions { flex-wrap: nowrap; inline-size: max-content; white-space: nowrap; }
 .identity { display: grid; gap: 3px; min-inline-size: 0; overflow-wrap: anywhere; }
 .identity strong { font-weight: 500; }
 .mobileLabel { display: none; }
@@ -32,18 +32,17 @@
 .files, .issues, .history { margin-block: 4px; padding-inline-start: 20px; }
 .error { color: var(--dsw-alias-state-error-primary); }
 .feedback { overflow-wrap: anywhere; }
-.restart, .update, .remove { white-space: nowrap; }
-@container pipeline-page (max-width: 760px) {
+@container pipeline-repositories (max-width: 760px) {
   .list { padding-inline: 8px; }
   .table, .table thead, .table tbody { display: block; }
   .table tr { display: grid; grid-template-columns: 26px repeat(2, minmax(0, 1fr)); border-block-end: 1px solid var(--dsw-alias-border-l1); }
   .table th, .table td { padding: 6px; border: 0; }
   .table th:nth-child(n + 3) { display: none; }
   .table tr > :nth-child(2) { grid-column: span 2; }
-  .table td:nth-child(odd):nth-child(n + 3) { grid-column: 2; }
+  .table td:nth-child(2n + 3):not(:last-child) { grid-column: 2; }
   .table td:last-child { grid-column: 2 / -1; width: auto; }
   .table td.empty { grid-column: 1 / -1; }
-  .rowActions { flex-wrap: wrap; }
+  .rowActions { flex-wrap: wrap; inline-size: auto; }
   .mobileLabel { display: block; color: var(--dsw-alias-label-secondary); }
 }
 @media (max-width: 560px) {

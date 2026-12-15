@@ -21,22 +21,6 @@ export interface DirectoryFlowRouting {
   readonly surface: DirectoryFlowSurface
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots/client' {
-  interface SlotFactoryMap {
-    /**
-     * Unified entry point of the workspace directory flow. Registered by the
-     * adaptive directory picker's browser half only while the Host advertises
-     * a usable picking backend; each occurrence forwards the owner
-     * conversation to the provider Factory that backend kind selects.
-     */
-    'directory.browser': {
-      scope: 'root'
-      props: DirectoryFlowOwnerProps
-      inject: DirectoryFlowRouting
-    }
-  }
-}
-
 /**
  * Forward one occurrence to the selected provider. Both providers declare
  * `DirectoryFlowOwnerProps` as input props; a provider definition that is

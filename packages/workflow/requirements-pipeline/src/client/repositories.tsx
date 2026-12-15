@@ -2,6 +2,8 @@
 /** Repository registry and explicit Git operations over the pipeline Host. */
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button, IconWarningTriangleOutlineRegular, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {} from '@deepseek-ai/dsh-host-directory-picker-auto/client'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { Repository, RepositoryId, RepositoryStatus } from '../types.ts'
 import type { Key } from './locale.ts'
@@ -160,17 +162,18 @@ function RepositoryDetail({ t, repo, status, occupied, busy, check, fetch }: {
   </div>
 }
 
-/** Render the repository table, checkout details, and Git operation dialogs.
- * @param props - Committed registry, locale seat, and the injected Host commands.
+/** Render repository operations and use the profile's directory picker to fill the scan path.
+ * @param props - Committed registry, locale, Host commands, and directory picker renderer.
  * @returns Repository management view.
  */
-export function Repositories({ state, t, commands, busy }: View) {
+export function Repositories({ state, t, commands, busy, renderFactorySlot }: View & PropsRenderFactories) {
   const formId = useId()
   const unavailableId = useId()
   const [dialog, setDialog] = useState<Dialog>()
   const [statuses, setStatuses] = useState(() => new Map<RepositoryId, RepositoryStatus>())
   const [selected, setSelected] = useState(() => new Set<RepositoryId>())
   const [path, setPath] = useState('')
+  const [picking, setPicking] = useState(false)
   const [scan, setScan] = useState<Scan>()
   const [branch, setBranch] = useState('')
   const [pending, setPending] = useState<Key>()
@@ -209,6 +212,7 @@ export function Repositories({ state, t, commands, busy }: View) {
 
   function start(label: Key, execute: (signal: AbortSignal) => Promise<void>) {
     if (busy || active.current) return
+    setPicking(false)
     const controller = new AbortController()
     active.current = controller
     setPending(label)
@@ -321,6 +325,7 @@ export function Repositories({ state, t, commands, busy }: View) {
   }
 
   function setDirectory(next: string) {
+    setPicking(false)
     setPath(next)
     setScan(undefined)
     setIssue(undefined)
@@ -328,20 +333,14 @@ export function Repositories({ state, t, commands, busy }: View) {
   }
 
   function browse() {
-    const pick = commands.pickDirectory
-    if (!pick) return
-    start('repoPicking', async (signal) => {
-      try {
-        const next = await pick()
-        if (!signal.aborted && next !== null) setDirectory(next)
-      } catch (_pickerError) {
-        if (!signal.aborted) setIssue('repoPickerUnavailable')
-      }
-    })
+    setIssue(undefined)
+    setNotice(undefined)
+    setPicking(true)
   }
 
   function close() {
     if (!active.current) {
+      setPicking(false)
       setDialog(undefined)
       setIssue(undefined)
     }
@@ -370,11 +369,6 @@ export function Repositories({ state, t, commands, busy }: View) {
       </div>
       <p className={styles.warning}><IconWarningTriangleOutlineRegular size={16} aria-hidden="true" />{t('repoWorktreeWarning')}</p>
       <p className={styles.muted} id={unavailableId}>{t('repoUnsupported')}</p>
-      {!dialog && (pending || issue || notice) && <div className={styles.feedback} role={issue || notice?.issues?.length ? 'alert' : 'status'}>
-        {pending && <p>{t(pending)}</p>}
-        {issue && <p className={styles.error}>{t(issue)}</p>}
-        {notice && <ResultNotice t={t} notice={notice} />}
-      </div>}
     </section>
 
     <section className={styles.list} aria-label={t('repoRegistered')}>
@@ -408,15 +402,20 @@ export function Repositories({ state, t, commands, busy }: View) {
               <td role="cell" className={styles.muted}><span className={styles.mobileLabel} aria-hidden="true">{t('repoComparison')}</span>{comparison(t, current)}</td>
               <td role="cell" className={styles.muted}><span className={styles.mobileLabel} aria-hidden="true">{t('repoLastCommit')}</span><span aria-label={t('repoUnavailable')}>{t('repoUnavailableMark')}</span></td>
               <td role="cell"><div className={styles.rowActions} role="group" aria-label={t('repoActionsFor', { name })}>
-                <Button size="sm" className={styles.update} disabled={locked} onClick={() => { prepareUpdate([repo], false) }}>{t('repoUpdate')}</Button>
+                <Button size="sm" disabled={locked} onClick={() => { prepareUpdate([repo], false) }}>{t('repoUpdate')}</Button>
                 <Button size="sm" disabled={locked} onClick={() => { showRepo('detail', repo) }}>{t('repoDetails')}</Button>
                 <Button size="sm" disabled={locked} onClick={() => { showRepo('branch', repo) }}>{t('repoSwitchBranch')}</Button>
-                <Button size="sm" className={styles.remove} disabled aria-describedby={unavailableId}>{t('repoRemove')}</Button>
+                <Button size="sm" disabled aria-describedby={unavailableId}>{t('repoRemove')}</Button>
               </div></td>
             </tr>
           })}
         </tbody>
       </table>
+      {!dialog && (pending || issue || notice) && <div className={styles.feedback} role={issue || notice?.issues?.length ? 'alert' : 'status'}>
+        {pending && <p>{t(pending)}</p>}
+        {issue && <p className={styles.error}>{t(issue)}</p>}
+        {notice && <ResultNotice t={t} notice={notice} />}
+      </div>}
     </section>
 
     <Modal open={dialog !== undefined} title={dialogTitle} closeLabel={t('close')} onClose={close} backdropBlur={false}
@@ -442,11 +441,17 @@ export function Repositories({ state, t, commands, busy }: View) {
             <label htmlFor={`${formId}-path`}>{t('repoLocalDirectory')}</label>
             <Input id={`${formId}-path`} value={path} onChange={(event) => { setDirectory(event.target.value) }} required
               aria-describedby={`${formId}-hint`} placeholder={t('repoPathExample')} maxLength={4096} disabled={locked} spellCheck={false} autoComplete="off" />
-            <Button size="sm" variant="outline" disabled={locked || !commands.pickDirectory}
-              aria-describedby={!commands.pickDirectory ? `${formId}-hint` : undefined} onClick={browse}>{t('repoBrowse')}</Button>
+            <Button size="sm" variant="outline" disabled={locked} onClick={browse}>{t('repoBrowse')}</Button>
             <Button size="sm" variant="outline" type="submit" disabled={locked || !path.trim()}>{t('scan')}</Button>
-            <p className={styles.muted} id={`${formId}-hint`}>{t(commands.pickDirectory ? 'repoPathHelp' : 'repoPickerUnavailable')}</p>
+            <p className={styles.muted} id={`${formId}-hint`}>{t('repoPathHelp')}</p>
           </form>
+          {picking && renderFactorySlot('directory.browser', {
+            open: true,
+            busy: false,
+            onPicked: setDirectory,
+            onCancel: () => { setPicking(false) },
+            onError: () => { setPicking(false); setIssue('repoPickerUnavailable') },
+          }, { fallback: <p className={styles.error} role="alert">{t('repoPickerUnavailable')}</p> })}
           {scan && <section className={styles.scanResults} aria-label={t('repoScanResults')}>
             <p role="status">{candidates.length ? t('repoScanCount', { count: candidates.length }) : t('noScan')}</p>
             {candidates.length > 0 && <fieldset className={styles.choices} disabled={locked}>

@@ -21,7 +21,7 @@ export type Commands = Pick<Context['remote']['requirementsPipeline'],
   | 'addSchedule' | 'removeSchedule' | 'setStageAutomatic'
   | 'previewRollback' | 'prepareRollbackGit' | 'rollbackStage'
   | 'openDesignDiscussion' | 'readDocument' | 'saveDocument' | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>
-  & { openSession: (sessionId: string) => Promise<void>; pickDirectory?: () => Promise<string | null> }
+  & { openSession: (sessionId: string) => Promise<void> }
 /** Start or look up a design discussion and navigate to its Session.
  * @param commands - Current profile's pipeline and workspace commands.
  * @param id - Requirement whose current design visit owns the discussion.

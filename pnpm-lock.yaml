@@ -24471,6 +24471,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:*
         version: link:../../util/error
+      '@deepseek-ai/dsh-host-directory-picker-auto':
+        specifier: workspace:*
+        version: link:../../host/directory-picker-auto
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm

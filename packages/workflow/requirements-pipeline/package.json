@@ -116,6 +116,7 @@
     "@deepseek-ai/dsh-util-text-search": "workspace:*",
     "@deepseek-ai/dsh-workspace": "workspace:*",
     "react": "^19.3.1",
+    "@deepseek-ai/dsh-host-directory-picker-auto": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-session-persistence": "workspace:*",

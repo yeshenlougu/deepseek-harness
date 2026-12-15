@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { Button, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locale.ts'
 import { Board } from './board.tsx'
 import { Repositories } from './repositories.tsx'
@@ -73,7 +73,7 @@ function Dashboard({ state, t, commands, onBoard }: View & { onBoard: () => void
  * @param props - injected resource hook, pipeline commands, and panel navigation.
  * @returns the pipeline page, retaining its tab views while open.
  */
-export function PipelinePage({ t, useResource, commands, refresh, onExit }: PropsRuntime<'main'> & PropsLocale<typeof NS> & {
+export function PipelinePage({ t, useResource, renderFactorySlot, commands, refresh, onExit }: PropsRuntime<'main'> & PropsLocale<typeof NS> & PropsRenderFactories & {
   commands: Commands
   refresh: () => void
   onExit: () => void
@@ -136,7 +136,7 @@ export function PipelinePage({ t, useResource, commands, refresh, onExit }: Prop
       aria-labelledby={`${id}-${name}`} role="tabpanel" tabIndex={0}>
       {view && name === 'board' && <Board state={view.state} t={t} commands={commands} readOnly={stale} onRefresh={refresh} />}
       {view && name === 'dashboard' && <Dashboard {...view} onBoard={() => { focusTab('board') }} />}
-      {view && name === 'repositories' && <Repositories {...view} />}
+      {view && name === 'repositories' && <Repositories {...view} renderFactorySlot={renderFactorySlot} />}
       {view && name === 'roles' && <Roles {...view} active={tab === name} />}
       {view && name === 'settingsTab' && <Settings state={view.state} t={t} commands={commands} readOnly={stale} active={tab === name} />}
     </section>)}

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execa } from 'execa'
 import { chromium } from 'playwright'
+import type { Page } from 'playwright'
 import { expect, it } from 'vitest'
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import {
@@ -12,10 +13,101 @@ import {
 } from '../../../scripts/local-bundle-registry.ts'
 import { withDefaultWeb } from '../../cli/tests/profiles/web/tests/default-web-process.ts'
 import { initialState } from '../../../packages/workflow/requirements-pipeline/src/workflow.ts'
+import type { PipelineState } from '../../../packages/workflow/requirements-pipeline/src/types.ts'
 import { newEnglishPage } from './support.ts'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const name = '@deepseek-ai/dsh-requirements-pipeline'
+
+/** Pick a repository directory and keep its row under the same pointer after a partial batch update. */
+async function checkRepositoryActions(page: Page, directory: string): Promise<void> {
+  const repositoryRoot = join(directory, 'git-checkouts')
+  const upstream = join(directory, 'git-upstream')
+  const checkout = join(repositoryRoot, 'git-smoke')
+  const neighboring = join(repositoryRoot, 'neighbor-checkout')
+  await mkdir(upstream)
+  await mkdir(repositoryRoot)
+  const git = (cwd: string, ...args: string[]) => execa('git', ['-c', 'user.name=Pipeline Test', '-c', 'user.email=fixture@example.invalid', ...args], { cwd })
+  await git(upstream, 'init', '--quiet', '--initial-branch=main')
+  await writeFile(join(upstream, 'evidence.md'), 'Baseline\n')
+  await git(upstream, 'add', 'evidence.md')
+  await git(upstream, 'commit', '--quiet', '-m', 'Baseline')
+  await git(repositoryRoot, 'clone', '--quiet', upstream, checkout)
+  await git(checkout, 'branch', 'topic')
+  await git(repositoryRoot, 'clone', '--quiet', upstream, neighboring)
+  await git(neighboring, 'branch', 'neighbor-topic')
+  await writeFile(join(upstream, 'evidence.md'), 'Upstream update\n')
+  await git(upstream, 'commit', '--quiet', '-am', 'Update evidence')
+
+  await page.getByRole('tab', { name: 'Repositories', exact: true }).click()
+  await page.getByRole('button', { name: 'Add local repository', exact: true }).click()
+  const add = page.getByRole('dialog', { name: 'Add local repository', exact: true })
+  const directoryField = add.getByRole('textbox', { name: 'Local directory', exact: true })
+  await directoryField.fill(repositoryRoot)
+  await add.getByRole('button', { name: 'Scan for repositories', exact: true }).click()
+  await add.getByRole('checkbox', { name: /git-smoke/u }).check()
+  await add.getByRole('checkbox', { name: /neighbor-checkout/u }).check()
+  await add.getByRole('button', { name: 'Add selected', exact: true }).click()
+  await add.waitFor({ state: 'hidden' })
+
+  await page.getByRole('checkbox', { name: `Select ${checkout}`, exact: true }).check()
+  await page.getByRole('checkbox', { name: `Select ${join(directory, 'pipeline-primary')}`, exact: true }).check()
+  await page.getByRole('button', { name: 'Batch update', exact: true }).click()
+  const batch = page.getByRole('dialog', { name: 'Batch update', exact: true })
+  await batch.getByText(/pipeline-primary: Configure an upstream/u).waitFor()
+  const switchButton = page.locator('[aria-label="Actions for git-smoke"]').getByText('Switch branch', { exact: true })
+  expect(await switchButton.evaluate((button) => {
+    const label = document.createRange()
+    label.selectNodeContents(button)
+    return label.getBoundingClientRect().height < button.getBoundingClientRect().height
+  })).toBe(true)
+  const originalPosition = await switchButton.boundingBox()
+  if (!originalPosition) throw new Error('The branch switch button has no position behind the update dialog')
+  await batch.getByRole('button', { name: 'Confirm update', exact: true }).click()
+  await batch.waitFor({ state: 'hidden' })
+  await page.getByText(/^Updated: 1\./u).waitFor()
+  expect(await readFile(join(checkout, 'evidence.md'), 'utf8')).toBe('Upstream update\n')
+  const switchPoint = { x: originalPosition.x + originalPosition.width / 2, y: originalPosition.y + originalPosition.height / 2 }
+  await page.mouse.move(switchPoint.x, switchPoint.y)
+  await expect.poll(() => switchButton.evaluate((button, point) =>
+    button.contains(document.elementFromPoint(point.x, point.y)), switchPoint)).toBe(true)
+  await page.mouse.down()
+  await page.mouse.up()
+  const branches = page.getByRole('dialog', { name: 'Switch branch: git-smoke', exact: true })
+  await branches.getByRole('radio', { name: 'topic', exact: true }).check()
+  await branches.getByRole('button', { name: 'Switch', exact: true }).click()
+  await branches.waitFor({ state: 'hidden' })
+  expect((await git(checkout, 'branch', '--show-current')).stdout).toBe('topic')
+  expect((await git(neighboring, 'branch', '--show-current')).stdout).toBe('main')
+
+  await page.getByRole('button', { name: 'Add local repository', exact: true }).click()
+  const browse = add.getByRole('button', { name: 'Browse…', exact: true })
+  const picker = page.getByRole('dialog', { name: 'Select Workspace Directory', exact: true })
+  await directoryField.fill(checkout)
+  await browse.click()
+  await picker.getByRole('button', { name: 'Cancel', exact: true }).click({ timeout: 4000 })
+  await picker.waitFor({ state: 'hidden' })
+  expect(await directoryField.inputValue()).toBe(checkout)
+  await page.setViewportSize({ width: 390, height: 900 })
+  await browse.click()
+  await picker.getByRole('button', { name: 'Edit path', exact: true }).click()
+  const pickerPath = picker.getByRole('textbox', { name: 'Edit path', exact: true })
+  await pickerPath.fill(repositoryRoot)
+  await pickerPath.press('Enter')
+  await picker.getByRole('button', { name: 'git-smoke', exact: true }).waitFor()
+  await picker.getByRole('button', { name: 'Open', exact: true }).click()
+  await picker.waitFor({ state: 'hidden' })
+  expect(await directoryField.inputValue()).toBe(repositoryRoot)
+  await add.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await add.waitFor({ state: 'hidden' })
+  const table = page.getByRole('table', { name: 'Registered repositories', exact: true })
+  expect(await table.evaluate(element => element.getBoundingClientRect().right <= window.innerWidth)).toBe(true)
+  await switchButton.click()
+  await branches.getByRole('radio', { name: 'main', exact: true }).check()
+  await branches.getByRole('button', { name: 'Switch', exact: true }).click()
+  await branches.waitFor({ state: 'hidden' })
+  expect((await git(checkout, 'branch', '--show-current')).stdout).toBe('main')
+}
 
 it('uses the packed requirements pipeline on the stock Web profile', async (test) => {
   const responseText = 'Design discussion response from the fixture model'
@@ -198,8 +290,8 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await singleCard.getByRole('button', { name: 'Create design session', exact: true }).click()
       const singleGroup = page.locator('[data-row-key^="workspace:"]').filter({ hasText: /^pipeline-primary$/u })
       await singleGroup.waitFor()
-      const readPipeline = async (): Promise<{ global: { runs: { item: string; sessionId: string; status: string }[] } }> =>
-        JSON.parse(await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8'))
+      const readPipeline = async () =>
+        JSON.parse(await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')) as { global: PipelineState }
       await expect.poll(async () => (await readPipeline()).global.runs.findLast(run => run.item === singleId)?.status).toBe('success')
       const singleSessionId = (await readPipeline()).global.runs.findLast(run => run.item === singleId)?.sessionId
       expect(singleSessionId).toBeTruthy()
@@ -243,11 +335,13 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       const archivePath = join(directory, 'home/data/requirements-pipeline/documents', requirementId, runId, 'analysis', 'analysis.md')
       expect(await readFile(archivePath, 'utf8')).toBe('# Revised analysis\n')
       expect(records).toContain('Brief analysis handoff')
+      await checkRepositoryActions(page, directory)
       expect(errors).toEqual([])
     } finally {
       await browser.close()
     }
   }, {
+    patches: [join(root, 'apps/web/tests/pin-browse-picker.overlay.yml')],
     async prepare(directory) {
       const packages = readWorkspacePackages(root)
       const selection = selectBundleDependencies({ entries: [name], packages, platform: hostPlatform() })
