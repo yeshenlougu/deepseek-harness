@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-requirements-pipeline",
   "description": "Requirements board with versioned roles, Git checkout management, and invocation history",
-  "version": "0.2.3-alpha.4",
+  "version": "0.3.0-rc.2",
   "icon": "./icon.svg",
   "type": "module",
   "license": "MIT",
@@ -95,8 +95,8 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-agent-default-model": "workspace:*",
-    "@deepseek-ai/dsh-agent-loop": "workspace:*",
     "@deepseek-ai/dsh-agent-preset-registry": "workspace:*",
     "@deepseek-ai/dsh-api-remotes": "workspace:*",
     "@deepseek-ai/dsh-api-session-controller": "workspace:*",

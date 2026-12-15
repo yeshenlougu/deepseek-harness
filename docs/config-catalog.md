@@ -4168,15 +4168,15 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-requirements-pipeline`
 
-- `inject`: `typert` · `storage` · `storage.backend.json` · `agentLoop` · `agentDefaultModel` · `agentPresets`
-- `source`: [`packages/workflow/requirements-pipeline/src/index.ts:97`](../packages/workflow/requirements-pipeline/src/index.ts)
+- `inject`: `typert` · `storage` · `storage.backend.json` · `agents` · `agentDefaultModel` · `agentPresets`
+- `source`: [`packages/workflow/requirements-pipeline/src/index.ts`](../packages/workflow/requirements-pipeline/src/index.ts)
 
 ```ts config-catalog
-/** Absolute Host directories used when preparing the first technical analysis. */
+/** Absolute Host directories used for pipeline Session workspaces. */
 interface Config {
   /** Workspace for analysis without repository associations. */
   defaultWorkspace?: string | undefined
-  /** Parent for managed workspaces spanning multiple repository parents. */
+  /** Parent for managed multi-repository workspaces. Defaults to `$DSH_HOME/sessions/.requirements-pipeline/workspaces`. */
   analysisRoot?: string | undefined
 }
 ```

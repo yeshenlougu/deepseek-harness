@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -80,7 +81,7 @@ function prepareRequirement(
   }
 }
 
-type DiscussionHandle = Awaited<ReturnType<Context['agentLoop']['createAgent']>>
+type DiscussionHandle = AgentHandle
 
 type Invocation = {
   item: Requirement
@@ -139,7 +140,7 @@ function selectedRepositories(state: PipelineState, association: Pick<Requiremen
 
 /** Persists workflow mutations before publishing state or dispatching agent work. */
 export default class RequirementsPipeline extends TypertRemoteService {
-  static inject = ['typert', 'storage', 'storage.backend.json', 'agentLoop', 'agentDefaultModel', 'agentPresets']
+  static inject = ['typert', 'storage', 'storage.backend.json', 'agents', 'agentDefaultModel', 'agentPresets']
   static Config = configSchema
 
   private readonly profileDirectory: string | undefined
@@ -954,7 +955,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       requireCondition(stored, 'discussionUnavailable', 'The discussion history could not be found.')
       const preset = (await this.ctx.agentPresets.resolve(stored.header.agentPreset)).id
       this.currentDiscussion(this.state, id)
-      const handle = await this.ctx.agentLoop.resume(this.ctx, {
+      const handle = await this.ctx.agents.resume({
         resumeSessionId: id, signal, agentOptions: this.ctx.agentDefaultModel.currentSelection(),
         setup: async (agentContext) => { await this.ctx.agentPresets.mount(agentContext, preset) },
       })
@@ -1076,7 +1077,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       let saved = false
       try {
         const unregister = head.agent.ctx.tools.register(defineTool({
-          name: 'save_pipeline_draft', environment: 'independent',
+          name: 'save_pipeline_draft', host: 'independent',
           description: 'Save the complete Markdown draft for the node currently being discussed.',
           parameters: { markdown: { type: 'string', required: true, description: 'Full editable Markdown draft.' } },
           output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },

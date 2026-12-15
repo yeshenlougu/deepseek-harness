@@ -254,7 +254,7 @@ try {
     assert.ok(group.sessionIds.includes(analysis.record.sessionId))
     assert.equal(await rpc('openDesignDiscussion', { id }), designSession)
     assert.ok(adapter.prompts.at(-1).includes('# Owner edited the analysis.'))
-    const resumeClosed = sessionId => ctx.agentLoop.resume(ctx, { resumeSessionId: sessionId })
+    const resumeClosed = sessionId => ctx.agents.resume({ resumeSessionId: sessionId })
     await rpc('endDiscussion', { sessionId: designSession })
     assert.equal(stageOf(await rpc('snapshot')), 'design')
     await assert.rejects(resumeClosed(designSession), /pipeline Session is closed/u)

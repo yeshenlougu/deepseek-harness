@@ -4105,6 +4105,250 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'requirementsPipeline',
+    summary: 'Persists workflow mutations before publishing state or dispatching agent work.',
+    description: 'Persists workflow mutations before publishing state or dispatching agent work.',
+    methods: [
+      {
+        signature: '@Remote async snapshot(): Promise<PipelineState>',
+        description: 'Read the profile\'s committed pipeline records.',
+        parameters: [],
+        returns: 'The current snapshot.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *follow(signal: AbortSignal): AsyncIterable<PipelineState>',
+        description: 'Follow committed changes to the owner\'s pipeline.',
+        parameters: [{ name: 'signal', description: 'Subscription cancellation.' }],
+        returns: 'Initial snapshot followed by committed revisions.',
+      },
+      {
+        signature: '@Remote async discover(path: string, signal: AbortSignal): Promise<string[]>',
+        description: 'Discover unregistered working trees under an absolute directory.',
+        parameters: [{ name: 'path', description: 'Directory to scan.' }, { name: 'signal', description: 'Scan cancellation.' }],
+        returns: 'Unregistered checkout paths.',
+      },
+      {
+        signature: '@Remote async register(path: string, signal: AbortSignal): Promise<void>',
+        description: 'Register one working tree by its absolute path.',
+        parameters: [{ name: 'path', description: 'Checkout path selected by the owner.' }, { name: 'signal', description: 'Registration cancellation.' }],
+      },
+      {
+        signature: '@Remote async inspect(id: RepositoryId, signal: AbortSignal): Promise<RepositoryStatus>',
+        description: 'Inspect a registered checkout.',
+        parameters: [{ name: 'id', description: 'Registered repository.' }, { name: 'signal', description: 'Inspection cancellation.' }],
+        returns: 'Branch, working tree status and upstream comparison.',
+      },
+      {
+        signature: '@Remote async fetch(id: RepositoryId, signal: AbortSignal): Promise<RepositoryStatus>',
+        description: 'Refresh remote-tracking refs without merging.',
+        parameters: [{ name: 'id', description: 'Registered repository.' }, { name: 'signal', description: 'Fetch cancellation.' }],
+        returns: 'Status after the fetch.',
+      },
+      {
+        signature: '@Remote async change(id: RepositoryId, branch: string | null, signal: AbortSignal): Promise<RepositoryStatus>',
+        description: 'Switch to a local branch, or update the current branch by fast-forward.',
+        parameters: [{ name: 'id', description: 'Registered repository.' }, { name: 'branch', description: 'Local branch name, or null for a fast-forward update.' }, { name: 'signal', description: 'Checkout operation cancellation.' }],
+        returns: 'Status after the operation.',
+      },
+      {
+        signature: '@Remote async create(title: string, description: string, repo: RepositoryId): Promise<void>',
+        description: 'Start a requirement in technical analysis.',
+        parameters: [{ name: 'title', description: 'Requirement title.' }, { name: 'description', description: 'Requirement description.' }, { name: 'repo', description: 'Primary checkout.' }],
+      },
+      {
+        signature: '@Remote async createPrepared(title: string, description: string, repo: RepositoryId, tasks: Criterion[]): Promise<RequirementId>',
+        description: 'Save a requirement and its initial acceptance criteria together in technical analysis.',
+        parameters: [{ name: 'title', description: 'Requirement title.' }, { name: 'description', description: 'Requirement description; blank text is saved as an empty description.' }, { name: 'repo', description: 'Primary checkout.' }, { name: 'tasks', description: 'Up to 50 subtasks with acceptance criteria. An empty list prevents invocation until a criterion is added.' }],
+        returns: 'The committed requirement ID.',
+        throws: ['If any input is invalid, no requirement is committed.'],
+      },
+      {
+        signature: '@Remote async createWithRepositories( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], ): Promise<RequirementId>',
+        description: 'Save a requirement, its repository associations, and initial acceptance criteria together.',
+        parameters: [{ name: 'title', description: 'Requirement title.' }, { name: 'description', description: 'Requirement description; blank text is saved as an empty description.' }, { name: 'repo', description: 'Primary checkout, or null to leave the requirement unable to run.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts for reference only. They require a primary checkout and must exclude it.' }, { name: 'tasks', description: 'Up to 50 subtasks with acceptance criteria. At least one is required before invocation.' }],
+        returns: 'The committed requirement ID.',
+        throws: ['If any input is invalid, no requirement is committed.'],
+      },
+      {
+        signature: '@Remote async createMilestone( title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority, ): Promise<RequirementId>',
+        description: 'Create a milestone with its repository associations, criteria, and dispatch priority in one revision.',
+        parameters: [{ name: 'title', description: 'Milestone title.' }, { name: 'description', description: 'Milestone description. Blank text becomes empty.' }, { name: 'repo', description: 'Primary checkout, or null until one is selected.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts for reference only, excluding the primary.' }, { name: 'tasks', description: 'Up to 50 subtasks with acceptance criteria. At least one is required before invocation.' }, { name: 'priority', description: 'Relative dispatch priority when an automatic stage chooses its next run.' }],
+        returns: 'The committed milestone ID.',
+        throws: ['If any input is invalid, no milestone is committed.'],
+      },
+      {
+        signature: '@Remote async removeRequirement(id: RequirementId): Promise<void>',
+        description: 'Remove the requirement and its pipeline run records in one commit, preserving Sessions, repositories and analysis directories.',
+        parameters: [{ name: 'id', description: 'Requirement to remove, including a queued or completed requirement.' }],
+        throws: ['Refuses a missing requirement or one with active preparation or execution without committing a revision.'],
+      },
+      {
+        signature: '@Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>',
+        description: 'Preview the workspace for a repository selection without reserving it.',
+        parameters: [{ name: 'repo', description: 'Primary checkout, or null to preview the default workspace.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts excluding the primary.' }, { name: 'directoryName', description: 'Optional managed directory segment. A preview without a name returns the root and links.' }, { name: 'editing', description: 'Requirement whose existing reservation should be ignored. Omit for a new requirement.' }, { name: 'signal', description: 'Preview cancellation.' }],
+        returns: 'The resolved selection and managed links, if any.',
+      },
+      {
+        signature: '@Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId>',
+        description: 'Save a requirement and its queued technical analysis in one revision.',
+        parameters: [{ name: 'request', description: 'Requirement and repository choices. The profile defaults determine whether to reserve an analysis workspace.' }, { name: 'signal', description: 'Request cancellation before the requirement is committed.' }],
+        returns: 'ID of the committed requirement.',
+      },
+      {
+        signature: '@Remote async setDefaults(defaults: PipelineDefaults): Promise<void>',
+        description: 'Save defaults for newly created requirements.',
+        parameters: [{ name: 'defaults', description: 'Default analysis, design and audit choices.' }],
+      },
+      {
+        signature: '@Remote async setConcurrency(concurrency: PipelineConcurrency): Promise<void>',
+        description: 'Save scheduler limits without interrupting work already reserved.',
+        parameters: [{ name: 'concurrency', description: 'Global and stage limits.' }],
+      },
+      {
+        signature: '@Remote async addSchedule(request: PipelineScheduleRequest): Promise<void>',
+        description: 'Save a daily rule or a one-time action on an automatic stage for the profile owner.',
+        parameters: [{ name: 'request', description: 'Action, frequency and time in an explicit named time zone. One-time actions require a future local date.' }],
+        throws: ['Invalid, duplicate or out-of-range schedules are refused without a write.'],
+      },
+      {
+        signature: '@Remote async removeSchedule(id: string): Promise<void>',
+        description: 'Remove a schedule for the profile owner without changing the stage\'s live setting.',
+        parameters: [{ name: 'id', description: 'A saved rule ID, including a missed one-time rule.' }],
+        throws: ['An already consumed one-time rule or a removed rule is reported as missing.'],
+      },
+      {
+        signature: '@Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void>',
+        description: 'Save the Settings diagram and apply node automation policy to dispatch. Routes are used by simulation.',
+        parameters: [{ name: 'diagram', description: 'Milestones, layout, simulation routes, and optional automation settings.' }],
+        returns: 'Resolves after the revision is committed. An invalid diagram is refused without a write.',
+      },
+      {
+        signature: '@Remote async setPriority(id: RequirementId, priority: Priority): Promise<void>',
+        description: 'Change a requirement\'s place in the automatic queue without interrupting active runs.',
+        parameters: [{ name: 'id', description: 'An unfinished requirement.' }, { name: 'priority', description: 'Relative priority to use at the next reservation.' }],
+      },
+      {
+        signature: '@Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void>',
+        description: 'Exclude a requirement from automatic starts while letting the current invocation finish.',
+        parameters: [{ name: 'id', description: 'An unfinished requirement.' }, { name: 'excluded', description: 'True to start new runs manually, false to restore the stage\'s start policy.' }],
+      },
+      {
+        signature: '@Remote async setRepositories( id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, ): Promise<void>',
+        description: 'Replace repository associations before the first claim, or bind a checkout after a repository-free analysis.',
+        parameters: [{ name: 'id', description: 'Unfinished requirement.' }, { name: 'repo', description: 'Primary checkout, or null to clear the selection before a claim.' }, { name: 'relatedRepos', description: 'Distinct registered checkouts excluding the primary.' }, { name: 'directoryName', description: 'Directory segment for a managed workspace. Omit it to retain the previous segment if applicable.' }],
+      },
+      {
+        signature: '@Remote async addCriterion(id: RequirementId, title: string, criteria: string): Promise<void>',
+        description: 'Add a subtask and its acceptance criterion.',
+        parameters: [{ name: 'id', description: 'Requirement to update.' }, { name: 'title', description: 'Subtask title.' }, { name: 'criteria', description: 'Observable acceptance criterion.' }],
+      },
+      {
+        signature: '@Remote async block(id: RequirementId, reason: string | null): Promise<void>',
+        description: 'Block a requirement or clear its blocking reason.',
+        parameters: [{ name: 'id', description: 'Requirement to update.' }, { name: 'reason', description: 'Blocking reason, or null to unblock.' }],
+      },
+      {
+        signature: '@Remote async confirm(id: RequirementId): Promise<void>',
+        description: 'Confirm the current stage and advance the requirement.',
+        parameters: [{ name: 'id', description: 'Requirement to advance.' }],
+      },
+      {
+        signature: '@Remote async previewRollback(id: RequirementId): Promise<RollbackPlan>',
+        description: 'Preview the previous workflow stage and its available commit recovery points.',
+        parameters: [{ name: 'id', description: 'Requirement being considered for rollback.' }],
+        returns: 'Previous stage, current visit and recorded Git checkpoints.',
+      },
+      {
+        signature: '@Remote async prepareRollbackGit(id: RequirementId, visit: number): Promise<void>',
+        description: 'Create local recovery branches from the checkpoints shown in the rollback preview.',
+        parameters: [{ name: 'id', description: 'Requirement whose current visit supplies the checkpoints.' }, { name: 'visit', description: 'Visit captured by the preview.' }],
+      },
+      {
+        signature: '@Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void>',
+        description: 'Cancel current work and roll the requirement back to its previous stage.',
+        parameters: [{ name: 'id', description: 'Requirement to move back.' }, { name: 'visit', description: 'Current visit shown in the rollback preview.' }, { name: 'reason', description: 'Optional reason shown in the stage history.' }],
+      },
+      {
+        signature: '@Remote async sendBack(id: RequirementId, reason: string): Promise<void>',
+        description: 'Return a requirement from audit or acceptance to development rework.',
+        parameters: [{ name: 'id', description: 'Requirement to return.' }, { name: 'reason', description: 'Changes required before the next audit.' }],
+      },
+      {
+        signature: '@Remote async saveTemplate(template: string, prompt: string): Promise<void>',
+        description: 'Create a role function, or append a version to it.',
+        parameters: [{ name: 'template', description: 'Role-function identifier.' }, { name: 'prompt', description: 'New prompt text.' }],
+      },
+      {
+        signature: '@Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>',
+        description: 'Set an automatic stage for every non-excluded requirement on the board.',
+        parameters: [{ name: 'stage', description: 'Stage eligible for automatic execution.' }, { name: 'enabled', description: 'Enabling resumes a drained lane.' }],
+      },
+      {
+        signature: '@Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>',
+        description: 'Bind a role trigger to a prompt version.',
+        parameters: [{ name: 'stage', description: 'Stage whose role is configured.' }, { name: 'trigger', description: 'Trigger to configure.' }, { name: 'binding', description: 'Existing role-function version.' }],
+      },
+      {
+        signature: '@Remote async readDocument(id: RequirementId, nodeId: string, runId: RunId): Promise<string | null>',
+        description: 'Read the current node\'s archived Markdown.',
+        parameters: [{ name: 'id', description: 'Requirement that owns the file.' }, { name: 'nodeId', description: 'Workflow node whose archive is open.' }, { name: 'runId', description: 'Run selected by the document tab.' }],
+        returns: 'Markdown from the file or a saved owner edit, or null if there is no archived content.',
+      },
+      {
+        signature: '@Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string | null, markdown: string): Promise<void>',
+        description: 'Replace a node\'s archived Markdown if it still matches the editor\'s starting content.',
+        parameters: [{ name: 'id', description: 'Requirement that owns the file.' }, { name: 'nodeId', description: 'Workflow node whose archive is open.' }, { name: 'runId', description: 'Run selected by the document tab.' }, { name: 'expected', description: 'Markdown read when editing began, or null if the file did not exist.' }, { name: 'markdown', description: 'Replacement Markdown, including its original whitespace.' }],
+      },
+      {
+        signature: '@Remote async groupSession(id: SessionId, signal: AbortSignal): Promise<void>',
+        description: 'Group an existing pipeline Session using the directory recorded in its header.',
+        parameters: [{ name: 'id', description: 'Session linked to a saved invocation in this pipeline.' }, { name: 'signal', description: 'Cancellation while looking up the Session.' }],
+      },
+      {
+        signature: '@Remote async openDesignDiscussion(id: RequirementId): Promise<SessionId>',
+        description: 'Open or create the current design or acceptance discussion from its requirement card.',
+        parameters: [{ name: 'id', description: 'Requirement currently in a discussion stage.' }],
+        returns: 'Session identity to open in the workspace.',
+      },
+      {
+        signature: '@Remote async readSessionArchive(sessionId: SessionId, nodeId: string): Promise<string | null>',
+        description: 'Read the archived Markdown that belongs to a specific Session, including past visits.',
+        parameters: [{ name: 'sessionId', description: 'Session that produced the archive.' }, { name: 'nodeId', description: 'Node whose file to read.' }],
+        returns: 'Markdown or null when the recorded archive has no file.',
+      },
+      {
+        signature: '@Remote async resumeDiscussion(sessionId: SessionId): Promise<void>',
+        description: 'Restore an ongoing discussion\'s writer when its saved native conversation is opened directly.',
+        parameters: [{ name: 'sessionId', description: 'Open discussion to restore.' }],
+      },
+      {
+        signature: '@Remote async endDiscussion(sessionId: SessionId): Promise<void>',
+        description: 'End a discussion and release its Session writer.',
+        parameters: [{ name: 'sessionId', description: 'Discussion to close while the requirement stays in its current stage.' }],
+      },
+      {
+        signature: '@Remote async saveDiscussionDraft(sessionId: SessionId, nodeId: string, expected: string | null, markdown: string): Promise<void>',
+        description: 'Save an editable Markdown draft against the version the owner started editing.',
+        parameters: [{ name: 'sessionId', description: 'Current discussion that owns the draft.' }, { name: 'nodeId', description: 'Configured node document to edit.' }, { name: 'expected', description: 'Last observed Markdown, or null for a new draft.' }, { name: 'markdown', description: 'Full replacement draft body.' }],
+      },
+      {
+        signature: '@Remote async generateDiscussionDraft(sessionId: SessionId, nodeId: string): Promise<void>',
+        description: 'Ask the discussion\'s Agent to save a complete editable draft for the selected node document.',
+        parameters: [{ name: 'sessionId', description: 'Idle discussion Session whose transcript guides the draft.' }, { name: 'nodeId', description: 'Configured node document to draft.' }],
+      },
+      {
+        signature: '@Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, ): Promise<void>',
+        description: 'Confirm the saved drafts, close the conversation, and advance once.',
+        parameters: [{ name: 'sessionId', description: 'Current discussion to finalize.' }, { name: 'expected', description: 'Exact drafts included in the owner\'s confirmation.' }, { name: 'returnReason', description: 'Acceptance rework reason, or null to advance normally.' }],
+      },
+      {
+        signature: '@Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void>',
+        description: 'Start an invocation, or retry one using its original prompt version and input.',
+        parameters: [{ name: 'id', description: 'Requirement to run.' }, { name: 'trigger', description: 'Stage trigger to invoke.' }, { name: 'input', description: 'Additional input.' }, { name: 'retryOf', description: 'Previous unsuccessful invocation, or null for a new run.' }],
+      },
+    ],
+  },
+  {
     key: 'sandbox',
     summary: 'Abstract process-sandbox service.',
     description: 'Abstract process-sandbox service. confine must return enforcing argv or fail closed at wrap or runner-execution time; silent unconfined passthrough is forbidden. Functional probes arbitrate multi-runner chains and may be skipped for a sole candidate, whose own refusal remains the fail-closed end.',
@@ -7540,6 +7784,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ActionCardView {\n    readonly proposals: Readonly<Record<string, ActionCardProposal>>;\n    readonly decisions: Readonly<Record<string, ActionCardDecision>>;\n}',
   },
   {
+    name: 'ActiveStage',
+    declaration: 'export type ActiveStage = Exclude<Stage, \'done\'>;',
+  },
+  {
     name: 'AdapterRegistrationHandle',
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
   },
@@ -7634,6 +7882,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AlwaysRetryPolicyConfig',
     declaration: 'export interface AlwaysRetryPolicyConfig {\n    mode: \'always\';\n    backoff?: BackoffConfig;\n}',
+  },
+  {
+    name: 'AnalysisWorkspaceLink',
+    declaration: 'export interface AnalysisWorkspaceLink {\n    name: string;\n    target: string;\n}',
+  },
+  {
+    name: 'AnalysisWorkspacePlan',
+    declaration: 'export type AnalysisWorkspacePlan = ({\n    kind: \'default\' | \'repository\' | \'common-parent\';\n    path: string;\n} | {\n    kind: \'symlink\';\n    path: string;\n    analysisRoot: string;\n    links: AnalysisWorkspaceLink[];\n}) & {\n    repositories: string[];\n};',
+  },
+  {
+    name: 'AnalysisWorkspacePreview',
+    declaration: 'export type AnalysisWorkspacePreview = {\n    kind: \'default\' | \'repository\' | \'common-parent\';\n    path: string;\n} | {\n    kind: \'symlink\';\n    path: string | null;\n    analysisRoot: string;\n    links: AnalysisWorkspaceLink[];\n};',
   },
   {
     name: 'AnalyticsPreset',
@@ -7832,6 +8092,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AuthorizationStatus = \'authorized\' | \'cancelled\';',
   },
   {
+    name: 'AutomaticMilestone',
+    declaration: 'export type AutomaticMilestone = typeof automaticMilestones[number];',
+  },
+  {
     name: 'AutomationCandidate',
     declaration: 'export interface AutomationCandidate {\n    readonly text: string;\n}',
   },
@@ -7858,6 +8122,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BashEnvVariableInfo',
     declaration: 'export interface BashEnvVariableInfo extends BashEnvVariable {\n    contributor: string;\n    key: DshEnvironmentKey;\n}',
+  },
+  {
+    name: 'Binding',
+    declaration: 'export interface Binding {\n    template: string;\n    version: number;\n}',
   },
   {
     name: 'BindingOrigin',
@@ -8440,6 +8708,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateTeamTaskRequest {\n    readonly subject: string;\n    readonly description: string;\n    readonly blockedBy?: readonly TeamTaskId[];\n    readonly writeScopes?: readonly string[];\n}',
   },
   {
+    name: 'CreateWithAnalysisRequest',
+    declaration: 'export interface CreateWithAnalysisRequest {\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos: RepositoryId[];\n    tasks: Criterion[];\n    priority: Priority;\n    directoryName?: string;\n}',
+  },
+  {
     name: 'CreateWorktreePhase',
     declaration: 'export type CreateWorktreePhase = \'fetch\' | \'prepare\' | \'checkout\';',
   },
@@ -8470,6 +8742,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CredentialRef',
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
+  },
+  {
+    name: 'Criterion',
+    declaration: 'export interface Criterion {\n    title: string;\n    criteria: string;\n}',
   },
   {
     name: 'CronInput',
@@ -9544,6 +9820,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
   },
   {
+    name: 'GitCheckpoint',
+    declaration: 'export interface GitCheckpoint {\n    repo: RepositoryId;\n    commit: string;\n}',
+  },
+  {
     name: 'GoalActivation',
     declaration: 'export type GoalActivation = \'armed\' | \'disarmed\';',
   },
@@ -10046,6 +10326,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'IndexInjectionPlacement',
     declaration: 'export type IndexInjectionPlacement = \'head\' | \'body\';',
+  },
+  {
+    name: 'InitialAnalysis',
+    declaration: 'export interface InitialAnalysis {\n    workspace: AnalysisWorkspacePlan;\n    status: \'queued\' | \'preparing\' | \'running\' | \'success\' | \'failed\' | \'blocked\' | \'interrupted\';\n    directoryName?: string;\n    sessionId?: string;\n    sessionAvailable?: true;\n    retryOf?: RunId;\n    failure?: \'workspace\' | \'execution\';\n    error?: string;\n}',
   },
   {
     name: 'InspectOptions',
@@ -11024,6 +11308,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PiAiThinkingTokenBudgetField = NonNullable<OpenAICompletionsCompat[\'thinkingTokenBudgetField\']>;',
   },
   {
+    name: 'PipelineConcurrency',
+    declaration: 'export interface PipelineConcurrency {\n    global: number;\n    analysis: number;\n    design: number;\n    development: number;\n    rework: number;\n    audit: number;\n}',
+  },
+  {
+    name: 'PipelineDefaults',
+    declaration: 'export interface PipelineDefaults {\n    analysis: boolean;\n    design: \'interactive\' | \'automatic\';\n    audit: boolean;\n}',
+  },
+  {
+    name: 'PipelineScheduleRequest',
+    declaration: 'export interface PipelineScheduleRequest {\n    stage: AutomaticMilestone;\n    action: \'start\' | \'drain\';\n    frequency: \'daily\' | \'once\';\n    time: string;\n    date?: string;\n    timeZone: string;\n}',
+  },
+  {
+    name: 'PipelineScheduleRule',
+    declaration: 'export interface PipelineScheduleRule extends PipelineScheduleRequest {\n    id: string;\n    nextAt: number | null;\n    status?: \'missed\';\n}',
+  },
+  {
+    name: 'PipelineState',
+    declaration: 'export interface PipelineState {\n    version: 1;\n    revision: number;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
+  },
+  {
     name: 'PlatformSession',
     declaration: 'export interface PlatformSession {\n    readonly origin: string;\n    readonly token: string;\n    readonly userId: AccountUserId | null;\n    readonly embeddedPageDist?: string;\n    readonly requestHeaders?: Readonly<Record<string, string>>;\n}',
   },
@@ -11182,6 +11486,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PrincipalMap',
     declaration: 'export interface PrincipalMap {\n    owner: {\n        readonly kind: \'owner\';\n    };\n}',
+  },
+  {
+    name: 'Priority',
+    declaration: 'export type Priority = \'low\' | \'normal\' | \'high\' | \'urgent\';',
   },
   {
     name: 'ProductEvent',
@@ -11544,6 +11852,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ReplayEnvelope {\n    response: unknown;\n    blocks?: readonly unknown[];\n}',
   },
   {
+    name: 'Repository',
+    declaration: 'export interface Repository {\n    id: RepositoryId;\n    path: string;\n}',
+  },
+  {
+    name: 'RepositoryId',
+    declaration: 'export type RepositoryId = Branded<\'PipelineRepositoryId\'>;',
+  },
+  {
+    name: 'RepositoryStatus',
+    declaration: 'export interface RepositoryStatus {\n    branch: string;\n    branches: string[];\n    upstream: string;\n    changes: string[];\n    ahead: number;\n    behind: number;\n}',
+  },
+  {
     name: 'RequestContext',
     declaration: 'export interface RequestContext {\n    provider: string;\n    model: string;\n    contextWindow?: number;\n    systemPromptUpdate?: SystemPromptUpdate;\n}',
   },
@@ -11570,6 +11890,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RequestUserInput',
     declaration: 'export interface RequestUserInput {\n    readonly role: \'user\';\n    readonly content: UserMessage[\'content\'];\n    readonly id?: never;\n    readonly source?: never;\n}',
+  },
+  {
+    name: 'Requirement',
+    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    manualResume?: true;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
+  },
+  {
+    name: 'RequirementId',
+    declaration: 'export type RequirementId = Branded<\'PipelineRequirementId\'>;',
   },
   {
     name: 'ResolvedAlwaysRetryPolicy',
@@ -11628,12 +11956,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewVerdict = \'approved\' | \'changes-requested\' | \'commented\' | \'dismissed\';',
   },
   {
+    name: 'Role',
+    declaration: 'export interface Role {\n    calls: Partial<Record<Trigger, Binding>>;\n}',
+  },
+  {
+    name: 'RollbackPlan',
+    declaration: 'export interface RollbackPlan {\n    from: Stage;\n    to: Stage;\n    visit: number;\n    running: boolean;\n    branches: {\n        repo: RepositoryId;\n        path: string;\n        commit: string;\n        branch: string;\n    }[];\n}',
+  },
+  {
     name: 'RpcId',
     declaration: 'export type RpcId = Branded<\'rpc-id\'>;',
   },
   {
     name: 'RRuleScheduleRecord',
     declaration: 'export interface RRuleScheduleRecord {\n    readonly kind: \'rrule\';\n    readonly id: ScheduleId;\n    readonly title: string;\n    readonly prompt: string;\n    readonly rrule: string;\n    readonly scheduledAt: string;\n}',
+  },
+  {
+    name: 'Run',
+    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n}',
+  },
+  {
+    name: 'RunId',
+    declaration: 'export type RunId = Branded<\'PipelineRunId\'>;',
   },
   {
     name: 'RunnerFailureRule',
@@ -12936,8 +13280,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SshStreamEndpoint = z.infer<typeof streamEndpointSchema>;',
   },
   {
+    name: 'Stage',
+    declaration: 'export type Stage = \'analysis\' | \'design\' | \'development\' | \'audit\' | \'acceptance\' | \'done\' | \'rework\';',
+  },
+  {
     name: 'StagedAttachment',
     declaration: 'export type StagedAttachment = {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n    readonly encodedBytes: number;\n};',
+  },
+  {
+    name: 'StageTransition',
+    declaration: 'export interface StageTransition {\n    stage: Stage;\n    visit: number;\n    actor?: \'owner\' | ActiveStage;\n    rollback?: true;\n    reason?: string;\n}',
   },
   {
     name: 'StallProfileReader',
@@ -13290,6 +13642,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TeamTaskView',
     declaration: 'export interface TeamTaskView {\n    readonly id: TeamTaskId;\n    readonly revision: number;\n    readonly subject: string;\n    readonly description: string;\n    readonly status: TeamTaskStatus;\n    readonly blockedBy: TeamTaskId[];\n    readonly writeScopes: string[];\n    readonly ownerId?: SessionId;\n    readonly ownerName?: string;\n    readonly ready: boolean;\n    readonly writeScopeWarnings: string[];\n}',
+  },
+  {
+    name: 'Template',
+    declaration: 'export interface Template {\n    id: string;\n    versions: {\n        version: number;\n        prompt: string;\n    }[];\n}',
   },
   {
     name: 'TerminalBackend',
@@ -13666,6 +14022,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'Transport',
     declaration: 'export type Transport = \'streamable-http\' | \'stdio\';',
+  },
+  {
+    name: 'Trigger',
+    declaration: 'export type Trigger = \'run\' | \'chat\' | \'finalize\';',
   },
   {
     name: 'TurnBoundaryProjection',
@@ -14086,6 +14446,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowAgentOutcome',
     declaration: 'export type WorkflowAgentOutcome = \'completed\' | \'failed\' | \'cancelled\';',
+  },
+  {
+    name: 'WorkflowDiagram',
+    declaration: 'export interface WorkflowDiagram {\n    nodes: WorkflowDiagramNode[];\n    start: string;\n    end: string;\n    routes: WorkflowDiagramRoute[];\n}',
+  },
+  {
+    name: 'WorkflowDiagramNode',
+    declaration: 'export interface WorkflowDiagramNode {\n    id: string;\n    name: string;\n    roleStages: ActiveStage[];\n    x: number;\n    y: number;\n    documentName?: string | undefined;\n    automatic?: boolean | undefined;\n}',
+  },
+  {
+    name: 'WorkflowDiagramRoute',
+    declaration: 'export interface WorkflowDiagramRoute {\n    source: string;\n    target: string;\n    outcome: \'pass\' | \'return\';\n}',
+  },
+  {
+    name: 'WorkflowDocument',
+    declaration: 'export interface WorkflowDocument {\n    nodeId: string;\n    name: string;\n    fileName: string;\n}',
   },
   {
     name: 'WorkflowErrorCode',

@@ -7,7 +7,7 @@ const handoff = `## 共同约定
 - 遵守仓库约定与本轮权限。保留已有用户改动，避免暴露凭据。需要额外授权、环境或决策时，写清缺什么、由谁处理、恢复后先验证什么。
 - 最终交接使用 Markdown。先写结论、阻塞和下一步，再列关键证据。尽量把足以独立使用的交接控制在 3,500 字符内，让后续角色读取到核心内容。`
 
-const rolePrompts = [
+const previousRolePrompts = [
   ['technical-analysis', `# 技术分析
 
 你负责判断需求是否可行，并把已查明的事实交给设计。以只读方式工作，不修改仓库、工作区文件或 Git 状态。
@@ -98,8 +98,21 @@ const rolePrompts = [
 先给出「建议通过／建议退回／暂缓确认」及理由。随后提供「逐项验收证据」「已关闭的退回项」「待处理事项与负责人」。所有者负责最终确认，结论要能回答具体交付了什么、怎么验证、剩下什么。`],
 ] as const
 
+const teamGuidance = {
+  'technical-analysis': '区分已核实的业务不变量与需要设计者澄清的问题。整理影响范围、依赖和关键代码位置，按会改变设计或实施顺序的程度排列验证项。',
+  'design-chat': '开始时从需求与分析记录中找出待核实事项。每轮优先解决一个实质决策，明确记录用户确认了什么。设计草稿仅在用户发起定稿时归档。',
+  'design-finalize': '先从原始需求提取业务规则，再将实施点逐项对应到规则和验收。定稿前复核关键接口、失败路径及影响的工作副本。修订时标明变更点与需重新验收的范围。',
+  development: '修改前核对设计引用的入口和工作副本。将改动逐项对应到设计要求，并在实现说明中列出文件、执行过的验证及后续测试建议。',
+  rework: '先逐条读取本轮退回发现和关联的设计约束。只修复影响范围内的问题，记录每条发现的处理结果、复测证据和剩余问题，保留前轮实现说明。',
+  audit: '从本轮差异和设计的验收入口取证。分别检查功能、实现质量和兼容性，为每个发现写明严重程度、复现条件与所违反的标准。阶段推进由需求所有者确认。',
+  'acceptance-chat': '先以设计定稿确定预期行为，再定位本轮反馈。把小范围修复建议与需要重新设计或返工的事项分别记录，保留供验收定稿引用的证据。',
+  'acceptance-finalize': '根据本轮讨论和提供的差异逐项记录改动、原因和影响。只有能核对的改动才进入记录，缺证据的修复留作待确认项。',
+} satisfies Record<(typeof previousRolePrompts)[number][0], string>
+
 /** Complete factory prompts, in the order shown in the role catalog. */
-export const starterRolePrompts = rolePrompts.map(([id, prompt]) => ({ id, prompt: `${prompt}\n\n${handoff}` }))
+export const starterRolePrompts = previousRolePrompts.map(([id, prompt]) => ({
+  id, prompt: `${prompt}\n\n## 本阶段检查\n${teamGuidance[id]}\n\n${handoff}`,
+}))
 
 const originalPrompts = [
   ['analysis', 'run', 'technical-analysis', '分析需求的可行性、影响范围、依赖、风险和待确认问题。结合子任务与验收标准说明依据。'],
@@ -112,7 +125,7 @@ const originalPrompts = [
   ['acceptance', 'finalize', 'acceptance-finalize', '总结验收证据、已处理的问题和仍需人确认的事项。'],
 ] as const
 
-/** Upgrade unchanged original prompts that are still assigned to their factory triggers.
+/** Append the current factory prompt when its original trigger still uses an unchanged factory history.
  * @param state - Loaded profile before it is published or dispatches work.
  * @returns Whether to commit the new prompt versions and trigger bindings together.
  */
@@ -120,15 +133,21 @@ export function upgradeStarterRolePrompts(state: PipelineState): boolean {
   let changed = false
   for (const [stage, trigger, id, original] of originalPrompts) {
     const binding = state.roles[stage].calls[trigger]
-    if (binding?.template !== id || binding.version !== 1) continue
+    if (binding?.template !== id || (binding.version !== 1 && binding.version !== 2)) continue
     const template = state.templates.find(entry => entry.id === id)
-    if (template?.versions.length !== 1) continue
-    const previous = template.versions[0]
-    if (previous?.version !== 1 || previous.prompt !== original) continue
+    if (template?.versions.length !== binding.version) continue
+    const first = template.versions[0]
+    if (first?.version !== 1 || first.prompt !== original) continue
+    if (binding.version === 2) {
+      const previous = template.versions[1]
+      const previousPrompt = previousRolePrompts.find(([name]) => name === id)?.[1]
+      if (previous?.version !== 2 || previous.prompt !== `${previousPrompt}\n\n${handoff}`) continue
+    }
     const replacement = starterRolePrompts.find(entry => entry.id === id)
     if (!replacement) throw new Error(`Factory role prompt ${id} is missing.`)
-    template.versions.push({ version: 2, prompt: replacement.prompt })
-    state.roles[stage].calls[trigger] = { template: id, version: 2 }
+    const version = binding.version + 1
+    template.versions.push({ version, prompt: replacement.prompt })
+    state.roles[stage].calls[trigger] = { template: id, version }
     changed = true
   }
   return changed

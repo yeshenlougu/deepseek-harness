@@ -5,9 +5,29 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { changeCheckout, checkoutRoot, scan, status } from '../src/git.ts'
+import { starterRolePrompts, upgradeStarterRolePrompts } from '../src/starter-role-prompts.ts'
 import { stateSchema } from '../src/storage.ts'
 import type { RepositoryId, Requirement, RequirementId } from '../src/types.ts'
 import { advance, initialState, reserve } from '../src/workflow.ts'
+
+it('adds an updated factory prompt and keeps custom bindings and prior prompt versions', () => {
+  const state = initialState()
+  const analysis = state.templates.find(entry => entry.id === 'technical-analysis')!
+  const rework = state.templates.find(entry => entry.id === 'rework')!
+  const original = '分析需求的可行性、影响范围、依赖、风险和待确认问题。结合子任务与验收标准说明依据。'
+  analysis.versions = [{ version: 1, prompt: original }]
+  rework.versions = [{ version: 1, prompt: 'Custom rework instructions' }]
+
+  expect(upgradeStarterRolePrompts(state)).toBe(true)
+  expect(state.roles.analysis.calls.run).toEqual({ template: 'technical-analysis', version: 2 })
+  expect(analysis.versions).toEqual([
+    { version: 1, prompt: original },
+    { version: 2, prompt: starterRolePrompts.find(entry => entry.id === 'technical-analysis')?.prompt },
+  ])
+  expect(state.roles.rework.calls.run).toEqual({ template: 'rework', version: 1 })
+  expect(rework.versions).toEqual([{ version: 1, prompt: 'Custom rework instructions' }])
+  expect(upgradeStarterRolePrompts(state)).toBe(false)
+})
 
 it('requires a terminal role result, serializes a checkout, and pins retries across prompt edits', () => {
   const state = initialState()

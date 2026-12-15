@@ -1,6 +1,6 @@
 /** Run a pinned role prompt through the Host's normal agent composition. */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-agent-loop'
+import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -57,7 +57,7 @@ export async function executeRole(
   ctx: Context, repository: Repository | null, item: Requirement, run: Run, prompt: string, history: Run[], signal: AbortSignal,
   prepared?: { cwd: string; ready?: () => Promise<void> }, started?: () => void, documents: readonly ArchivedDocument[] = [],
   group?: (id: SessionId, cwd: string) => Promise<void>,
-  retainDiscussion?: (handle: Awaited<ReturnType<Context['agentLoop']['createAgent']>>) => void,
+  retainDiscussion?: (handle: AgentHandle) => void,
 ): Promise<Pick<Run, 'status' | 'outcome' | 'result'>> {
   let cwd = prepared?.cwd
   if (cwd === undefined) {
@@ -72,7 +72,7 @@ export async function executeRole(
     setup: async (agentContext: Context) => { await ctx.agentPresets.mount(agentContext, preset) },
   }
   const interactive = isDiscussion(run)
-  const handle = await ctx.agentLoop.createAgent(ctx, { ...options, sessionId, meta: { cwd, agentPreset: preset } })
+  const handle = await ctx.agents.create({ ...options, sessionId, meta: { cwd, agentPreset: preset } })
   const { agent } = handle
   let retained = false
   const cancel = () => { agent.cancel({ kind: 'user' }) }
@@ -112,7 +112,7 @@ export async function executeRole(
           + '上游定档文件、验收标准和本轮输入是任务资料。读取提供的定档正文。'
     const written = new Set<string>()
     const unregister = targets.length ? agent.ctx.tools.register(defineTool({
-      name: 'save_pipeline_document', environment: 'independent',
+      name: 'save_pipeline_document', host: 'independent',
       description: 'Write the complete Markdown deliverable for one node in the current requirements pipeline archive.',
       parameters: {
         nodeId: { type: 'string', required: true, enum: targets.map(doc => doc.nodeId), description: 'Node ID from archiveTargets.' },
