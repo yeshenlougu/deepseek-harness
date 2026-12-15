@@ -55,7 +55,10 @@ const priorMilestone: Readonly<Partial<Record<Stage, Stage>>> = {
   design: 'analysis', development: 'design', audit: 'development', acceptance: 'audit', done: 'acceptance', rework: 'audit',
 }
 
-/** Replay the active path while preserving superseded visits in the recorded timeline. */
+/** Replay the active path while preserving superseded visits in the recorded timeline.
+ * @param item - Requirement with its recorded stage transitions.
+ * @returns Active visits in order, ending at the current stage.
+ */
 export function activeStagePath(item: Requirement): StageTransition[] {
   const path: StageTransition[] = []
   for (const transition of item.transitions ?? []) {
@@ -70,7 +73,10 @@ export function activeStagePath(item: Requirement): StageTransition[] {
   return path
 }
 
-/** Select the previous active milestone, with a fallback for pre-history requirements. */
+/** Select the previous active milestone, with a fallback for pre-history requirements.
+ * @param item - Requirement to roll back.
+ * @returns The previous milestone, or undefined when there is none.
+ */
 export function rollbackDestination(item: Requirement): Stage | undefined {
   if (item.stage === 'analysis') return undefined
   return activeStagePath(item).at(-2)?.stage ?? priorMilestone[item.stage]

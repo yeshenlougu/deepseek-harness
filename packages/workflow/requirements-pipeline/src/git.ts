@@ -124,7 +124,11 @@ export async function changeCheckout(path: string, branch: string | null, signal
   }
 }
 
-/** Read the checked-out commit, or null for an unborn branch. */
+/** Read the checked-out commit, or null for an unborn branch.
+ * @param path - Path within the checkout.
+ * @param signal - Cancels the Git subprocess.
+ * @returns The checked-out commit hash, or null on an unborn branch.
+ */
 export async function checkoutCommit(path: string, signal: AbortSignal): Promise<string | null> {
   const root = await checkoutRoot(path, signal)
   const result = await git(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=no'], signal)
@@ -132,7 +136,12 @@ export async function checkoutCommit(path: string, signal: AbortSignal): Promise
   return commit ?? null
 }
 
-/** Create a local recovery branch without moving HEAD, the index or any checkout files. */
+/** Create a local recovery branch without moving HEAD, the index or any checkout files.
+ * @param path - Path within the checkout.
+ * @param branch - Validated recovery branch name.
+ * @param commit - Full hash of a recorded checkpoint.
+ * @param signal - Cancels the Git subprocess.
+ */
 export async function createRecoveryBranch(path: string, branch: string, commit: string, signal: AbortSignal): Promise<void> {
   const root = await checkoutRoot(path, signal)
   requireCondition(/^dsh-recovery\/[a-f0-9-]+-\d+$/u.test(branch) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit),
