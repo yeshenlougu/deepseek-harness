@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-media-canvas",
   "description": "An optional Workspace canvas for composing image and video generation in DeepSeek Harness",
-  "version": "0.2.3-alpha.4",
+  "version": "0.3.0-rc.2",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"

@@ -3628,7 +3628,7 @@ export interface McpManagedServerEntry {
 ## `@deepseek-ai/dsh-media-canvas`
 
 - `inject`: `mediaGeneration` · `mediaWeb`
-- `source`: [`packages/workspace/media-canvas/src/index.ts:18`](../packages/workspace/media-canvas/src/index.ts)
+- `source`: [`packages/workspace/media-canvas/src/index.ts`](../packages/workspace/media-canvas/src/index.ts)
 
 ```ts config-catalog
 /** Canvas scheduler configuration. */
@@ -3646,7 +3646,7 @@ export interface Config {
 
 - `inject`: `credentials` · `workspaceRegistry`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/media-generation/src/index.ts:75`](../packages/llm/media-generation/src/index.ts)
+- `source`: [`packages/llm/media-generation/src/index.ts`](../packages/llm/media-generation/src/index.ts)
 
 ```ts config-catalog
 /** The profile-owned connection and model roster and execution limits. */
@@ -3683,8 +3683,8 @@ type Roster = {
 type Connection = Pick<ReturnType<Volatile<ReturnType<typeof connectionSchema>>['get']>,
   'id' | 'version' | 'baseUrl' | 'credential' | 'downloadOrigins' | 'remoteCancellation'> & {
   /** Models provider whose configured endpoint and credential reference this connection reuses. */
-  readonly providerId?: string | undefined
-}
+    readonly providerId?: string | undefined
+  }
 
 type Model = Pick<ReturnType<Volatile<ReturnType<typeof modelSchema>>['get']>,
   'id' | 'connectionId' | 'model' | 'operations' | 'sizes' | 'formats' | 'seconds' | 'ratios' | 'resolutions'>
