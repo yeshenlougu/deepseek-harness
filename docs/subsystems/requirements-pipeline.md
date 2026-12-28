@@ -290,6 +290,12 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async endDiscussion(sessionId: SessionId): Promise<void>
 
+/** Copy drafts from an earlier closed discussion after explicit owner confirmation.
+ * @param sessionId - Empty discussion in the same node visit.
+ * @param source - Earlier discussion selected in the draft preview.
+ */
+@Remote async adoptDiscussionDrafts(sessionId: SessionId, source: RunId): Promise<void>
+
 /** Save an editable Markdown draft against the version the owner started editing.
  * @param sessionId - Current discussion that owns the draft.
  * @param nodeId - Configured node document to edit.
@@ -308,8 +314,9 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param sessionId - Current discussion to finalize.
  * @param expected - Exact drafts included in the owner's confirmation.
  * @param returnReason - Acceptance rework reason, or null to advance normally.
+ * @param criteria - Exact ordered criteria reviewed by the owner.
  */
-@Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, ): Promise<void>
+@Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, criteria: Criterion[], ): Promise<void>
 
 /** Start an invocation, or retry one using its original prompt version and input.
  * @param id - Requirement to run.

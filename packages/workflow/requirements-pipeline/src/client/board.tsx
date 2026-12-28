@@ -9,7 +9,7 @@ import {
   ReferenceIconRegular, SegmentedTabs, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
-import { closedSession, discussionStage, isDiscussion, openDiscussion } from '../discussions.ts'
+import { closedSession, discussionStage, holdsCheckout, isDiscussion, openDiscussion } from '../discussions.ts'
 import { canEditRepositories, defaultPipelineDefaults, rollbackDestination } from '../milestones.ts'
 import type {
   AnalysisWorkspacePreview, AutomaticMilestone, Criterion, InitialAnalysis, PipelineState,
@@ -68,7 +68,7 @@ function analysisPending(analysis: InitialAnalysis | undefined): boolean {
 
 function describeProgress(item: Requirement, state: PipelineState, runs: readonly Run[], busyRepositories: ReadonlySet<Repository['id']>): Progress {
   const latest = runs.findLast(run => run.visit === item.visit)
-  const active = runs.some(run => run.status === 'running')
+  const active = runs.some(run => holdsCheckout(run))
   const existingDiscussion = runs.some(run => run.visit === item.visit && run.stage === item.stage && openDiscussion(run))
   const occupied = item.repo !== null && (busyRepositories.has(item.repo)
     || ((item.stage === 'analysis' || item.stage === 'design') && item.relatedRepos?.some(repo => busyRepositories.has(repo))))
@@ -384,6 +384,7 @@ function EditRepositories({ item, repositories, commands, t, locked, readOnly, o
         item.id, selection.primary, selection.related, changingPlan && workspace.needsName ? directoryName || undefined : undefined,
       ), onClose)
     }}>
+      {item.repo === null && item.stage === 'design' && <p className={css.meta}>{t('pipelineBind')}</p>}
       <fieldset className={css.formFields} disabled={busy || disabled}>
         <RepositoryFields repositories={repositories} selection={selection} onChange={setSelection} analysis={changingPlan} t={t} />
         {changingPlan && <AnalysisWorkspaceFields workspace={workspace} directoryName={directoryName}
@@ -519,7 +520,7 @@ function RequirementDetail({
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const analysis = item.analysis
   const repositoriesLocked = !canEditRepositories(item, runs)
-    || runs.some(run => run.status === 'running')
+    || runs.some(run => holdsCheckout(run))
   const primaryPath = item.repo === null ? undefined : repositoryPaths.get(item.repo)
   const relatedPaths = (item.relatedRepos ?? []).flatMap((repo) => {
     const path = repositoryPaths.get(repo)
@@ -527,7 +528,7 @@ function RequirementDetail({
   })
   const { action, busy, failure } = usePipelineAction(t)
   const deleteBlocked = item.analysis?.status === 'preparing' || item.analysis?.status === 'running'
-    || runs.some(run => run.status === 'running' || openDiscussion(run))
+    || runs.some(run => holdsCheckout(run) || openDiscussion(run))
   const actionDisabled = busy || deleteBlocked || readOnly
   const close = () => { if (!confirmingDelete) onClose() }
   const documentId = useId()
@@ -588,7 +589,7 @@ function RequirementDetail({
         {item.stage !== 'done' && <details className={css.addCriteria}>
           <summary>{t('add')}</summary>
           <form onSubmit={(event) =>{  submit(event, (data, reset) =>{  action(() => commands.addCriterion(item.id, field(data, 'title'), field(data, 'criteria')), reset) }) }}>
-            <fieldset className={css.stageFields} disabled={actionDisabled}>
+            <fieldset className={css.stageFields} disabled={busy || readOnly || runs.some(holdsCheckout)}>
               <label>{t('subtask')}<Input name="title" maxLength={200} required /></label>
               <label>{t('criterion')}<textarea name="criteria" rows={2} maxLength={2_000} required /></label>
               <Button variant="outline" type="submit">{t('saveSubtask')}</Button>
@@ -827,7 +828,7 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
   const configured = automationOrder.filter(stage => state.stageAutomation?.includes(stage))
   const allSelected = availability.length > 0 && enable.length === availability.length
   const monitored = monitorOrder.flatMap((stage) => {
-    const active = state.runs.filter(run => run.stage === stage && run.status === 'running')
+    const active = state.runs.filter(run => run.stage === stage && holdsCheckout(run))
     const allowed = allowsStageAutomation(state.workflowDiagram, stage)
     const enabled = allowed && stageAutomatic(state, stage)
     const draining = active.length > 0 && state.drainedStages?.includes(stage)
@@ -992,7 +993,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
     const busy = new Set<RepositoryId>()
     const byItem = new Map<RequirementId, Run[]>()
     for (const run of state.runs) {
-      if (run.status === 'running') {
+      if (holdsCheckout(run)) {
         if (run.repositories) for (const repo of run.repositories) busy.add(repo)
         else if (run.repo !== null) busy.add(run.repo)
       }

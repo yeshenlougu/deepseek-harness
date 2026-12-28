@@ -21,7 +21,7 @@ const previewKind = 'requirements-pipeline-document'
 const previewPrefix = `dsh-resource://${previewKind}/session/`
 
 type Api = Pick<Context['remote']['requirementsPipeline'], 'resumeDiscussion' | 'endDiscussion' | 'generateDiscussionDraft'
-  | 'saveDiscussionDraft' | 'finalizeDiscussion' | 'readSessionArchive'>
+  | 'saveDiscussionDraft' | 'adoptDiscussionDrafts' | 'finalizeDiscussion' | 'readSessionArchive'>
 
 function selectRun(state: PipelineState | undefined, sessionId: SessionId): Run | undefined {
   return state?.runs.findLast(run => run.sessionId === sessionId)
@@ -98,10 +98,20 @@ function PreviewTab({ t, useTabInfo, useResource, api }: PropsRuntime<'sidebar.r
   const run = id && selectRun(snapshot.value, id)
   const item = snapshot.value?.requirements.find(entry => entry.id === run?.item)
   if (!run || !item || !id) return <p className={css.empty}>{t(snapshot.value ? 'missingRecord' : 'loading')}</p>
-  return <Preview key={id} id={id} run={run} item={item} api={api} readOnly={snapshot.status === 'failed'} t={t} />
+  const previous = snapshot.value?.runs.findLast(entry => entry.item === run.item && entry.stage === run.stage && entry.visit === run.visit
+    && entry.id !== run.id && !openDiscussion(entry) && entry.drafts?.length)
+  return <Preview previous={previous} key={id} id={id} run={run} item={item} api={api} readOnly={snapshot.status === 'failed'} t={t} />
 }
 
-function Preview({ id, run, item, api, readOnly, t }: { id: SessionId; run: Run; item: Requirement; api: Api; readOnly: boolean; t: T }) {
+function Preview({ id, run, item, api, readOnly, t, previous }: {
+  id: SessionId
+  run: Run
+  item: Requirement
+  api: Api
+  readOnly: boolean
+  t: T
+  previous: Run | undefined
+}) {
   const targets = run.archiveTargets ?? run.documents ?? []
   const [selected, setSelected] = useState('')
   const target = targets.find(value => value.nodeId === selected) ?? targets[0]
@@ -110,11 +120,11 @@ function Preview({ id, run, item, api, readOnly, t }: { id: SessionId; run: Run;
   const archived = run.documents?.some(value => value.nodeId === nodeId) === true
   const [body, setBody] = useState<{ nodeId: string; markdown: string | null }>()
   const [edit, setEdit] = useState<{ nodeId: string; expected: string | null; value: string }>()
-  const [confirmation, setConfirmation] = useState<NonNullable<Run['drafts']>>()
+  const [confirmation, setConfirmation] = useState<{ drafts: NonNullable<Run['drafts']>; criteria: Requirement['tasks'] }>()
   const [reason, setReason] = useState<string>()
   const { action, busy, failure } = usePipelineAction(t)
   const ready = openDiscussion(run) && run.status === 'success' && item.stage === run.stage && item.visit === run.visit
-  const allowed = ready && !readOnly && !item.block
+  const allowed = ready && !readOnly && !item.block && !run.turnActive
   const canFinalize = allowed && item.repo !== null && item.tasks.length > 0
   const markdown = archived ? (body?.nodeId === nodeId ? body?.markdown : undefined) : saved
   useEffect(() => {
@@ -140,6 +150,8 @@ function Preview({ id, run, item, api, readOnly, t }: { id: SessionId; run: Run;
       {allowed && !editing && <Button size="sm" onClick={() => { setEdit({ nodeId: target.nodeId, expected: saved, value: saved ?? '' }) }}>{t('boardEditDocument')}</Button>}
     </header>
     {failure && !confirmation && <p className={css.error} role="alert">{failure}</p>}
+    {run.turnIssue && <p className={css.error} role="alert">{t(run.turnIssue === 'changed' ? 'pipelineChanged'
+      : run.turnIssue === 'busy' ? 'repositoryBusy' : 'pipelineInterrupted')}</p>}
     {editing ? <div className={css.document}>
       <textarea aria-label={t('boardDocumentSource')} rows={10} maxLength={workflowDocumentLimit} value={edit.value}
         onChange={(event) => { setEdit({ ...edit, value: event.currentTarget.value }) }} />
@@ -150,15 +162,22 @@ function Preview({ id, run, item, api, readOnly, t }: { id: SessionId; run: Run;
     </div> : <div className={css.document}>
       {markdown ? <MarkdownText text={markdown} labels={labels} omitHtml />
         : <p>{t(markdown === undefined ? 'boardDocumentLoading' : archived ? 'boardDocumentMissing' : 'pipelineNoDraft')}</p>}
+      {allowed && !run.drafts?.length && previous && <details>
+        <summary>{t('pipelineDraftSource')}</summary>
+        {previous.drafts?.map(entry => <MarkdownText key={entry.nodeId} text={entry.markdown} labels={labels} omitHtml />)}
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => { action(() => api.adoptDiscussionDrafts(id, previous.id)) }}>
+          {t('pipelineAdopt')}
+        </Button>
+      </details>}
       {allowed && !saved && <Button size="sm" variant="outline" disabled={busy} onClick={() => { action(() => api.generateDiscussionDraft(id, target.nodeId)) }}>
         {t('pipelineMakeDraft')}
       </Button>}
     </div>}
     {ready && <footer className={css.previewFooter}>
       <span>{t(item.repo === null ? 'repositoryRequired' : !item.tasks.length ? 'needsCriterion' : allSaved ? 'pipelineFinalizeNext' : 'pipelineFinalizeIncomplete', { stage: t(nextStage) })}</span>
-      <Button variant="primary" size="sm" disabled={!canFinalize || busy || editing || !allSaved} onClick={() => { setConfirmation(run.drafts ?? []) }}>{t('pipelineFinalize')}</Button>
+      <Button variant="primary" size="sm" disabled={!canFinalize || busy || editing || !allSaved} onClick={() => { setConfirmation({ drafts: run.drafts ?? [], criteria: item.tasks }) }}>{t('pipelineFinalize')}</Button>
       {run.stage === 'acceptance' && <Button variant="outline" size="sm" disabled={!canFinalize || busy || editing || !allSaved}
-        onClick={() => { setReason(''); setConfirmation(run.drafts ?? []) }}>{t('pipelineFinalizeReturn')}</Button>}
+        onClick={() => { setReason(''); setConfirmation({ drafts: run.drafts ?? [], criteria: item.tasks }) }}>{t('pipelineFinalizeReturn')}</Button>}
     </footer>}
     {confirmation && ready && <Modal open title={t('pipelineFinalizeTitle')} closeLabel={t('close')}
       description={t('pipelineFinalizeDescription', { stage: t(reason === undefined ? nextStage : 'rework') })}
@@ -166,7 +185,7 @@ function Preview({ id, run, item, api, readOnly, t }: { id: SessionId; run: Run;
         <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(undefined); setReason(undefined) }}>{t('cancel')}</Button>
         <Button variant="primary" disabled={!canFinalize || !allSaved || busy || (reason !== undefined && !reason.trim())}
           onClick={() => {
-            action(() => api.finalizeDiscussion(id, confirmation, reason ?? null), () => {
+            action(() => api.finalizeDiscussion(id, confirmation.drafts, reason ?? null, confirmation.criteria), () => {
               setConfirmation(undefined)
               setReason(undefined)
             })
@@ -174,6 +193,8 @@ function Preview({ id, run, item, api, readOnly, t }: { id: SessionId; run: Run;
           {t(reason === undefined ? 'pipelineFinalize' : 'pipelineFinalizeReturn')}
         </Button>
       </>}>
+      <p>{t('pipelineAttest')}</p>
+      <ol>{confirmation.criteria.map((task, index) => <li key={index}>{task.title} · {task.criteria}</li>)}</ol>
       {reason !== undefined && <textarea aria-label={t('pipelineReturnReason')} placeholder={t('pipelineReturnReason')} rows={3} maxLength={4000}
         value={reason} onChange={(event) => { setReason(event.currentTarget.value) }} />}
       {failure && <p className={css.error} role="alert">{failure}</p>}

@@ -4469,6 +4469,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'Discussion to close while the requirement stays in its current stage.' }],
       },
       {
+        signature: '@Remote async adoptDiscussionDrafts(sessionId: SessionId, source: RunId): Promise<void>',
+        description: 'Copy drafts from an earlier closed discussion after explicit owner confirmation.',
+        parameters: [{ name: 'sessionId', description: 'Empty discussion in the same node visit.' }, { name: 'source', description: 'Earlier discussion selected in the draft preview.' }],
+      },
+      {
         signature: '@Remote async saveDiscussionDraft(sessionId: SessionId, nodeId: string, expected: string | null, markdown: string): Promise<void>',
         description: 'Save an editable Markdown draft against the version the owner started editing.',
         parameters: [{ name: 'sessionId', description: 'Current discussion that owns the draft.' }, { name: 'nodeId', description: 'Configured node document to edit.' }, { name: 'expected', description: 'Last observed Markdown, or null for a new draft.' }, { name: 'markdown', description: 'Full replacement draft body.' }],
@@ -4479,9 +4484,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'Idle discussion Session whose transcript guides the draft.' }, { name: 'nodeId', description: 'Configured node document to draft.' }],
       },
       {
-        signature: '@Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, ): Promise<void>',
+        signature: '@Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, criteria: Criterion[], ): Promise<void>',
         description: 'Confirm the saved drafts, close the conversation, and advance once.',
-        parameters: [{ name: 'sessionId', description: 'Current discussion to finalize.' }, { name: 'expected', description: 'Exact drafts included in the owner\'s confirmation.' }, { name: 'returnReason', description: 'Acceptance rework reason, or null to advance normally.' }],
+        parameters: [{ name: 'sessionId', description: 'Current discussion to finalize.' }, { name: 'expected', description: 'Exact drafts included in the owner\'s confirmation.' }, { name: 'returnReason', description: 'Acceptance rework reason, or null to advance normally.' }, { name: 'criteria', description: 'Exact ordered criteria reviewed by the owner.' }],
       },
       {
         signature: '@Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void>',
@@ -8718,6 +8723,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ChatHistoryExportRequestOutcome = \'created\' | \'exists\' | \'no-chat-user\';',
   },
   {
+    name: 'CheckoutIdentity',
+    declaration: 'export interface CheckoutIdentity {\n    repo: RepositoryId;\n    branch: string;\n    commit: string | null;\n}',
+  },
+  {
     name: 'CheckpointRows',
     declaration: 'export type CheckpointRows = SessionStoredStateRows;',
   },
@@ -12595,7 +12604,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Run',
-    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n}',
+    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    turnActive?: true | undefined;\n    turnIssue?: \'busy\' | \'changed\' | \'interrupted\' | undefined;\n    baseline?: CheckoutIdentity[] | undefined;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n}',
   },
   {
     name: 'RunId',

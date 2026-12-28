@@ -1,6 +1,7 @@
 /** Run a pinned role prompt through the Host's normal agent composition. */
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentHandle } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-subagent'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -19,6 +20,19 @@ import type { ArchivedDocument } from './workflow-documents.ts'
 import { requireCondition } from './workflow.ts'
 
 const promptId = (run: Run): MessageId => (`pipeline-${run.id}` as MessageId)
+
+/** Wait outside Agent hooks until both the parent and any work started by its children have settled.
+ * @param ctx - Host composition, optionally exposing subagents.
+ * @param agent - Root Agent for the node.
+ */
+export async function waitForPipelineIdle(ctx: Context, agent: Agent): Promise<void> {
+  const subagents = ctx.get('subagents')
+  for (;;) {
+    await agent.whenIdle()
+    const sequence = agent.session.seq
+    if (!await subagents?.waitForTreeWork(agent) && agent.status === 'idle' && agent.session.seq === sequence) return
+  }
+}
 
 async function designFollowups(ctx: Context, run: Run, history: readonly Run[], signal: AbortSignal) {
   if (run.trigger !== 'finalize') return undefined
@@ -203,8 +217,8 @@ export async function executeRole(
         const stored = await session?.stat(sessionId, { signal })
         if (stored) started()
       }
-      if (!interactive) await agent.whenIdle()
-      else await Promise.race([settled.promise, agent.whenIdle()])
+      if (interactive) await Promise.race([settled.promise, agent.whenIdle()])
+      await waitForPipelineIdle(ctx, agent)
       signal.throwIfAborted()
     } finally {
       signal.removeEventListener('abort', wake)

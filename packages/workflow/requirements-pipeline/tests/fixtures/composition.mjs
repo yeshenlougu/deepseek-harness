@@ -15,6 +15,8 @@ class FixtureAdapter extends LlmAdapter {
   releaseHolder = Promise.withResolvers()
   milestoneStarted = Promise.withResolvers()
   releaseMilestone = Promise.withResolvers()
+  replyStarted = Promise.withResolvers()
+  releaseReply = Promise.withResolvers()
   rollbackStarted = Promise.withResolvers()
   attempts = 0
   prompts = []
@@ -26,6 +28,10 @@ class FixtureAdapter extends LlmAdapter {
     const targets = marker === -1 ? [] : JSON.parse(prompt.slice(marker + 2)).archiveTargets ?? []
     const archives = messages.slice(messages.findLastIndex(message => message.role === 'user') + 1)
       .filter(message => message.role === 'tool').length
+    if (prompt === 'Continue checking the design') {
+      this.replyStarted.resolve()
+      await this.releaseReply.promise
+    }
     if (prompt.includes('Queue holder')) {
       this.holderStarted.resolve()
       await this.releaseHolder.promise
@@ -162,6 +168,7 @@ try {
     await rpc('register', { path: checkout })
     const beforeCreate = (await iterator.next()).value
     const [{ id: repo }] = beforeCreate.repositories
+    const criteria = [{ title: 'Verify checkout', criteria: 'Local changes remain untouched.' }]
     const criterion = { title: ' Verify checkout ', criteria: ' Local changes remain untouched. ' }
     const form = { title: ' Prepared requirement ', description: ' Keep the checkout intact. ', repo }
     await assert.rejects(rpc('createPrepared', { ...form, tasks: [criterion, { title: 'Incomplete', criteria: ' ' }] }), invalid)
@@ -268,6 +275,26 @@ try {
     assert.equal(await rpc('openDesignDiscussion', { id }), designSession)
     assert.ok(adapter.prompts.at(-1).includes('# Owner edited the analysis.'))
     const resumeClosed = sessionId => ctx.agents.resume({ resumeSessionId: sessionId })
+    const live = ctx.agents.get(designSession)
+    live.followup({ id: 'review-more', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue checking the design' }] })
+    await adapter.replyStarted.promise
+    try {
+      const during = await rpc('snapshot')
+      assert.equal(during.runs.find(entry => entry.sessionId === designSession).turnActive, true)
+      for (const checkoutId of [repo, related]) {
+        await assert.rejects(rpc('change', { id: checkoutId, branch: 'main' }), {
+          code: 'requirementsPipeline/refused', details: { reason: 'running' },
+        })
+      }
+    } finally { adapter.releaseReply.resolve() }
+    await live.whenIdle()
+    while ((await rpc('snapshot')).runs.find(entry => entry.sessionId === designSession).turnActive) await iterator.next()
+    git('switch', '-c', 'alternate')
+    live.followup({ id: 'review-other', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Different checkout' }] })
+    await live.whenIdle()
+    assert.equal((await rpc('snapshot')).runs.find(entry => entry.sessionId === designSession).turnIssue, 'changed')
+    assert.ok(!adapter.prompts.includes('Different checkout'))
+    git('switch', 'main')
     await rpc('endDiscussion', { sessionId: designSession })
     assert.equal(stageOf(await rpc('snapshot')), 'design')
     await assert.rejects(resumeClosed(designSession), /pipeline Session is closed/u)
@@ -279,13 +306,13 @@ try {
     await rpc('generateDiscussionDraft', { sessionId: newDesign, nodeId: 'design' })
     const generatedDraft = (await rpc('snapshot')).runs.find(run => run.sessionId === newDesign).drafts[0]
     assert.ok(generatedDraft.markdown.includes('Generated draft'))
-    await assert.rejects(rpc('finalizeDiscussion', { sessionId: newDesign, expected: [{ ...generatedDraft, markdown: 'stale' }], returnReason: null }),
+    await assert.rejects(rpc('finalizeDiscussion', { criteria, sessionId: newDesign, expected: [{ ...generatedDraft, markdown: 'stale' }], returnReason: null }),
       { code: 'requirementsPipeline/refused', details: { reason: 'documentChanged' } })
     const finalDesign = { nodeId: 'design', markdown: '# Confirmed design\n' }
     await rpc('saveDiscussionDraft', { sessionId: newDesign, nodeId: generatedDraft.nodeId, expected: generatedDraft.markdown, markdown: finalDesign.markdown })
     await bindAuto('audit', 'review-checkout')
     await bindAuto('development', 'development')
-    await rpc('finalizeDiscussion', { sessionId: newDesign, expected: [finalDesign], returnReason: null })
+    await rpc('finalizeDiscussion', { criteria, sessionId: newDesign, expected: [finalDesign], returnReason: null })
     assert.equal(await rpc('readSessionArchive', { sessionId: newDesign, nodeId: 'design' }), finalDesign.markdown)
     await assert.rejects(resumeClosed(newDesign), /pipeline Session is closed/u)
     assert.equal(stageOf((await waitForRun('development', 3)).state), 'audit')
@@ -317,7 +344,7 @@ try {
     assert.equal(stageOf(await rpc('snapshot')), 'acceptance')
     const verdict = { nodeId: 'acceptance', markdown: '# Acceptance passed\n' }
     await rpc('saveDiscussionDraft', { sessionId: acceptance, nodeId: verdict.nodeId, expected: null, markdown: verdict.markdown })
-    await rpc('finalizeDiscussion', { sessionId: acceptance, expected: [verdict], returnReason: null })
+    await rpc('finalizeDiscussion', { criteria, sessionId: acceptance, expected: [verdict], returnReason: null })
     assert.equal(await rpc('readSessionArchive', { sessionId: acceptance, nodeId: verdict.nodeId }), verdict.markdown)
     const finished = await rpc('snapshot')
     assert.equal(stageOf(finished), 'done')
@@ -438,6 +465,21 @@ try {
     assert.equal(skippedItem.stage, 'design')
     assert.equal(skippedItem.analysis, undefined)
     assert.deepEqual(await rpc('previewAnalysis', { repo: null, relatedRepos: [] }), { kind: 'default', path: checkout })
+    await assert.rejects(rpc('previewRollback', { id: skipped }), invalid)
+    const early = await rpc('openDesignDiscussion', { id: skipped })
+    const earlyRun = (await waitForRun('design', 1, skipped, 'success', null, 'chat', early)).record
+    await rpc('saveDiscussionDraft', { sessionId: early, nodeId: 'design', expected: null, markdown: '# Earlier proposal' })
+    await rpc('addCriterion', { id: skipped, ...criterion })
+    await setRepositories(skipped, repo, [])
+    const bound = await rpc('openDesignDiscussion', { id: skipped })
+    const boundRun = (await waitForRun('design', 1, skipped, 'success', null, 'chat', bound)).record
+    assert.equal(boundRun.drafts, undefined)
+    await rpc('adoptDiscussionDrafts', { sessionId: bound, source: earlyRun.id })
+    const adopted = (await rpc('snapshot')).runs.find(run => run.id === boundRun.id)
+    assert.equal(adopted.drafts[0].markdown, '# Earlier proposal')
+    await assert.rejects(rpc('finalizeDiscussion', { criteria: [], sessionId: bound, expected: adopted.drafts, returnReason: null }),
+      { code: 'requirementsPipeline/refused', details: { reason: 'documentChanged' } })
+    await rpc('endDiscussion', { sessionId: bound })
     await rpc('setDefaults', { defaults: { ...defaults, analysis: true } })
     const firstAnalysis = await rpc('createWithAnalysis', { request: {
       ...analysisForm, title: 'Automatically analyze a repository-free requirement',
@@ -470,7 +512,7 @@ try {
     // Keep the completed fixture for the remainder of the removal checks by finalizing again.
     const reviewed = { nodeId: 'acceptance', markdown: '# Reviewed acceptance\n' }
     await rpc('saveDiscussionDraft', { sessionId: reopenedAcceptance, nodeId: reviewed.nodeId, expected: null, markdown: reviewed.markdown })
-    await rpc('finalizeDiscussion', { sessionId: reopenedAcceptance, expected: [reviewed], returnReason: null })
+    await rpc('finalizeDiscussion', { criteria, sessionId: reopenedAcceptance, expected: [reviewed], returnReason: null })
 
     const runningId = await createMilestone('Cancel an active design', 'normal')
     await invoke(runningId, 'run')

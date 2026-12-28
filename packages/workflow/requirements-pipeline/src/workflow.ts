@@ -5,7 +5,7 @@ import { defaultApproval, matchingCriteria, verdictFor } from './results.ts'
 import { advanceMilestones, defaultPipelineConcurrency, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
 import { starterRolePrompts } from './starter-role-prompts.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from './workflow-diagram.ts'
-import { discussionStage, openDiscussion } from './discussions.ts'
+import { discussionStage, holdsCheckout, openDiscussion } from './discussions.ts'
 import { documentsForStage } from './workflow-documents.ts'
 import type { ActiveStage, ApprovalDecision, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, ReviewId, ReviewRequest, Run, RunId, Stage, Trigger } from './types.ts'
 
@@ -66,7 +66,7 @@ export function requirementAt(state: PipelineState, id: RequirementId): Requirem
 export function invocable(state: PipelineState, id: RequirementId): Requirement {
   const item = state.requirements.find(entry => entry.id === id)
   requireCondition(item, 'missing', 'No requirement matches this ID.')
-  requireCondition(!state.runs.some(run => run.item === id && run.status === 'running'), 'running', 'The requirement has an active invocation.')
+  requireCondition(!state.runs.some(run => run.item === id && holdsCheckout(run)), 'running', 'The requirement has an active invocation.')
   if (item.stage !== 'done') return editable(state, id)
   return item
 }
@@ -78,7 +78,7 @@ export function invocable(state: PipelineState, id: RequirementId): Requirement 
  */
 export function editable(state: PipelineState, id: RequirementId): Requirement {
   const item = requirementAt(state, id)
-  requireCondition(!state.runs.some(run => run.item === id && run.status === 'running'), 'running', 'The requirement has an active invocation.')
+  requireCondition(!state.runs.some(run => run.item === id && holdsCheckout(run)), 'running', 'The requirement has an active invocation.')
   return item
 }
 
@@ -99,11 +99,27 @@ export function automaticEnabled(state: PipelineState, item: Requirement): boole
  * @returns Whether the repository is in use by an invocation.
  */
 export function repositoryBusy(state: PipelineState, id: RepositoryId): boolean {
-  return state.runs.some(run => run.status === 'running' && (run.repo === id || run.repositories?.includes(id)))
+  const path = state.repositories.find(repo => repo.id === id)?.path
+  const same = (other: RepositoryId) => other === id || (path !== undefined && state.repositories.some(repo =>
+    repo.id === other && checkoutKey(repo.path) === checkoutKey(path)))
+  return state.runs.some(run => holdsCheckout(run) && ((run.repo !== null && same(run.repo)) || run.repositories?.some(same)))
 }
 
-function hasCapacity(state: PipelineState, stage: Stage): boolean {
-  const active = state.runs.filter(run => run.status === 'running')
+/** Canonical filesystem key for a registered Git root.
+ * @param path - Real path of the checkout.
+ * @returns A case-insensitive key on Windows.
+ */
+export function checkoutKey(path: string): string {
+  return process.platform === 'win32' ? path.toLowerCase() : path
+}
+
+/** Evaluate the configured role and global admission limits.
+ * @param state - Profile reservations.
+ * @param stage - Role requesting a slot.
+ * @returns Whether one more invocation can be admitted.
+ */
+export function hasCapacity(state: PipelineState, stage: Stage): boolean {
+  const active = state.runs.filter(run => holdsCheckout(run))
   const limits = state.concurrency ?? defaultPipelineConcurrency
   if (active.length >= limits.global) return false
   if (stage === 'acceptance' || stage === 'done') return true
@@ -158,7 +174,7 @@ export function nextAutomatic(state: PipelineState, eligible: (item: Requirement
   for (const item of state.requirements) {
     if (item.block || !eligible(item) || !hasCapacity(state, item.stage)) continue
     const rank = priorityRank[item.priority ?? 'normal']
-    if (rank <= selectedRank || state.runs.some(run => run.item === item.id && run.status === 'running')) continue
+    if (rank <= selectedRank || state.runs.some(run => run.item === item.id && holdsCheckout(run))) continue
     const initial = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
     if (initial && !initial.retryOf && !allowsAutomaticInitialAnalysis(state, item)) continue
     const earlier = initial?.retryOf ? retryTarget(state, item, 'run', initial.retryOf) : undefined
@@ -297,7 +313,7 @@ export function reserve(
   state: PipelineState, item: Requirement, trigger: Trigger, input: string, retryOf: RunId | null, fromQueue = false,
 ): { run: Run; prompt: string } {
   requireCondition(!item.block, 'blocked', 'The requirement is blocked.')
-  requireCondition(!state.runs.some(run => run.item === item.id && run.status === 'running'), 'running', 'The requirement has an active invocation.')
+  requireCondition(!state.runs.some(run => run.item === item.id && holdsCheckout(run)), 'running', 'The requirement has an active invocation.')
   const queued = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
   const manualClaim = queued !== undefined && queued.retryOf === undefined && trigger === 'run' && retryOf === null
     && !allowsAutomaticInitialAnalysis(state, item)

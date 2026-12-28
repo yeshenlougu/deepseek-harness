@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -13,10 +13,10 @@ import { z } from 'zod'
 import {
   isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, prepareRoleWorkspace, previewAnalysisWorkspace,
 } from './analysis-workspace.ts'
-import { changeCheckout, checkoutCommit, checkoutRoot, createRecoveryBranch, fetchUpstream, scan, status } from './git.ts'
+import { changeCheckout, checkoutCommit, checkoutIdentities, checkoutRoot, createRecoveryBranch, fetchUpstream, scan, status } from './git.ts'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
-import { closedSession, discussionStage, isDiscussion, openDiscussion } from './discussions.ts'
-import { executeRole } from './execute.ts'
+import { closedSession, discussionStage, holdsCheckout, isDiscussion, openDiscussion } from './discussions.ts'
+import { executeRole, waitForPipelineIdle } from './execute.ts'
 import { appendRevision, readRevision, recordOriginal, writeArchivedFile } from './archive-files.ts'
 import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, rollbackDestination } from './milestones.ts'
 import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
@@ -24,7 +24,7 @@ import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
-import { advance, automaticTrigger, canAutoApprove, decide, decisionFor, editable, enterStage, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
+import { advance, automaticTrigger, canAutoApprove, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
 import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
 export type * from './types.ts'
@@ -180,7 +180,21 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
     ctx.on('agent/pre-step', async ({ agent }, next) => {
       await this.ready.catch(() => undefined)
-      return this.isClosedSession(agent.id) ? { kind: 'reject' } : next()
+      if (this.isClosedSession(agent.id)) return { kind: 'reject' }
+      const run = this.state.runs.findLast(entry => entry.sessionId === agent.id)
+      if (run && openDiscussion(run) && run.status !== 'running' && !run.turnActive) {
+        if (!await this.claimTurn(agent.id)) return { kind: 'reject' }
+      }
+      return next()
+    })
+    ctx.on('agent/status', ({ agent, status }) => {
+      if (status === 'idle' && this.state.runs.some(run => run.sessionId === agent.id && run.turnActive)) {
+        this.trackRelease(agent)
+      }
+    })
+    ctx.on('agent/disposed', ({ agent }) => {
+      if (this.discussionHandles.get(agent.id)?.agent === agent) this.discussionHandles.delete(agent.id)
+      if (this.state.runs.some(run => run.sessionId === agent.id && run.turnActive)) this.trackRelease(agent)
     })
     void this.ready.then(() => { this.pump() }, (error: unknown) => { ctx.logger.error('requirements-pipeline: could not load profile data', error) })
     ctx.effect(() => async () => {
@@ -202,6 +216,11 @@ export default class RequirementsPipeline extends TypertRemoteService {
       if (global === null) return
       const state = stateSchema.parse(global)
       const upgraded = upgradeStarterRolePrompts(state)
+      const abandoned = state.runs.filter(run => run.turnActive)
+      for (const run of abandoned) {
+        delete run.turnActive
+        run.turnIssue = 'interrupted'
+      }
       const interrupted = state.runs.filter(run => run.status === 'running')
       for (const run of interrupted) {
         run.status = 'interrupted'
@@ -212,7 +231,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
         if (analysis) analysis.status = 'interrupted'
       }
       const rescheduled = skipMissedSchedules(state, Date.now())
-      if (upgraded || interrupted.length || rescheduled) await unit.setGlobal({ ...state, revision: ++state.revision })
+      if (upgraded || interrupted.length || abandoned.length || rescheduled) await unit.setGlobal({ ...state, revision: ++state.revision })
       this.state = state
     } catch (cause) {
       this.storageFailure = new PipelineError('storage', 'Pipeline data could not be loaded. Check the Host log before restarting the plugin.', { cause })
@@ -318,7 +337,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     return this.owner(async () => {
       await this.available()
       const roots = await scan(text(path, 4_096), AbortSignal.any([signal, this.lifetime.signal]))
-      return roots.filter(root => !this.state.repositories.some(repo => repo.path === root))
+      return roots.filter(root => !this.state.repositories.some(repo => checkoutKey(repo.path) === checkoutKey(root)))
     })
   }
 
@@ -330,7 +349,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
     await this.owner(async () => {
       const root = await checkoutRoot(text(path, 4_096), AbortSignal.any([signal, this.lifetime.signal]))
       await this.transact((state) => {
-        if (!state.repositories.some(repo => repo.path === root)) state.repositories.push({ id: randomUUID() as RepositoryId, path: root })
+        if (!state.repositories.some(repo => checkoutKey(repo.path) === checkoutKey(root))) {
+          state.repositories.push({ id: randomUUID() as RepositoryId, path: root })
+        }
       })
     })
   }
@@ -626,7 +647,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async setRepositories(
     id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string,
   ): Promise<void> {
-    await this.edit(async (state) => {
+    const closed = await this.edit(async (state) => {
       const { item, hasHistory } = repositoryEditable(state, id)
       const analysis = item.analysis
       const association = repositoryAssociation(state, repo, relatedRepos)
@@ -636,7 +657,14 @@ export default class RequirementsPipeline extends TypertRemoteService {
       if (!hasHistory && analysis?.status === 'queued') {
         item.analysis = await this.planAnalysis(state, item, directoryName ?? analysis.directoryName, this.lifetime.signal)
       }
+      const discussion = state.runs.find(run => run.item === id && openDiscussion(run))
+      if (!discussion) return undefined
+      requireCondition(!holdsCheckout(discussion) && discussion.repo === null, 'running', 'Finish the current discussion reply first.')
+      discussion.discussionOpen = false
+      discussion.ended = Date.now()
+      return discussion.sessionId as SessionId
     })
+    if (closed) await this.releaseDiscussion(closed)
   }
 
   /** Add a subtask and its acceptance criterion.
@@ -723,6 +751,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       this.requireNoRollback(id)
       const plan = this.planRollback(state, id)
       requireCondition(plan.visit === visit && plan.branches.length, 'invalid', 'Refresh the rollback preview for Git checkpoints.')
+      requireCondition(plan.branches.every(branch => !repositoryBusy(state, branch.repo)), 'running', 'Wait for the checkout to become idle.')
       for (const { path, branch, commit } of plan.branches) await createRecoveryBranch(path, branch, commit, this.lifetime.signal)
     }, () => false))
   }
@@ -918,6 +947,61 @@ export default class RequirementsPipeline extends TypertRemoteService {
     return { item, run }
   }
 
+  private async claimTurn(id: SessionId): Promise<boolean> {
+    return this.transact(async (state) => {
+      const { item, run } = this.currentDiscussion(state, id)
+      if (run.turnActive || run.status === 'running') return true
+      const repositories = selectedRepositories(state, run.repo === null ? { repo: null } : {
+        repo: run.repo, relatedRepos: (run.repositories ?? []).filter(other => other !== run.repo),
+      })
+      if (item.block || !hasCapacity(state, run.stage) || repositories.some(repo => repositoryBusy(state, repo.id))) {
+        run.turnIssue = 'busy'
+        return false
+      }
+      if (!await this.verifyBaseline(run, repositories)) {
+        run.turnIssue = 'changed'
+        return false
+      }
+      run.turnActive = true
+      delete run.turnIssue
+      return true
+    })
+  }
+
+  private async verifyBaseline(run: Run, repositories: Repository[]): Promise<boolean> {
+    if (!repositories.length) return true
+    if (run.baseline?.length !== repositories.length) return false
+    try {
+      const actual = await checkoutIdentities(repositories, this.lifetime.signal)
+      return actual.every(identity => run.baseline?.some(before => before.repo === identity.repo
+        && before.branch === identity.branch && before.commit === identity.commit))
+    } catch (cause) {
+      this.lifetime.signal.throwIfAborted()
+      this.ctx.logger.warn('requirements pipeline: cannot verify the discussion checkout', cause)
+      return false
+    }
+  }
+
+  private trackRelease(agent: Agent): void {
+    const task = this.releaseTurn(agent)
+    this.tasks.add(task)
+    void task.then(() => { this.tasks.delete(task) }, (cause: unknown) => {
+      this.tasks.delete(task)
+      if (!this.lifetime.signal.aborted) this.ctx.logger.error('requirements pipeline: could not release the discussion checkout', cause)
+    })
+  }
+
+  private async releaseTurn(agent: Agent): Promise<void> {
+    await waitForPipelineIdle(this.ctx, agent)
+    const released = await this.transact((state) => {
+      const run = state.runs.findLast(entry => entry.sessionId === agent.id)
+      if (!run?.turnActive || agent.status !== 'idle') return false
+      delete run.turnActive
+      return true
+    }, Boolean, true)
+    if (released) this.pump()
+  }
+
   private async releaseDiscussion(id: SessionId): Promise<void> {
     await this.discussionResumes.get(id)?.catch(() => undefined)
     const handle = this.discussionHandles.get(id)
@@ -1014,12 +1098,28 @@ export default class RequirementsPipeline extends TypertRemoteService {
     await this.owner(async () => {
       await this.transact((state) => {
         const { run } = this.currentDiscussion(state, sessionId)
-        requireCondition(run.status !== 'running', 'running', 'Wait until the discussion is ready to close.')
+        requireCondition(!holdsCheckout(run), 'running', 'Wait until the discussion is ready to close.')
         run.discussionOpen = false
         run.ended = Date.now()
       })
       await this.releaseDiscussion(sessionId)
       this.pump()
+    })
+  }
+
+  /** Copy drafts from an earlier closed discussion after explicit owner confirmation.
+   * @param sessionId - Empty discussion in the same node visit.
+   * @param source - Earlier discussion selected in the draft preview.
+   */
+  @Remote async adoptDiscussionDrafts(sessionId: SessionId, source: RunId): Promise<void> {
+    await this.edit((state) => {
+      const { run } = this.currentDiscussion(state, sessionId)
+      const previous = state.runs.find(entry => entry.id === source)
+      requireCondition(!holdsCheckout(run) && !run.drafts?.length && previous && !openDiscussion(previous)
+        && previous.item === run.item && previous.stage === run.stage && previous.visit === run.visit
+        && previous.drafts?.length && previous.drafts.every(draft => run.archiveTargets?.some(target => target.nodeId === draft.nodeId)),
+      'documentChanged', 'Choose an earlier draft from this stage visit before editing the new discussion.')
+      run.drafts = structuredClone(previous.drafts)
     })
   }
 
@@ -1078,7 +1178,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
         try {
           head.agent.followup({ id: `pipeline-draft-${randomUUID()}` as Parameters<typeof head.agent.followup>[0]['id'], role: 'user', source: { kind: 'user' },
             content: [{ type: 'text', text: `根据本会话已经讨论的内容，生成 ${target.fileName} 的完整 Markdown 草稿。用 save_pipeline_draft 保存。保留待确认事项，不修改仓库，不定档。` }] })
-          await head.agent.whenIdle()
+          await waitForPipelineIdle(this.ctx, head.agent)
+          await this.releaseTurn(head.agent)
           requireCondition(saved, 'result', 'The Agent did not save a draft. Generate it again or enter the draft manually.')
         } finally { unregister() }
       } finally { this.generatingDrafts.delete(sessionId) }
@@ -1089,19 +1190,26 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param sessionId - Current discussion to finalize.
    * @param expected - Exact drafts included in the owner's confirmation.
    * @param returnReason - Acceptance rework reason, or null to advance normally.
+   * @param criteria - Exact ordered criteria reviewed by the owner.
    */
   @Remote async finalizeDiscussion(
-    sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null,
+    sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, criteria: Criterion[],
   ): Promise<void> {
     await this.owner(async () => {
       await this.transact(async (state) => {
         const { item, run } = this.currentDiscussion(state, sessionId)
         const stage = run.stage
         requireCondition(discussionStage(stage) && !item.block, 'blocked', 'Unblock the requirement before finalizing.')
-        requireCondition(run.status === 'success' && !this.generatingDrafts.has(sessionId) &&
+        requireCondition(run.status === 'success' && !run.turnActive && !this.generatingDrafts.has(sessionId) &&
           (this.discussionHandles.get(sessionId)?.agent.status ?? 'idle') === 'idle', 'running', 'Wait for the current reply before finalizing.')
         requireCondition(item.repo !== null, 'repositoryRequired', 'Choose the primary repository before finalizing.')
         requireCondition(item.tasks.length > 0, 'criteria', 'Save an acceptance criterion before finalizing.')
+        requireCondition(criteria.length === item.tasks.length && criteria.every((task, index) =>
+          task.title === item.tasks[index]?.title && task.criteria === item.tasks[index]?.criteria),
+        'documentChanged', 'Review the updated acceptance criteria before finalizing.')
+        const repositories = (run.repositories ?? (run.repo === null ? [] : [run.repo])).map(repo => repositoryAt(state, repo))
+        requireCondition(!repositories.some(repo => repositoryBusy(state, repo.id)), 'running', 'Wait until the checkout is idle.')
+        requireCondition(await this.verifyBaseline(run, repositories), 'checkout', 'The checkout changed. Open a new discussion.')
         const targets = run.archiveTargets ?? []
         requireCondition(targets.length && expected.length === targets.length, 'result', 'Save a draft for each document before finalizing.')
         const drafts = targets.map((target) => {
@@ -1226,7 +1334,15 @@ ${reason}
         prepared = { cwd }
         failure = 'execution'
       }
-      if (repositories.length) {
+      if (isDiscussion(run)) {
+        const baseline = await checkoutIdentities(repositories, signal)
+        await this.transact((state) => {
+          const saved = state.runs.find(entry => entry.id === run.id)
+          requireCondition(saved, 'missing', 'The reserved discussion is missing.')
+          saved.baseline = baseline
+          saved.gitCheckpoints = baseline.flatMap(entry => entry.commit ? [{ repo: entry.repo, commit: entry.commit }] : [])
+        })
+      } else if (repositories.length) {
         const checkpoints = await Promise.all(repositories.map(async (repository) => {
           try {
             const commit = await checkoutCommit(repository.path, signal)

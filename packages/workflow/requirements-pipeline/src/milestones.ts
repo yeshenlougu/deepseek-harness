@@ -1,5 +1,5 @@
 /** Stage routes and profile settings shared by the Host workflow and Client. */
-import { openDiscussion } from './discussions.ts'
+import { holdsCheckout } from './discussions.ts'
 import type { ActiveStage, PipelineConcurrency, PipelineDefaults, Requirement, Run, Stage, StageTransition } from './types.ts'
 
 /** The primary path, with rework branching back into audit. */
@@ -47,7 +47,7 @@ export function isValidPipelineConcurrency(value: PipelineConcurrency): boolean 
  * @returns Whether no repository-backed work has locked the associations.
  */
 export function canEditRepositories(item: Requirement, runs: readonly Run[]): boolean {
-  if (item.stage === 'done' || runs.some(openDiscussion) || (runs.length && item.analysis?.status === 'queued')) return false
+  if (item.stage === 'done' || runs.some(holdsCheckout) || (runs.length && item.analysis?.status === 'queued')) return false
   return runs.every(run => run.repo === null && (run.initialAnalysis || (run.stage === 'design' && run.trigger === 'chat')))
 }
 
@@ -78,6 +78,7 @@ export function activeStagePath(item: Requirement): StageTransition[] {
  * @returns The previous milestone, or undefined when there is none.
  */
 export function rollbackDestination(item: Requirement): Stage | undefined {
-  if (item.stage === 'analysis') return undefined
-  return activeStagePath(item).at(-2)?.stage ?? priorMilestone[item.stage]
+  const previous = activeStagePath(item).at(-2)?.stage
+  if (previous !== undefined || item.transitions?.length || item.visit === 1 || (item.stage === 'design' && item.flow?.analysis === false)) return previous
+  return priorMilestone[item.stage]
 }

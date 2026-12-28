@@ -101,6 +101,10 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     repositories: z.array(repositoryId).optional(), initialAnalysis: z.literal(true).optional(),
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
+    turnActive: z.literal(true).optional(), turnIssue: z.enum(['busy', 'changed', 'interrupted']).optional(),
+    baseline: z.array(z.object({
+      repo: repositoryId, branch: z.string(), commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u).nullable(),
+    })).optional(),
     criteria: z.array(criterion).optional(), stageResult: stageResultSchema.optional(), reviewId: reviewId.optional(),
     approval: z.enum(['pending', 'approved', 'returned', 'invalidated']).optional(),
     decisions: z.array(reviewSchema.extend({ actor: z.enum(['owner', 'automatic']), at: z.number(), revisions: z.array(revisionId) })).optional(),

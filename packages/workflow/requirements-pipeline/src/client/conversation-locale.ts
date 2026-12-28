@@ -1,5 +1,8 @@
 /** Copy for the DSH Session controls and archive panel. */
 export const conversationZh = {
+  pipelineAdopt: '沿用上一场讨论的草稿', pipelineDraftSource: '查看上一场讨论的草稿',
+  pipelineChanged: '分支或提交已变更。恢复原检出状态，或结束讨论并重新打开。', pipelineInterrupted: '上一轮讨论被中断，请重新提交。',
+  pipelineBind: '保存仓库后将结束当前无仓库的讨论。新讨论中可以选择沿用草稿。', pipelineAttest: '确认已复核以下标准及定档内容。',
   pipelineProgress: '需求进度', pipelineSessionStage: '会话节点：{stage}', pipelineClosed: '会话已结束 · 只读',
   pipelineAutoInput: 'AI 执行会话 · 只读', pipelinePreviewDesign: '预览设计', pipelinePreviewAcceptance: '预览验收',
   pipelinePreviewArchive: '预览定档', pipelineDraft: '草稿', pipelineArchived: '已定档', pipelineNoDraft: '此节点尚无草稿',
@@ -16,6 +19,11 @@ export const conversationZh = {
 
 /** English localization for the same controls. */
 export const conversationEn: Record<keyof typeof conversationZh, string> = {
+  pipelineAdopt: 'Use previous drafts', pipelineDraftSource: 'Preview previous drafts',
+  pipelineChanged: 'The branch or commit changed. Restore the checkout or end this discussion and open a new one.',
+  pipelineInterrupted: 'The last turn was interrupted. Submit it again.',
+  pipelineBind: 'Saving ends this repository-free discussion. You can reuse its drafts in the new discussion.',
+  pipelineAttest: 'Confirm that you reviewed the following criteria and archived content.',
   pipelineProgress: 'Requirement progress', pipelineSessionStage: 'Session stage: {stage}', pipelineClosed: 'Session ended · Read only',
   pipelineAutoInput: 'AI execution session · Read only', pipelinePreviewDesign: 'Preview design', pipelinePreviewAcceptance: 'Preview acceptance',
   pipelinePreviewArchive: 'Preview archive', pipelineDraft: 'Draft', pipelineArchived: 'Archived', pipelineNoDraft: 'No draft for this node yet',

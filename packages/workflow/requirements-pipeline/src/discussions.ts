@@ -1,3 +1,4 @@
+/** Discussion and execution lifetimes shared with the board. */
 import type { Run, Stage } from './types.ts'
 
 /** Whether a stage supports an interactive discussion.
@@ -30,4 +31,12 @@ export function openDiscussion(run: Run): boolean {
  */
 export function closedSession(run: Run): boolean {
   return isDiscussion(run) ? !openDiscussion(run) : run.status !== 'running'
+}
+
+/** Test whether execution still owns its repositories and capacity.
+ * @param run - Opening invocation or a later discussion turn.
+ * @returns True during Agent work, including work joined through child Agents.
+ */
+export function holdsCheckout(run: Run): boolean {
+  return run.status === 'running' || run.turnActive === true
 }

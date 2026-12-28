@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
-import type { RepositoryStatus } from './types.ts'
+import type { CheckoutIdentity, Repository, RepositoryStatus } from './types.ts'
 import { PipelineError, requireCondition } from './workflow.ts'
 
 const execute = promisify(execFile)
@@ -134,6 +134,23 @@ export async function checkoutCommit(path: string, signal: AbortSignal): Promise
   const result = await git(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=no'], signal)
   const commit = /^# branch\.oid ([a-f0-9]{40}|[a-f0-9]{64})$/mu.exec(result)?.[1]
   return commit ?? null
+}
+
+/** Read one coherent branch and commit for every checkout, including detached and unborn heads.
+ * @param repositories - Canonical registered working trees in claim order.
+ * @param signal - Host or invocation cancellation.
+ * @returns Snapshot to verify before restoring a conversation.
+ */
+export async function checkoutIdentities(repositories: Repository[], signal: AbortSignal): Promise<CheckoutIdentity[]> {
+  return Promise.all(repositories.map(async (repository) => {
+    const root = await checkoutRoot(repository.path, signal)
+    requireCondition(relative(repository.path, root) === '', 'checkout', 'The registered checkout now points to a different location.')
+    const result = await git(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=no'], signal)
+    const head = /^# branch\.oid ([a-f0-9]{40}|[a-f0-9]{64}|\(initial\))$/mu.exec(result)?.[1]
+    const branch = /^# branch\.head (.+)$/mu.exec(result)?.[1]
+    requireCondition(head && branch, 'checkout', 'Git did not report the current branch and commit.')
+    return { repo: repository.id, branch, commit: head === '(initial)' ? null : head }
+  }))
 }
 
 /** Create a local recovery branch without moving HEAD, the index or any checkout files.

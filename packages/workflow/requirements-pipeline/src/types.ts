@@ -72,6 +72,8 @@ export type Trigger = 'run' | 'chat' | 'finalize'
 export interface Repository { id: RepositoryId; path: string }
 /** The repository commit recorded before a node starts. */
 export interface GitCheckpoint { repo: RepositoryId; commit: string }
+/** Branch and commit captured together, including a checkout with no commits yet. */
+export interface CheckoutIdentity { repo: RepositoryId; branch: string; commit: string | null }
 /** Workflow target and optional Git recovery branches for the current visit. */
 export interface RollbackPlan {
   from: Stage
@@ -190,6 +192,10 @@ export interface Run extends Binding {
   outcome: string
   result: string
   retryOf: RunId | null
+  /** The follow-up turn holds the same repositories until all child work settles. */
+  turnActive?: true | undefined
+  turnIssue?: 'busy' | 'changed' | 'interrupted' | undefined
+  baseline?: CheckoutIdentity[] | undefined
   /** Inputs and evidence associated with a terminal submission. */
   criteria?: Criterion[] | undefined
   stageResult?: StageResult | undefined
