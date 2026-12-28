@@ -19,6 +19,7 @@ import type {
 import { archivedDocuments } from '../workflow-documents.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from '../workflow-diagram.ts'
 import { BoardSchedule } from './board-schedule.tsx'
+import { ChangeRequestLink } from './delivery.tsx'
 import { DocumentEditor } from './document-editor.tsx'
 import { nodeFor, standardWorkflow } from '../graph.ts'
 import { WorkflowPicker } from './workflows.tsx'
@@ -478,7 +479,7 @@ function RequirementOperation({ item, operation, disabled, commands, t, onClose 
   const save = () => { action(() => {
     switch (operation) {
       case 'block': return commands.block(item.id, input)
-      default: return commands.invoke(item.id, operation, input, null)
+      default: return commands.invoke(item.id, operation, input, null, item.visit)
     }
   }, onClose) }
   return <Modal open onClose={close} title={t(operation)} description={item.title} closeLabel={t('close')}
@@ -627,6 +628,10 @@ function RequirementDetail({
           </div>
           {primaryPath === undefined ? <p className={css.meta}>{t('noAssociatedRepositories')}</p>
             : <p className={css.meta}>{t('repository')}: <bdi>{primaryPath}</bdi></p>}
+          {item.repo && primaryPath && item.stage !== 'done' && <ChangeRequestLink item={item} repo={item.repo} path={primaryPath}
+            commands={commands} disabled={actionDisabled} t={t} />}
+          {item.stage !== 'done' && relatedPaths.map(({ repo, path }) => <ChangeRequestLink key={repo} item={item} repo={repo}
+            path={path} commands={commands} disabled={actionDisabled} t={t} />)}
           {!!relatedPaths.length && <ul aria-label={t('relatedRepositories')} className={css.relatedRepositories}>
             {relatedPaths.map(({ repo, path }) => <li key={repo}><bdi>{path}</bdi></li>)}
           </ul>}
@@ -762,7 +767,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
     <div className={boardCss.cardActions}>
       {discussion && <Tooltip label={discussionLabel} side="bottom" delayMs={500} focusDelayMs={500} portal>
         <Button size="sm" className={boardCss.iconButton} aria-label={discussionLabel} disabled={disabled || discussion.disabled}
-          onClick={() => { action(() => openDesignSession(commands, item.id)) }}>
+          onClick={() => { action(() => openDesignSession(commands, item.id, item.visit)) }}>
           {discussion.existing ? <ReferenceIconRegular kind="session" size={16} /> : <IconNewChatOutlineRegular size={16} />}
         </Button>
       </Tooltip>}
@@ -795,7 +800,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
         {retry && !isDiscussion(retry) && (canChangeStage || item.stage === 'done')
           && (progress.canRun || (retry.initialAnalysis && !analysisPending(item.analysis)))
           && <MenuItemButton disabled={stageDisabled} onSelect={() => {
-            select(() => { action(() => commands.invoke(item.id, retry.trigger, '', retry.id)) })
+            select(() => { action(() => commands.invoke(item.id, retry.trigger, '', retry.id, item.visit)) })
           }}>{t(retry.initialAnalysis ? 'boardAnalysisRetry' : 'retry')}</MenuItemButton>}
         {progress.canConfirm && <MenuItemButton disabled={stageDisabled} onSelect={() => {
           select(() => { setReviewing(progress.latest) })

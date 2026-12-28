@@ -5,6 +5,7 @@ import { Button, IconWarningTriangleOutlineRegular, Input, Modal, Tag } from '@d
 import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-host-directory-picker-auto/client'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import { holdsCheckout } from '../discussions.ts'
 import type { Repository, RepositoryId, RepositoryStatus } from '../types.ts'
 import type { Key } from './locale.ts'
 import type { T, View } from './view.ts'
@@ -184,7 +185,7 @@ export function Repositories({ state, t, commands, busy, renderFactorySlot }: Vi
   useEffect(() => () => { active.current?.abort() }, [])
 
   const repos = state.repositories
-  const occupied = new Set(state.runs.filter(run => run.status === 'running')
+  const occupied = new Set(state.runs.filter(holdsCheckout)
     .flatMap(run => run.repositories ?? (run.repo === null ? [] : [run.repo])))
   const checkedRepos = repos.filter(repo => selected.has(repo.id))
   const allSelected = repos.length > 0 && repos.length === checkedRepos.length
@@ -384,6 +385,11 @@ export function Repositories({ state, t, commands, busy, renderFactorySlot }: Vi
           {!repos.length && <tr role="row"><td role="cell" colSpan={7} className={styles.empty}>{t('noRepositories')}</td></tr>}
           {repos.map((repo) => {
             const current = statuses.get(repo.id)
+            const latest = state.runs.findLast(run => run.baseline?.some(entry => entry.repo === repo.id))
+            const commit = latest?.delivery?.find(entry => entry.repo === repo.id)?.after
+              ?? latest?.baseline?.find(entry => entry.repo === repo.id)?.commit
+            const holder = state.runs.find(run => holdsCheckout(run) && (run.repo === repo.id || run.repositories?.includes(repo.id)))
+            const owner = state.requirements.find(item => item.id === holder?.item)
             const name = repoName(repo.path)
             return <tr role="row" key={repo.id}>
               <td role="cell"><input type="checkbox" aria-label={t('repoSelect', { path: repo.path })} checked={selected.has(repo.id)} disabled={locked}
@@ -398,9 +404,11 @@ export function Repositories({ state, t, commands, busy, renderFactorySlot }: Vi
                 }} /></td>
               <td role="cell"><div className={styles.identity}><strong>{name}</strong><code className={styles.muted}>{repo.path}</code></div></td>
               <td role="cell"><span className={styles.mobileLabel} aria-hidden="true">{t('repoBranch')}</span><code>{current ? current.branch || t('repoDetached') : t('repoUninspected')}</code></td>
-              <td role="cell"><span className={styles.mobileLabel} aria-hidden="true">{t('repoStatus')}</span>{tag(t, occupied.has(repo.id), current)}</td>
+              <td role="cell"><span className={styles.mobileLabel} aria-hidden="true">{t('repoStatus')}</span>{tag(t, occupied.has(repo.id), current)}
+                {owner && <p className={styles.muted}>{owner.title} · {t(owner.stage)}</p>}</td>
               <td role="cell" className={styles.muted}><span className={styles.mobileLabel} aria-hidden="true">{t('repoComparison')}</span>{comparison(t, current)}</td>
-              <td role="cell" className={styles.muted}><span className={styles.mobileLabel} aria-hidden="true">{t('repoLastCommit')}</span><span aria-label={t('repoUnavailable')}>{t('repoUnavailableMark')}</span></td>
+              <td role="cell" className={styles.muted}><span className={styles.mobileLabel} aria-hidden="true">{t('repoLastCommit')}</span>
+                {commit ? <code title={commit}>{commit.slice(0, 12)}</code> : <span aria-label={t('repoUnavailable')}>{t('repoUnavailableMark')}</span>}</td>
               <td role="cell"><div className={styles.rowActions} role="group" aria-label={t('repoActionsFor', { name })}>
                 <Button size="sm" disabled={locked} onClick={() => { prepareUpdate([repo], false) }}>{t('repoUpdate')}</Button>
                 <Button size="sm" disabled={locked} onClick={() => { showRepo('detail', repo) }}>{t('repoDetails')}</Button>

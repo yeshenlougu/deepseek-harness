@@ -91,6 +91,7 @@
     "@deepseek-ai/dsh-home-paths": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
     "@js-temporal/polyfill": "0.5.1",
+    "diff": "^9.0.0",
     "zod": "4.6.6"
   },
   "devDependencies": {
@@ -117,6 +118,7 @@
     "@deepseek-ai/dsh-util-text-search": "workspace:*",
     "@deepseek-ai/dsh-workspace": "workspace:*",
     "react": "^19.3.1",
+    "@deepseek-ai/dsh-experimental-forge": "workspace:*",
     "@deepseek-ai/dsh-host-directory-picker-auto": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",

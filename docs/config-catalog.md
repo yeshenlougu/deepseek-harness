@@ -4300,7 +4300,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-requirements-pipeline`
 
-- `inject`: `typert` · `storage` · `storage.backend.json` · `agents` · `agentDefaultModel` · `agentPresets`
+- `inject`: `typert` · `llm` · `storage` · `storage.backend.json` · `agents` · `agentDefaultModel` · `agentPresets`
 - `source`: [`packages/workflow/requirements-pipeline/src/index.ts`](../packages/workflow/requirements-pipeline/src/index.ts)
 
 ```ts config-catalog
@@ -4308,6 +4308,12 @@ export interface Config {
 interface Config {
   /** Workspace for analysis without repository associations. */
   defaultWorkspace?: string | undefined
+  /** Upper bound for an optional Forge status read. */
+  forgeTimeoutMs?: number | undefined
+  /** Maximum number of characters per inline upstream excerpt. */
+  excerptCharacters?: number | undefined
+  /** Maximum number of inline upstream excerpts. */
+  excerptFiles?: number | undefined
   /** Parent for managed multi-repository workspaces. Defaults to `$DSH_HOME/sessions/.requirements-pipeline/workspaces`. */
   analysisRoot?: string | undefined
 }

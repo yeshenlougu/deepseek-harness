@@ -16,7 +16,8 @@ export const triggers: readonly Trigger[] = ['run', 'chat', 'finalize']
 
 /** Explicit Remote commands contributed by the pipeline Client. */
 export type Commands = Pick<Context['remote']['requirementsPipeline'],
-  'modelCatalog' | 'saveRole' | 'saveWorkflow' | 'setDefaultWorkflow' | 'disableWorkflow' | 'migrateWorkflow' | 'simulateWorkflow' | 'decideHuman'
+  'documentHistory' | 'documentRevision' | 'linkChangeRequest' | 'refreshEvidence'
+  | 'modelCatalog' | 'saveRole' | 'saveWorkflow' | 'setDefaultWorkflow' | 'disableWorkflow' | 'migrateWorkflow' | 'simulateWorkflow' | 'decideHuman'
   | 'pauseAutomation' | 'startRegistered' | 'previewCreation' | 'importRequirements'
   | 'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'removeRequirement' | 'setRepositories' | 'addCriterion' | 'block' | 'review'
   | 'setDefaults' | 'setConcurrency' | 'setWorkflowDiagram' | 'saveTemplate' | 'bindRole' | 'invoke'
@@ -27,10 +28,11 @@ export type Commands = Pick<Context['remote']['requirementsPipeline'],
 /** Start or look up a design discussion and navigate to its Session.
  * @param commands - Current profile's pipeline and workspace commands.
  * @param id - Requirement whose current design visit owns the discussion.
+ * @param visit - Selected branch visit.
  * @returns Success after opening the Session, or the command's refusal.
  */
-export async function openDesignSession(commands: Commands, id: RequirementId): Promise<RemoteResult<string>> {
-  const result = await commands.openDesignDiscussion(id)
+export async function openDesignSession(commands: Commands, id: RequirementId, visit: number): Promise<RemoteResult<string>> {
+  const result = await commands.openDesignDiscussion(id, visit)
   if (!result.ok) return result
   try { await commands.openSession(result.value) }
   catch (cause) {

@@ -322,6 +322,36 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>
 
+/** List immutable document versions across all visits to one node.
+ * @param id - Requirement that owns the document.
+ * @param nodeId - Document identifier.
+ * @returns Revisions ordered by invocation and then by edit.
+ */
+@Remote async documentHistory(id: RequirementId, nodeId: string): Promise<DocumentVersion[]>
+
+/** Read an exact historical Markdown version and verify its recorded digest.
+ * @param id - Requirement owning the archive.
+ * @param runId - Historical invocation.
+ * @param nodeId - Document identifier.
+ * @param revision - Immutable file version.
+ * @returns The verified file body.
+ */
+@Remote async documentRevision(id: RequirementId, runId: RunId, nodeId: string, revision: RevisionId): Promise<string>
+
+/** Associate an owner-selected PR or MR with a registered checkout. The pipeline only reads its status.
+ * @param id - Current requirement.
+ * @param repo - Checkout whose commit must match the request head.
+ * @param url - Credential-free change request URL or null to unlink.
+ */
+@Remote async linkChangeRequest(id: RequirementId, repo: RepositoryId, url: string | null): Promise<void>
+
+/** Refresh evidence on the current invocation without running the Agent again.
+ * @param id - Current requirement.
+ * @param runId - Invocation with a pending decision.
+ * @param signal - Cancel a slow Forge provider.
+ */
+@Remote async refreshEvidence(id: RequirementId, runId: RunId, signal: AbortSignal): Promise<void>
+
 /** Read the current node's archived Markdown.
  * @param id - Requirement that owns the file.
  * @param nodeId - Workflow node whose archive is open.

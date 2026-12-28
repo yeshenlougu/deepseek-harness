@@ -34,6 +34,7 @@ function initialState(): PipelineState {
 function fixture(overrides: Partial<Commands> = {}): Commands {
   return {
     createMilestone: unexpected, createWithAnalysis: unexpected, setRepositories: unexpected, addCriterion: unexpected,
+    documentHistory: unexpected, documentRevision: unexpected, linkChangeRequest: unexpected, refreshEvidence: unexpected,
     modelCatalog: unexpected, saveRole: unexpected,
     saveWorkflow: unexpected, setDefaultWorkflow: unexpected, disableWorkflow: unexpected,
     migrateWorkflow: unexpected, simulateWorkflow: unexpected, decideHuman: unexpected,
@@ -161,7 +162,7 @@ it('reports persisted analysis status and retries the failed attempt without ope
   const card = view.getByRole('button', { name: 'Review retries' })
   fireEvent.contextMenu(card, { clientX: 100, clientY: 100 })
   await act(async () => { fireEvent.click(view.getByRole('menuitem', { name: en.boardAnalysisRetry })) })
-  expect(invoke).toHaveBeenCalledWith(itemId, 'run', '', run.id)
+  expect(invoke).toHaveBeenCalledWith(itemId, 'run', '', run.id, run.visit)
   view.rerender(board({ workspace, status: 'queued', retryOf: run.id, sessionId: run.sessionId }, [run]))
   fireEvent.contextMenu(card, { clientX: 100, clientY: 100 })
   expect(view.queryByRole('menuitem', { name: en.boardAnalysisRetry })).toBeNull()
@@ -418,7 +419,7 @@ it('starts a design session only from the card before repository and criteria se
   const view = render(<Board state={state} t={t} commands={commands} readOnly={false} />)
   expect(view.getByText(en.boardDesignFinalizePrerequisites)).toBeTruthy()
   await act(async () => { fireEvent.click(view.getByRole('button', { name: en.boardStartDiscussion })) })
-  expect(openDesignDiscussion).toHaveBeenLastCalledWith(itemId)
+  expect(openDesignDiscussion).toHaveBeenLastCalledWith(itemId, 1)
   expect(openSession).toHaveBeenLastCalledWith('session-design')
   fireEvent.click(view.getByRole('button', { name: 'Discuss checkout design' }))
   const detail = within(view.getByRole('dialog', { name: 'Discuss checkout design' }))

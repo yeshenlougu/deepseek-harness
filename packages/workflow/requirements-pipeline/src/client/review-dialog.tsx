@@ -2,7 +2,8 @@
 /** Owner review of a frozen report and its supporting documents. */
 import { useEffect, useMemo, useState } from 'react'
 import { Button, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { verdictFor } from '../results.ts'
+import { Delivery } from './delivery.tsx'
+import { missingEvidence, verdictFor } from '../results.ts'
 import type { Requirement, ReviewRequest, Run } from '../types.ts'
 import { usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
@@ -43,7 +44,7 @@ export function ReviewDialog({ item, run, runs, disabled, commands, t, onClose }
   }, [readDocument, run])
   const report = run.stageResult
   const verdict = verdictFor(item.tasks, report)
-  const positive = verdict === 'pass' && run.approval === 'pending'
+  const positive = verdict === 'pass' && run.approval === 'pending' && !missingEvidence(run, run.requiredEvidence ?? []).length
   const prior = runs.flatMap(entry => entry.decisions ?? []).filter(entry => entry.action === 'return' || entry.action === 'request-info')
   const decide = (outcome: ReviewRequest['action']) => {
     const reviewId = run.reviewId
@@ -74,6 +75,7 @@ export function ReviewDialog({ item, run, runs, disabled, commands, t, onClose }
         {report.tests.map((test, index) => <div key={index}><strong>{test.command} · {t('reviewExitCode', { code: test.exitCode })}</strong>
           <pre className={css.output}>{test.output}</pre></div>)}
       </section>}
+      <Delivery run={run} commands={commands} t={t} disabled={blocked} refreshed={onClose} />
       {prior.length > 0 && <section className={css.detailSection}><h3>{t('reviewReturns')}</h3>
         {prior.map(entry => <p key={entry.reviewId}>{new Date(entry.at).toLocaleString()} · {entry.reason}</p>)}
       </section>}

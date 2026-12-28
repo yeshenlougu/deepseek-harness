@@ -135,6 +135,19 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
       await page.getByRole('heading', { name: 'Pipeline Manager', exact: true }).waitFor()
 
+      await page.getByRole('tab', { name: 'Workflows', exact: true }).click()
+      await page.getByRole('heading', { name: 'Workflow nodes', exact: true }).waitFor()
+      await page.getByText('Reached end', { exact: true }).waitFor()
+      if (process.env.DSH_PIPELINE_EDITOR_SCREENSHOT) await page.screenshot({ path: process.env.DSH_PIPELINE_EDITOR_SCREENSHOT })
+      await page.setViewportSize({ width: 390, height: 900 })
+      const collapseSidebar = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+      if (await collapseSidebar.isVisible()) await collapseSidebar.click()
+      await sidebar.waitFor({ state: 'hidden' })
+      const workflows = page.getByRole('tabpanel', { name: 'Workflows', exact: true })
+      expect(await workflows.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+      if (process.env.DSH_PIPELINE_MOBILE_SCREENSHOT) await page.screenshot({ path: process.env.DSH_PIPELINE_MOBILE_SCREENSHOT })
+      await page.setViewportSize({ width: 1680, height: 1000 })
+      if (!await sidebar.isVisible()) await page.getByRole('button', { name: /^(Expand|Open) sidebar$/u }).first().click()
       await page.getByRole('tab', { name: 'Settings', exact: true }).click()
       const defaults = page.getByRole('form', { name: 'Defaults for new requirements', exact: true })
       await defaults.getByRole('switch', { name: 'Technical analysis', exact: true }).click()
@@ -335,10 +348,20 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await singleCard.getByText('Technical analysis', { exact: true }).waitFor()
       const records = await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')
       const archivePath = join(directory, 'home/data/requirements-pipeline/documents', requirementId, runId, 'analysis', 'analysis.md')
-      expect(await readFile(archivePath, 'utf8')).toBe('# Revised analysis\n')
+      expect(await readFile(archivePath, 'utf8')).toBe('# Initial analysis\n')
+      const revised = JSON.parse(records).global.runs.find((entry: { id: string }) => entry.id === runId).revisions.at(-1)
+      expect(await readFile(join(directory, 'home/data/requirements-pipeline/documents', requirementId, runId,
+        revised.id, 'analysis.md'), 'utf8')).toBe('# Revised analysis\n')
       expect(records).toContain('Brief analysis handoff')
       await checkRepositoryActions(page, directory)
       expect(errors).toEqual([])
+    } catch (error) {
+      if (process.env.DSH_PIPELINE_ERROR_SCREENSHOT) {
+        const failed = browser.contexts()[0]?.pages()[0]
+        if (failed) await failed.screenshot({ path: process.env.DSH_PIPELINE_ERROR_SCREENSHOT })
+        console.error(error)
+      }
+      throw error
     } finally {
       await browser.close()
     }
@@ -377,7 +400,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
         await writeFile(join(archiveDirectory, 'analysis.md'), '# Initial analysis\n')
         await writeFile(join(storage, 'requirements_pipeline.json'), JSON.stringify({
           unit: { name: 'requirements_pipeline', version: 1 },
-          global: { ...state, requirements: [design, { ...design, id: singleId, title: singleTitle, relatedRepos: [] }],
+          global: { ...state, version: 1, requirements: [design, { ...design, id: singleId, title: singleTitle, relatedRepos: [] }],
             repositories: [{ id: primaryId, path: await realpath(primary) }, { id: relatedId, path: await realpath(related) }],
             runs: [analysis, { ...analysis, id: missingRunId, item: singleId, sessionId: 'session-legacy-analysis' }] },
           tables: {},

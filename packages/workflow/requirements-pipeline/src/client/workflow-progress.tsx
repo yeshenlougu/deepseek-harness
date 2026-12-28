@@ -5,9 +5,10 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { publishedWorkflow, workNode } from '../graph.ts'
 import { holdsCheckout, openDiscussion } from '../discussions.ts'
 import type { PipelineState, Requirement, Run, WorkflowReference } from '../types.ts'
+import { Delivery } from './delivery.tsx'
 import { ReviewDialog } from './review-dialog.tsx'
 import { WorkflowPicker, workflowTitle } from './workflows.tsx'
-import { usePipelineAction } from './view.ts'
+import { openDesignSession, usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
 import css from './workflows.module.css'
 
@@ -69,7 +70,7 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
             ? <Button variant="outline" onClick={() => { setReview(latest) }}>{t('reviewResult')}</Button>
             : <>
               {node.kind === 'discussion' && <Button variant="outline" disabled={disabled} onClick={() => {
-                action(() => commands.openDesignDiscussion(item.id, value.visit), (id) => { void commands.openSession(id) })
+                action(() => openDesignSession(commands, item.id, value.visit))
               }}>{t('chat')}</Button>}
               {(!latest || !openDiscussion(latest)) && <Button variant="outline" disabled={disabled}
                 onClick={() => {
@@ -80,6 +81,10 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
         </div>}
       </div>
     })}
+    {runs.filter(run => run.delivery?.length && run.approval === 'approved').slice(-2).map(run =>
+      <details key={run.id}><summary>{t('deliveryTitle')} · {t(run.stage)} · {t('flowVisit', { visit: run.visit })}</summary>
+        <Delivery run={run} commands={commands} disabled={disabled} t={t} />
+      </details>)}
     {review && <ReviewDialog item={item} run={review} runs={runs} disabled={disabled || !reviewable} commands={commands} t={t}
       onClose={() => { setReview(undefined) }} />}
     {item.stage !== 'done' && !cursor.groups.some(group => !group.closed) && !runs.some(run => holdsCheckout(run) || openDiscussion(run))

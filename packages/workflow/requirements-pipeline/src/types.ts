@@ -171,6 +171,8 @@ export interface Requirement {
   repo: RepositoryId | null
   /** Additional checkouts held during analysis. Absent when none are associated. */
   relatedRepos?: RepositoryId[]
+  /** Explicit requests linked by the profile owner for optional read-only checks. */
+  changeRequests?: { repo: RepositoryId; url: string }[] | undefined
   /** Dispatch priority; absent records have normal priority. */
   priority?: Priority
   /** Whether to skip automatic starts and advancement. Absent is false. */
@@ -223,6 +225,9 @@ export interface Run extends Binding {
   execution?: ExecutionProfile | undefined
   /** Exact node of the pinned workflow. Absent for pre-versioning invocations. */
   nodeId?: string | undefined
+  /** Read-only Git and Forge observations at settlement or owner refresh. */
+  delivery?: DeliveryEvidence[] | undefined
+  requiredEvidence?: EvidenceKind[] | undefined
   /** Ordered upstream versions read by this invocation, including any returned report. */
   inputs?: { runId: RunId; nodeId: string; revision?: RevisionId | undefined }[] | undefined
   /** The follow-up turn holds the same repositories until all child work settles. */
@@ -449,4 +454,29 @@ export interface ExecutionProfile {
   role: string
   deniedTools: string[]
   source: 'node' | 'role' | 'host'
+}
+
+/** One version in the complete per-node archive history. */
+export interface DocumentVersion extends DocumentRevision { runId: RunId; fileName: string; visit: number }
+/** A read-only change request observation, including the exact head tested. */
+export interface ForgeEvidence {
+  url: string
+  state: 'open' | 'merged' | 'closed' | 'unavailable'
+  draft: boolean
+  head: string
+  checks: 'none' | 'pending' | 'success' | 'failure' | 'incomplete'
+  jobs: { name: string; state: string }[]
+}
+/** Recorded checkout after execution and the current change request for that head. */
+export interface DeliveryEvidence {
+  repo: RepositoryId
+  at: number
+  before: string | null
+  after: string | null
+  branch: string
+  files: string[]
+  changes: string[]
+  truncated: boolean
+  stale: boolean
+  forge?: ForgeEvidence | undefined
 }

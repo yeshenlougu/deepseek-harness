@@ -4502,6 +4502,28 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'stage', description: 'Stage whose role is configured.' }, { name: 'trigger', description: 'Trigger to configure.' }, { name: 'binding', description: 'Existing role-function version.' }],
       },
       {
+        signature: '@Remote async documentHistory(id: RequirementId, nodeId: string): Promise<DocumentVersion[]>',
+        description: 'List immutable document versions across all visits to one node.',
+        parameters: [{ name: 'id', description: 'Requirement that owns the document.' }, { name: 'nodeId', description: 'Document identifier.' }],
+        returns: 'Revisions ordered by invocation and then by edit.',
+      },
+      {
+        signature: '@Remote async documentRevision(id: RequirementId, runId: RunId, nodeId: string, revision: RevisionId): Promise<string>',
+        description: 'Read an exact historical Markdown version and verify its recorded digest.',
+        parameters: [{ name: 'id', description: 'Requirement owning the archive.' }, { name: 'runId', description: 'Historical invocation.' }, { name: 'nodeId', description: 'Document identifier.' }, { name: 'revision', description: 'Immutable file version.' }],
+        returns: 'The verified file body.',
+      },
+      {
+        signature: '@Remote async linkChangeRequest(id: RequirementId, repo: RepositoryId, url: string | null): Promise<void>',
+        description: 'Associate an owner-selected PR or MR with a registered checkout. The pipeline only reads its status.',
+        parameters: [{ name: 'id', description: 'Current requirement.' }, { name: 'repo', description: 'Checkout whose commit must match the request head.' }, { name: 'url', description: 'Credential-free change request URL or null to unlink.' }],
+      },
+      {
+        signature: '@Remote async refreshEvidence(id: RequirementId, runId: RunId, signal: AbortSignal): Promise<void>',
+        description: 'Refresh evidence on the current invocation without running the Agent again.',
+        parameters: [{ name: 'id', description: 'Current requirement.' }, { name: 'runId', description: 'Invocation with a pending decision.' }, { name: 'signal', description: 'Cancel a slow Forge provider.' }],
+      },
+      {
         signature: '@Remote async readDocument(id: RequirementId, nodeId: string, runId: RunId): Promise<string | null>',
         description: 'Read the current node\'s archived Markdown.',
         parameters: [{ name: 'id', description: 'Requirement that owns the file.' }, { name: 'nodeId', description: 'Workflow node whose archive is open.' }, { name: 'runId', description: 'Run selected by the document tab.' }],
@@ -9414,6 +9436,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type DeepSeekLlmApiJson = null | boolean | number | string | DeepSeekLlmApiJson[] | {\n    [key: string]: DeepSeekLlmApiJson;\n};',
   },
   {
+    name: 'DeliveryEvidence',
+    declaration: 'export interface DeliveryEvidence {\n    repo: RepositoryId;\n    at: number;\n    before: string | null;\n    after: string | null;\n    branch: string;\n    files: string[];\n    changes: string[];\n    truncated: boolean;\n    stale: boolean;\n    forge?: ForgeEvidence | undefined;\n}',
+  },
+  {
     name: 'DeliveryRetentionBounds',
     declaration: 'export interface DeliveryRetentionBounds {\n    readonly days: number;\n    readonly records: number;\n}',
   },
@@ -9576,6 +9602,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DocumentRevision',
     declaration: 'export interface DocumentRevision {\n    id: RevisionId;\n    nodeId: string;\n    at: number;\n    author: \'owner\' | \'agent\';\n    digest: string;\n    original: boolean;\n}',
+  },
+  {
+    name: 'DocumentVersion',
+    declaration: 'export interface DocumentVersion extends DocumentRevision {\n    runId: RunId;\n    fileName: string;\n    visit: number;\n}',
   },
   {
     name: 'Domain',
@@ -10072,6 +10102,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ForgeDiscussionService',
     declaration: 'export class ForgeDiscussionService extends Service {\n    constructor(ctx: Context, private readonly core: ForgeCore);\n    async readDescription(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestDescription | ForgeFailure>;\n    async readActivity(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestActivity | ForgeFailure>;\n    async addComment(ref: ChangeRequestRef, body: string, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n}',
+  },
+  {
+    name: 'ForgeEvidence',
+    declaration: 'export interface ForgeEvidence {\n    url: string;\n    state: \'open\' | \'merged\' | \'closed\' | \'unavailable\';\n    draft: boolean;\n    head: string;\n    checks: \'none\' | \'pending\' | \'success\' | \'failure\' | \'incomplete\';\n    jobs: {\n        name: string;\n        state: string;\n    }[];\n}',
   },
   {
     name: 'ForgeExtensionState',
@@ -12583,7 +12617,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Requirement',
-    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    workflow?: WorkflowInstance | undefined;\n    registered?: true | undefined;\n    branches?: {\n        nodeId: string;\n        visit: number;\n        stage: Stage;\n        waiting: WaitingReason;\n    }[] | undefined;\n    waiting?: WaitingReason | undefined;\n    manualResume?: true;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
+    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    changeRequests?: {\n        repo: RepositoryId;\n        url: string;\n    }[] | undefined;\n    priority?: Priority;\n    autoExcluded?: boolean;\n    workflow?: WorkflowInstance | undefined;\n    registered?: true | undefined;\n    branches?: {\n        nodeId: string;\n        visit: number;\n        stage: Stage;\n        waiting: WaitingReason;\n    }[] | undefined;\n    waiting?: WaitingReason | undefined;\n    manualResume?: true;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
   },
   {
     name: 'RequirementId',
@@ -12683,7 +12717,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Run',
-    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    execution?: ExecutionProfile | undefined;\n    nodeId?: string | undefined;\n    inputs?: {\n        runId: RunId;\n        nodeId: string;\n        revision?: RevisionId | undefined;\n    }[] | undefined;\n    turnActive?: true | undefined;\n    turnIssue?: \'busy\' | \'changed\' | \'interrupted\' | undefined;\n    baseline?: CheckoutIdentity[] | undefined;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n}',
+    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    execution?: ExecutionProfile | undefined;\n    nodeId?: string | undefined;\n    delivery?: DeliveryEvidence[] | undefined;\n    requiredEvidence?: EvidenceKind[] | undefined;\n    inputs?: {\n        runId: RunId;\n        nodeId: string;\n        revision?: RevisionId | undefined;\n    }[] | undefined;\n    turnActive?: true | undefined;\n    turnIssue?: \'busy\' | \'changed\' | \'interrupted\' | undefined;\n    baseline?: CheckoutIdentity[] | undefined;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n   /* …truncated — full shape in source */',
   },
   {
     name: 'RunId',

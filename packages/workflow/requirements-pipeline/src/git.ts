@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
-import type { CheckoutIdentity, Repository, RepositoryStatus } from './types.ts'
+import type { CheckoutIdentity, DeliveryEvidence, Repository, RepositoryStatus } from './types.ts'
 import { PipelineError, requireCondition } from './workflow.ts'
 
 const execute = promisify(execFile)
@@ -171,4 +171,24 @@ export async function createRecoveryBranch(path: string, branch: string, commit:
     return
   }
   await git(root, ['branch', '--no-track', '--', branch, commit], signal)
+}
+
+/** Capture tracked changes since the reserved commit plus working tree changes, without updating refs.
+ * @param repository - Claimed working tree.
+ * @param before - Identity recorded before Agent activity.
+ * @param after - Current branch and commit.
+ * @param signal - Host or invocation cancellation.
+ * @returns Bounded change summary and both head commits.
+ */
+export async function collectGitEvidence(
+  repository: Repository, before: CheckoutIdentity, after: CheckoutIdentity, signal: AbortSignal,
+): Promise<DeliveryEvidence> {
+  const prior = before.commit ? [before.commit] : []
+  const changed = await git(repository.path, ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', ...prior, '--'], signal)
+  const status = await git(repository.path, ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], signal)
+  const changes = status.split('\0').filter(Boolean)
+  const files = [...new Set([...changed.split('\0').filter(Boolean), ...changes.map(line => line.slice(3))])]
+  return { repo: repository.id, at: Date.now(), before: before.commit, after: after.commit, branch: after.branch,
+    files: files.slice(0, 500), changes: changes.slice(0, 500), truncated: files.length > 500 || changes.length > 500,
+    stale: before.branch !== after.branch }
 }

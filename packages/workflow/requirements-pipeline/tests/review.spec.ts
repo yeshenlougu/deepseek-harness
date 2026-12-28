@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendRevision, readRevision, recordOriginal, writeArchivedFile } from '../src/archive-files.ts'
-import { verdictFor } from '../src/results.ts'
+import { missingEvidence, verdictFor } from '../src/results.ts'
 import { stateSchema } from '../src/storage.ts'
 import type { ActiveStage, RepositoryId, Requirement, RequirementId, StageResult } from '../src/types.ts'
 import { canAutoApprove, decide, decisionFor, initialState, openReview, reserve } from '../src/workflow.ts'
@@ -88,4 +88,23 @@ it('retains original and revised documents and refuses empty or stale edits', as
   await expect(appendRevision(run, target, '# Edited', '   ')).rejects.toThrow('Markdown')
   await expect(appendRevision(run, target, '# Original', 'Other')).rejects.toThrow('changed')
   expect(run.revisions).toHaveLength(2)
+})
+
+it('requires a clean new commit and successful checks on the exact recorded head only when configured', () => {
+  const { run } = settle('development', pass)
+  expect(missingEvidence(run, [])).toEqual([])
+  expect(missingEvidence(run, ['tests', 'commit', 'pull-request', 'checks'])).toEqual(['tests', 'commit', 'pull-request', 'checks'])
+  const after = 'a'.repeat(40)
+  run.delivery = [{ repo: run.repo!, before: 'b'.repeat(40), after, at: 1, branch: 'main', files: ['app.ts'], changes: [],
+    truncated: false, stale: false, forge: { url: 'https://example.test/requests/1', state: 'open', draft: false, head: after,
+      checks: 'success', jobs: [{ name: 'lint', state: 'success' }] } }]
+  const current = run.delivery[0]!
+  expect(missingEvidence(run, ['commit', 'pull-request', 'checks'])).toEqual([])
+  current.forge!.head = 'c'.repeat(40)
+  expect(missingEvidence(run, ['commit', 'pull-request', 'checks'])).toEqual(['pull-request', 'checks'])
+  current.forge!.head = after
+  current.forge!.checks = 'incomplete'
+  expect(missingEvidence(run, ['checks'])).toEqual(['checks'])
+  current.stale = true
+  expect(missingEvidence(run, ['commit', 'checks'])).toEqual(['commit', 'checks'])
 })

@@ -10,6 +10,7 @@
     { "path": "../../core/session" },
     { "path": "../../core/tools" },
     { "path": "../../util/atomic-write" },
+    { "path": "../../experimental/forge" },
     { "path": "../../llm/llm" },
     { "path": "../../preset/agent-preset-registry" },
     { "path": "../../session/session-persistence" },

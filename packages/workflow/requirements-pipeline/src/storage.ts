@@ -104,6 +104,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     tasks: z.array(criterion), stage,
     transitions: z.array(z.object({ stage, visit: version, actor: active.or(z.literal('owner')).optional(),
       rollback: z.literal(true).optional(), reason: z.string().max(4_000).optional() })).optional(),
+    changeRequests: z.array(z.object({ repo: repositoryId, url: z.string().max(2048) })).optional(),
     workflow: instanceSchema.optional(), registered: z.literal(true).optional(), manualResume: z.literal(true).optional(),
     visit: version, block: z.string(), feedback: z.string(), automaticMilestones: enabledMilestones.optional(),
   }).refine(({ repo, relatedRepos }) => !relatedRepos?.length || (repo !== null
@@ -116,6 +117,16 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     repositories: z.array(repositoryId).optional(), initialAnalysis: z.literal(true).optional(),
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
+    requiredEvidence: z.array(z.enum(['tests', 'commit', 'pull-request', 'checks'])).optional(),
+    delivery: z.array(z.object({
+      repo: repositoryId, at: z.number(), before: z.string().nullable(), after: z.string().nullable(), branch: z.string(),
+      files: z.array(z.string()), changes: z.array(z.string()), truncated: z.boolean(), stale: z.boolean(),
+      forge: z.object({
+        url: z.string(), state: z.enum(['open', 'merged', 'closed', 'unavailable']), draft: z.boolean(), head: z.string(),
+        checks: z.enum(['none', 'pending', 'success', 'failure', 'incomplete']),
+        jobs: z.array(z.object({ name: z.string(), state: z.string() })),
+      }).optional(),
+    })).optional(),
     execution: z.object({
       model: modelSchema, preset: z.string(), role: z.string(), deniedTools: deniedToolsSchema,
       source: z.enum(['node', 'role', 'host']),

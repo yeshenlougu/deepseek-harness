@@ -68,6 +68,7 @@ async function designFollowups(ctx: Context, run: Run, history: readonly Run[], 
  * @param documents - Archive references available at reservation time.
  * @param group - Attach the created Session to its working directory in the Workspace registry.
  * @param retainDiscussion - Takes ownership of the live handle after a successful opening discussion turn.
+ * @param excerpts - Number and length of inline previews. Full pinned inputs remain available by tool.
  * @returns Terminal invocation fields.
  */
 export async function executeRole(
@@ -75,6 +76,7 @@ export async function executeRole(
   prepared?: { cwd: string; ready?: () => Promise<void> }, started?: () => void, documents: readonly ArchivedDocument[] = [],
   group?: (id: SessionId, cwd: string) => Promise<void>,
   retainDiscussion?: (handle: AgentHandle) => void,
+  excerpts = { characters: 4_000, files: 12 },
 ): Promise<Pick<Run, 'status' | 'outcome' | 'result' | 'stageResult' | 'revisions'>> {
   let cwd = prepared?.cwd
   if (cwd === undefined) {
@@ -108,11 +110,21 @@ export async function executeRole(
     for (const message of pending) agent.inbox.remove(message.id)
     const discussion = await designFollowups(ctx, run, history, signal)
     const archivedDocuments = []
-    for (const document of documents.slice(-12)) {
+    const available = new Map<string, string>()
+    for (const [index, document] of documents.entries()) {
       const source = history.find(entry => entry.id === document.runId)
       requireCondition(source, 'missing', 'The input document belongs to an unavailable run.')
       const text = await readRevision(source, document, document.revision)
-      if (text !== null) archivedDocuments.push({ fileName: document.fileName, markdown: text.slice(0, 4_000) })
+      if (!text?.trim()) {
+        requireCondition(!document.revision, 'documentChanged', 'A required input document is unavailable.')
+        archivedDocuments.push({ nodeId: document.nodeId, fileName: document.fileName, unavailable: true })
+        continue
+      }
+      available.set(document.nodeId, text)
+      const excerpt = index < documents.length - excerpts.files ? '' : text.slice(0, excerpts.characters)
+      const markdown = excerpt.isWellFormed() ? excerpt : excerpt.slice(0, -1)
+      archivedDocuments.push({ nodeId: document.nodeId, fileName: document.fileName, revision: document.revision,
+        length: text.length, truncated: markdown.length < text.length, markdown })
     }
     const linked = run.repositories !== undefined && cwd !== repository?.path
     const targets = interactive ? [] : run.archiveTargets ?? []
@@ -135,6 +147,20 @@ export async function executeRole(
     const written = new Set<string>()
     const archive = { ...run }
     const verdict = { type: 'string', required: true, enum: ['pass', 'fail', 'needs-info', 'unverified'] } as const
+    const removeReader = !available.size ? undefined : agent.ctx.tools.register(defineTool({
+      name: 'read_pipeline_document', host: 'independent',
+      description: 'Read the complete pinned Markdown of an archivedDocuments entry, including text omitted from its preview.',
+      parameters: { nodeId: { type: 'string', required: true, enum: [...available.keys()], description: 'Pinned upstream document ID.' } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute({ nodeId }, exec) {
+        if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the current invocation can read these documents.')
+        exec.signal.throwIfAborted()
+        const text = available.get(nodeId)
+        if (!text) throw new ToolArgsError(['Choose an available upstream document.'])
+        return text
+      },
+      presentCall: ({ nodeId }) => ({ card: 'generic', title: 'Read pipeline document', kind: 'other', rawInput: { nodeId } }),
+    }))
     const removeResult = interactive ? undefined : agent.ctx.tools.register(defineTool({
       name: 'submit_pipeline_result', host: 'independent',
       description: 'Submit the final pipeline verdict once, after saving all documents. Report each criterion in order. Use unverified for missing checks and needs-info for unanswered questions.',
@@ -230,6 +256,7 @@ export async function executeRole(
       stop()
       unregister?.()
       removeResult?.()
+      if (!interactive || outcome !== 'completed') removeReader?.()
     }
     const archiveComplete = targets.every(doc => written.has(doc.nodeId))
     const status = outcome === 'completed' && archiveComplete && (targets.length || result.trim()) ? 'success'

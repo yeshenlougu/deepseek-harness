@@ -1,5 +1,5 @@
 /** Evidence and verdict rules shared by the Host and review panel. */
-import type { Criterion, Run, Stage, StageResult, Verdict } from './types.ts'
+import type { Criterion, EvidenceKind, Run, Stage, StageResult, Verdict } from './types.ts'
 
 /** Normalize incomplete or contradictory evidence without inferring success from prose.
  * @param criteria - Acceptance criteria at reservation.
@@ -33,4 +33,28 @@ export function defaultApproval(stage: Stage): 'manual' | 'automatic' {
 export function matchingCriteria(run: Run, criteria: readonly Criterion[]): boolean {
   return run.criteria?.length === criteria.length && run.criteria.every((value, index) =>
     value.title === criteria[index]?.title && value.criteria === criteria[index]?.criteria)
+}
+
+/** Check only the evidence requested by this version of the node, including an exact Forge head match.
+ * @param run - Invocation and current verification records.
+ * @param required - Evidence explicitly requested on the node.
+ * @returns Missing, negative or inconclusive evidence types.
+ */
+export function missingEvidence(run: Run, required: readonly EvidenceKind[]): EvidenceKind[] {
+  const repos = run.repositories ?? (run.repo ? [run.repo] : [])
+  return required.filter((kind) => {
+    if (kind === 'tests') {
+      const tests = run.stageResult?.tests
+      return !tests?.length || tests.some(test => test.exitCode !== 0 || !test.command.trim() || !test.output.trim())
+    }
+    return !repos.length || repos.some((repo) => {
+      const evidence = run.delivery?.find(entry => entry.repo === repo)
+      if (!evidence || evidence.stale || !evidence.after) return true
+      if (kind === 'commit') return evidence.before === evidence.after || !!evidence.changes.length
+      const request = evidence.forge
+      if (!request || request.head !== evidence.after || request.draft || (request.state !== 'merged' && request.state !== 'open')) return true
+      if (kind === 'pull-request') return false
+      return request.checks !== 'success' || !request.jobs.length || request.jobs.some(check => check.state !== 'success')
+    })
+  })
 }

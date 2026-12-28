@@ -134,7 +134,7 @@ function Preview({ id, run, item, api, readOnly, t, previous }: {
       if (active) setBody({ nodeId, markdown: reply.ok ? reply.value : null })
     }, () => { if (active) setBody({ nodeId, markdown: null }) })
     return () => { active = false }
-  }, [api, archived, id, nodeId])
+  }, [api, archived, id, nodeId, run.revisions?.at(-1)?.id])
   const editing = allowed && edit?.nodeId === nodeId && edit !== undefined
   const allSaved = targets.length > 0 && targets.every(doc => run.drafts?.some(draft => draft.nodeId === doc.nodeId))
   const nextStage = discussionStage(run.stage) ? advanceMilestones[run.stage] : item.stage

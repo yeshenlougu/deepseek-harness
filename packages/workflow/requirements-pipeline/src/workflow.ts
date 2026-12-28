@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { requireCondition } from './errors.ts'
 import { nodeFor, publishedWorkflow, routeDecision, routeInputs, standardWorkflow, starterWorkflows } from './graph.ts'
-import { defaultApproval, matchingCriteria, verdictFor } from './results.ts'
+import { defaultApproval, matchingCriteria, missingEvidence, verdictFor } from './results.ts'
 import { advanceMilestones, defaultPipelineConcurrency, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
 import { atVisit, selectActive } from './workflows.ts'
 import { starterRolePrompts } from './starter-role-prompts.ts'
@@ -305,7 +305,7 @@ export function canAutoApprove(state: PipelineState, item: Requirement, run: Run
   const legacy = item.workflow?.template === standardWorkflow && item.workflow.version === 1
   const setting = legacy || !node ? state.workflowDiagram?.nodes.find(value => value.id === item.stage)?.approval : undefined
   const policy = setting ?? node?.approval ?? defaultApproval(item.stage)
-  if (node?.evidence?.length) return false
+  if (missingEvidence(run, node?.evidence ?? []).length) return false
   return policy === 'automatic' && !state.paused && !item.autoExcluded && !item.block && matchingCriteria(run, item.tasks)
     && verdictFor(item.tasks, run.stageResult) === 'pass' && run.approval === 'pending'
 }
@@ -365,7 +365,8 @@ export function decide(state: PipelineState, item: Requirement, request: ReviewR
   requireCondition(actor === 'owner' || automaticReturn || (request.action === 'approve' && canAutoApprove(state, item, run)),
     'result', 'Automatic approval requires a verified pass.')
   if (request.action === 'approve') {
-    requireCondition(!nodeFor(state, item)?.evidence?.length, 'result', 'Verify all required delivery evidence before approval.')
+    requireCondition(!missingEvidence(run, nodeFor(state, item)?.evidence ?? []).length,
+      'result', 'Verify all required delivery evidence before approval.')
     requireCondition(verdictFor(item.tasks, run.stageResult) === 'pass' && run.approval === 'pending',
       'result', 'A verified pass is required. Return the report or record an explicit exception.')
   } else requireCondition(request.reason.trim(), 'invalid', 'Provide a reason for this decision.')
@@ -508,7 +509,7 @@ export function reserve(
   const run: Run = {
     id: randomUUID() as RunId, sessionId: `session-${randomUUID()}`, item: item.id, repo,
     ...(repositories.length > 1 ? { repositories } : {}), ...(queued ? { initialAnalysis: true } : {}),
-    criteria: structuredClone(item.tasks), ...(node ? { nodeId: node.id } : {}),
+    criteria: structuredClone(item.tasks), ...(node ? { nodeId: node.id, requiredEvidence: node.evidence ?? [] } : {}),
     stage: item.stage, visit: item.visit, trigger, input: earlier?.input ?? input, template: binding.template, version: binding.version,
     ...(discussion ? { discussionOpen: true } : {}),
     ...(discussion || trigger === automaticTrigger(state, item.stage, item)

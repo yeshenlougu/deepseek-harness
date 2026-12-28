@@ -1,5 +1,12 @@
 /** Chinese labels for the board and its requirement dialogs. */
 export const boardZh = {
+  docVersions: '版本记录', docCompare: '与当前版本对比', docDownload: '下载 Markdown', docEarlier: '早期版本',
+  docDiffLimit: '改动过多，请下载两个版本核对。', docAuthorAgent: 'Agent', docAuthorOwner: '所有者',
+  deliveryTitle: '交付证据', deliveryMissing: '未满足要求', deliveryRefresh: '刷新证据', deliveryLink: '关联 PR 或 MR',
+  deliverySave: '保存关联', deliveryRemove: '移除关联', deliveryBranch: '分支与提交', deliveryFiles: '变更文件',
+  deliveryStale: '仓库状态已变更或无法核实', deliveryIncomplete: '记录已截断', deliveryClean: '工作目录干净',
+  deliveryOpen: '进行中', deliveryClosed: '已关闭', deliveryMerged: '已合并', deliveryUnavailable: '无法读取', deliveryPending: '等待检查',
+  deliverySkipped: '已跳过', deliveryNeutral: '无结论', deliveryCancelled: '已取消', deliveryNoChecks: '暂无检查',
   boardWindow: '运行时段', boardWindowEnd: '结束时间', boardZoneName: '时区', boardWindowHelp: '结束时间早于开始时间时，次日排空。',
   boardPause: '暂停全部自动执行', boardResume: '恢复自动执行', boardStartRegistered: '加入调度队列',
   boardWaitPaused: '全局自动执行已暂停', boardWaitBoard: '阶段自动执行已关闭', boardWaitDrained: '阶段已排空',
@@ -89,6 +96,13 @@ export const boardZh = {
 
 /** English labels for the same board controls and states as the Chinese dictionary. */
 export const boardEn: Record<keyof typeof boardZh, string> = {
+  docVersions: 'Revision history', docCompare: 'Compare with current', docDownload: 'Download Markdown', docEarlier: 'Earlier revision',
+  docDiffLimit: 'Too many changes to compare here. Download both versions for review.', docAuthorAgent: 'Agent', docAuthorOwner: 'Owner',
+  deliveryTitle: 'Delivery evidence', deliveryMissing: 'Missing evidence', deliveryRefresh: 'Refresh evidence',
+  deliveryLink: 'Link a PR or MR', deliverySave: 'Save link', deliveryRemove: 'Remove link', deliveryBranch: 'Branch and commits',
+  deliveryFiles: 'Changed files', deliveryStale: 'Checkout changed or could not be verified', deliveryIncomplete: 'Summary truncated',
+  deliveryClean: 'Clean working tree', deliveryOpen: 'Open', deliveryClosed: 'Closed', deliveryMerged: 'Merged', deliveryUnavailable: 'Unavailable',
+  deliveryPending: 'Checks pending', deliverySkipped: 'Skipped', deliveryNeutral: 'No verdict', deliveryCancelled: 'Cancelled', deliveryNoChecks: 'No checks',
   boardWindow: 'Run window', boardWindowEnd: 'End time', boardZoneName: 'Time zone', boardWindowHelp: 'An earlier end time drains on the next day.',
   boardPause: 'Pause all automation', boardResume: 'Resume automation', boardStartRegistered: 'Add to queue',
   boardWaitPaused: 'Automation paused', boardWaitBoard: 'Stage automation is off', boardWaitDrained: 'Stage drained',

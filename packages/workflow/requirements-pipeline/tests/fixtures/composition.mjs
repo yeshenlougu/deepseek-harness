@@ -36,6 +36,19 @@ class FixtureAdapter extends LlmAdapter {
     const targets = marker === -1 ? [] : JSON.parse(prompt.slice(marker + 2)).archiveTargets ?? []
     const archives = messages.slice(messages.findLastIndex(message => message.role === 'user') + 1)
       .filter(message => message.role === 'tool').length
+    if (prompt.includes('"truncated": true') && prompt.startsWith('# 设计讨论')) {
+      if (!archives) {
+        const name = 'read_pipeline_document'
+        const id = 'read-whole-input'
+        const args = JSON.stringify({ nodeId: 'analysis' })
+        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        return
+      }
+      this.fullInput = JSON.stringify(messages.at(-1)).includes('End of the pinned document.')
+    }
     if (prompt === 'Continue checking the design') {
       this.replyStarted.resolve()
       await this.releaseReply.promise
@@ -265,10 +278,15 @@ try {
     const expected = '# Archived anliyze.md\n\nFull analysis for the next stage.\n'
     assert.notEqual(analysis.record.result, expected)
     assert.equal(await rpc('readDocument', document), expected)
-    await rpc('saveDocument', { ...document, expected, markdown: '# Owner edited the analysis.' })
+    const fullDocument = '# Owner edited the analysis.\n' + 'Long content. '.repeat(320) + 'End of the pinned document.'
+    await rpc('saveDocument', { ...document, expected, markdown: fullDocument })
+    const versions = await rpc('documentHistory', { id, nodeId: 'analysis' })
+    assert.deepEqual(versions.map(entry => entry.author), ['agent', 'owner'])
+    assert.equal(await rpc('documentRevision', { ...document, revision: versions[0].id }), expected)
+    assert.equal(await rpc('documentRevision', { ...document, revision: versions[1].id }), fullDocument)
     assert.equal(await readFile(join(workspace, 'data/requirements-pipeline/documents', id, analysis.record.id, 'analysis', 'anliyze.md'), 'utf8'),
       expected)
-    assert.equal(await rpc('readDocument', document), '# Owner edited the analysis.')
+    assert.equal(await rpc('readDocument', document), fullDocument)
     const designSession = await rpc('openDesignDiscussion', { id })
     const discussion = await waitForRun('design', 2, id, 'success', null, 'chat')
     assert.equal(discussion.record.sessionId, designSession)
@@ -287,6 +305,8 @@ try {
     assert.ok(group.sessionIds.includes(analysis.record.sessionId))
     assert.equal(await rpc('openDesignDiscussion', { id }), designSession)
     assert.ok(adapter.prompts.at(-1).includes('# Owner edited the analysis.'))
+    assert.equal(adapter.fullInput, true)
+    assert.equal(discussion.record.inputs[0].revision, versions[1].id)
     const resumeClosed = sessionId => ctx.agents.resume({ resumeSessionId: sessionId })
     const live = ctx.agents.get(designSession)
     live.followup({ id: 'review-more', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue checking the design' }] })

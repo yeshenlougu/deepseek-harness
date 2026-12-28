@@ -5,6 +5,7 @@ import type { ComponentProps } from 'react'
 import type { RequirementId } from '../types.ts'
 import { workflowDocumentLimit } from '../workflow-documents.ts'
 import type { ArchivedDocument } from '../workflow-documents.ts'
+import { DocumentHistory } from './document-history.tsx'
 import { usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
 import css from './board.module.css'
@@ -45,7 +46,7 @@ export function DocumentEditor({ document, active, item, commands, readOnly, lab
       setBody(reply.ok ? reply.value : undefined)
     }, () => { if (!cancelled) { setReadFailed(true); setBody(undefined) } })
     return () => { cancelled = true }
-  }, [active, attempt, busy, draft, item, nodeId, readDocument, runId])
+  }, [active, attempt, busy, draft, item, nodeId, readDocument, runId, document.revision])
   const markdown = draft?.markdown ?? body
   const edit = useCallback(() => {
     if (body === undefined) return
@@ -69,13 +70,16 @@ export function DocumentEditor({ document, active, item, commands, readOnly, lab
   return <>
     <header className={css.documentToolbar}>
       <code>{document.fileName}</code>
+      {draft === undefined && typeof body === 'string' && <div className={css.documentActions}>
+        <DocumentHistory item={item} file={document} current={body} commands={commands} t={t} />
+      </div>}
       {!readOnly && <div className={css.documentActions}>
         {draft === undefined ? <Button size="sm" variant="outline" disabled={body === undefined} onClick={edit}>{t('boardEditDocument')}</Button> : <>
           <Button size="sm" variant="outline" disabled={busy} onClick={togglePreview}>
             {t(preview ? 'boardEditDocument' : 'boardPreviewDocument')}
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={cancel}>{t('cancel')}</Button>
-          <Button variant="primary" size="sm" disabled={busy || draft.markdown === (draft.original ?? '')} onClick={save}>
+          <Button variant="primary" size="sm" disabled={busy || !draft.markdown.trim() || draft.markdown === (draft.original ?? '')} onClick={save}>
             {t('boardSaveDocument')}
           </Button>
         </>}

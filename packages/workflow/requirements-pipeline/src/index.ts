@@ -13,7 +13,8 @@ import { z } from 'zod'
 import {
   isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, prepareRoleWorkspace, previewAnalysisWorkspace,
 } from './analysis-workspace.ts'
-import { changeCheckout, checkoutCommit, checkoutIdentities, checkoutRoot, createRecoveryBranch, fetchUpstream, scan, status } from './git.ts'
+import { canonicalChangeRequest, collectDelivery } from './delivery.ts'
+import { changeCheckout, checkoutIdentities, checkoutRoot, createRecoveryBranch, fetchUpstream, scan, status } from './git.ts'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { closedSession, discussionStage, holdsCheckout, isDiscussion, openDiscussion } from './discussions.ts'
 import { executeRole, waitForPipelineIdle } from './execute.ts'
@@ -31,7 +32,7 @@ import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowD
 import { advance, automaticTrigger, boardState, canAutoApprove, canAutoReturn, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve, reviewHuman } from './workflow.ts'
 import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, CreationPreview, CreationRow, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
-import type { ModelCatalog, RoleProfile } from './types.ts'
+import type { DeliveryEvidence, DocumentVersion, ModelCatalog, RevisionId, RoleProfile } from './types.ts'
 import type { SimulationInput, SimulationResult, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowMigration, WorkflowReference } from './types.ts'
 export type * from './types.ts'
 
@@ -120,11 +121,21 @@ const absoluteDirectory = z.string().max(4_096).refine(isAbsolute, 'Enter an abs
 interface Config {
   /** Workspace for analysis without repository associations. */
   defaultWorkspace?: string | undefined
+  /** Upper bound for an optional Forge status read. */
+  forgeTimeoutMs?: number | undefined
+  /** Maximum number of characters per inline upstream excerpt. */
+  excerptCharacters?: number | undefined
+  /** Maximum number of inline upstream excerpts. */
+  excerptFiles?: number | undefined
   /** Parent for managed multi-repository workspaces. Defaults to `$DSH_HOME/sessions/.requirements-pipeline/workspaces`. */
   analysisRoot?: string | undefined
 }
 
-const configSchema = z.object({ defaultWorkspace: absoluteDirectory.optional(), analysisRoot: absoluteDirectory.optional() }).default({})
+const configSchema = z.object({
+  defaultWorkspace: absoluteDirectory.optional(), analysisRoot: absoluteDirectory.optional(),
+  forgeTimeoutMs: z.int().min(100).max(300_000).optional(),
+  excerptCharacters: z.int().min(1).max(workflowDocumentLimit).optional(), excerptFiles: z.int().min(0).max(50).optional(),
+}).default({})
 
 async function privateDirectory(parent: string, name: string): Promise<string> {
   const path = join(parent, name)
@@ -903,6 +914,14 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const run = state.runs.find(entry => entry.item === id && entry.id === runId)
       requireCondition(run?.reviewId === request.reviewId && run, 'documentChanged', 'Reopen the current review.')
       if (action === 'approve' || action === 'waive') {
+        if (action === 'approve' && nodeFor(state, item)?.evidence?.some(kind => kind !== 'tests')) {
+          const repositories = (run.repositories ?? (run.repo ? [run.repo] : [])).map(repo => repositoryAt(state, repo))
+          requireCondition(!repositories.some(value => repositoryBusy(state, value.id)), 'running', 'Wait until the checkout is idle.')
+          const latest = await this.observeEvidence(item, run, repositories, this.lifetime.signal)
+          const facts = (values: DeliveryEvidence[]) => values.map(({ at: _at, ...value }) => value)
+          requireCondition(JSON.stringify(facts(latest)) === JSON.stringify(facts(run.delivery ?? [])),
+            'documentChanged', 'Delivery evidence changed. Refresh and review the current report.')
+        }
         for (const target of run.archiveTargets ?? []) {
           const markdown = await readRevision(run, target)
           requireCondition(markdown?.trim(), 'result', 'Save the missing node archive or run the node again.')
@@ -1073,6 +1092,90 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
+  /** List immutable document versions across all visits to one node.
+   * @param id - Requirement that owns the document.
+   * @param nodeId - Document identifier.
+   * @returns Revisions ordered by invocation and then by edit.
+   */
+  @Remote async documentHistory(id: RequirementId, nodeId: string): Promise<DocumentVersion[]> {
+    return this.owner(async () => {
+      await this.available()
+      return this.state.runs.filter(run => run.item === id).flatMap((run) => {
+        const document = run.documents?.find(entry => entry.nodeId === nodeId)
+        if (!document) return []
+        return (run.revisions ?? []).filter(entry => entry.nodeId === nodeId).map(entry => ({
+          ...entry, runId: run.id, visit: run.visit, fileName: document.fileName,
+        }))
+      })
+    })
+  }
+
+  /** Read an exact historical Markdown version and verify its recorded digest.
+   * @param id - Requirement owning the archive.
+   * @param runId - Historical invocation.
+   * @param nodeId - Document identifier.
+   * @param revision - Immutable file version.
+   * @returns The verified file body.
+   */
+  @Remote async documentRevision(id: RequirementId, runId: RunId, nodeId: string, revision: RevisionId): Promise<string> {
+    return this.owner(async () => {
+      await this.available()
+      const run = this.state.runs.find(value => value.id === runId && value.item === id)
+      const document = run?.documents?.find(value => value.nodeId === nodeId)
+      requireCondition(run && document, 'missing', 'The archived file could not be found.')
+      const body = await readRevision(run, document, revision)
+      requireCondition(body !== null, 'missing', 'The selected revision is unavailable.')
+      return body
+    })
+  }
+
+  /** Associate an owner-selected PR or MR with a registered checkout. The pipeline only reads its status.
+   * @param id - Current requirement.
+   * @param repo - Checkout whose commit must match the request head.
+   * @param url - Credential-free change request URL or null to unlink.
+   */
+  @Remote async linkChangeRequest(id: RequirementId, repo: RepositoryId, url: string | null): Promise<void> {
+    await this.edit((state) => {
+      const item = editable(state, id)
+      requireCondition(item.repo === repo || item.relatedRepos?.includes(repo), 'invalid', 'Select a linked checkout.')
+      item.changeRequests = (item.changeRequests ?? []).filter(entry => entry.repo !== repo)
+      if (url !== null) item.changeRequests.push({ repo, url: canonicalChangeRequest(this.ctx, url.trim()) })
+      for (const run of state.runs) {
+        if (run.item !== id || !run.reviewId || run.approval !== 'pending') continue
+        run.reviewId = randomUUID() as ReviewId
+        for (const entry of run.delivery ?? []) if (entry.repo === repo) delete entry.forge
+      }
+    })
+  }
+
+  private async observeEvidence(item: Requirement, run: Run, repositories: Repository[], signal: AbortSignal): Promise<DeliveryEvidence[]> {
+    const active = AbortSignal.any([signal, AbortSignal.timeout(this.config.forgeTimeoutMs ?? 30_000)])
+    try { return await collectDelivery(this.ctx, item, run, repositories, active) }
+    catch (cause) {
+      signal.throwIfAborted()
+      this.ctx.logger.warn('requirements pipeline: delivery evidence timed out', cause)
+      return (run.delivery ?? []).map(value => ({ ...value, stale: true }))
+    }
+  }
+
+  /** Refresh evidence on the current invocation without running the Agent again.
+   * @param id - Current requirement.
+   * @param runId - Invocation with a pending decision.
+   * @param signal - Cancel a slow Forge provider.
+   */
+  @Remote async refreshEvidence(id: RequirementId, runId: RunId, signal: AbortSignal): Promise<void> {
+    await this.edit(async (state) => {
+      const run = state.runs.find(value => value.item === id && value.id === runId)
+      requireCondition(run?.approval === 'pending' && run.status === 'success', 'result', 'Select a pending report.')
+      const item = atVisit(state, requirementAt(state, id), run.visit)
+      const repositories = (run.repositories ?? (run.repo ? [run.repo] : [])).map(repo => repositoryAt(state, repo))
+      requireCondition(!repositories.some(value => repositoryBusy(state, value.id)), 'running', 'Wait until the checkout is idle.')
+      run.delivery = await this.observeEvidence(item, run, repositories, AbortSignal.any([signal, this.lifetime.signal]))
+      run.reviewId = randomUUID() as ReviewId
+      if (canAutoApprove(state, item, run)) advance(state, item, true)
+    })
+  }
+
   private resolveDocument(state: PipelineState, id: RequirementId, nodeId: string, runId: RunId): ArchivedDocument {
     const item = state.requirements.find(entry => entry.id === id)
     requireCondition(item, 'missing', 'The requirement could not be found.')
@@ -1110,6 +1213,16 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const document = this.resolveDocument(state, id, nodeId, runId)
       const run = state.runs.find(entry => entry.id === runId)
       requireCondition(run, 'missing', 'The document invocation was removed.')
+      const dependents = new Set([run.id])
+      for (const candidate of state.runs) {
+        if (candidate.item !== id || !candidate.inputs?.some(input => dependents.has(input.runId))) continue
+        requireCondition(!holdsCheckout(candidate) && !openDiscussion(candidate), 'running', 'Finish dependent work before changing its inputs.')
+        dependents.add(candidate.id)
+        if (candidate.reviewId) {
+          candidate.reviewId = randomUUID() as ReviewId
+          candidate.approval = 'invalidated'
+        }
+      }
       await appendRevision(run, document, expected, markdown)
       if (run.reviewId) {
         run.reviewId = randomUUID() as ReviewId
@@ -1438,6 +1551,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
         const repositories = (run.repositories ?? (run.repo === null ? [] : [run.repo])).map(repo => repositoryAt(state, repo))
         requireCondition(!repositories.some(repo => repositoryBusy(state, repo.id)), 'running', 'Wait until the checkout is idle.')
         requireCondition(await this.verifyBaseline(run, repositories), 'checkout', 'The checkout changed. Open a new discussion.')
+        run.delivery = await this.observeEvidence(item, run, repositories, this.lifetime.signal)
         const targets = run.archiveTargets ?? []
         requireCondition(targets.length && expected.length === targets.length, 'result', 'Save a draft for each document before finalizing.')
         const drafts = targets.map((target) => {
@@ -1489,7 +1603,9 @@ ${reason}
       const supplied = text(input, 16_000, true)
       const invocation = await this.transact(async (state) => {
         this.requireNoRollback(id)
-        const item = visit === undefined ? invocable(state, id) : atVisit(state, requirementAt(state, id), visit)
+        const root = state.requirements.find(value => value.id === id)
+        requireCondition(root, 'missing', 'The requirement was removed.')
+        const item = visit === undefined ? invocable(state, id) : atVisit(state, root, visit)
         if (item.stage === 'analysis' && nodeFor(state, item)?.workspace !== 'none' && item.manualResume && !item.analysis && trigger === 'run' && retryOf === null) {
           item.analysis = await this.planAnalysis(state, item, undefined, this.lifetime.signal)
         }
@@ -1539,6 +1655,7 @@ ${reason}
     const analysis = run.initialAnalysis ? item.analysis : undefined
     let failure: InitialAnalysis['failure']
     let diagnostic: string | undefined
+    let delivery: DeliveryEvidence[] | undefined
     let result: Awaited<ReturnType<typeof executeRole>>
     try {
       signal.throwIfAborted()
@@ -1565,35 +1682,24 @@ ${reason}
         prepared = { cwd }
         failure = 'execution'
       }
-      if (isDiscussion(run)) {
+      if (repositories.length) {
         const baseline = await checkoutIdentities(repositories, signal)
         await this.transact((state) => {
           const saved = state.runs.find(entry => entry.id === run.id)
-          requireCondition(saved, 'missing', 'The reserved discussion is missing.')
+          requireCondition(saved, 'missing', 'The reserved invocation is missing.')
           saved.baseline = baseline
           saved.gitCheckpoints = baseline.flatMap(entry => entry.commit ? [{ repo: entry.repo, commit: entry.commit }] : [])
-        })
-      } else if (repositories.length) {
-        const checkpoints = await Promise.all(repositories.map(async (repository) => {
-          try {
-            const commit = await checkoutCommit(repository.path, signal)
-            return commit ? { repo: repository.id, commit } : undefined
-          } catch (cause) {
-            signal.throwIfAborted()
-            this.ctx.logger.warn('requirements pipeline: Git checkpoint unavailable', cause)
-            return undefined
-          }
-        }))
-        const saved = checkpoints.filter(entry => entry !== undefined)
-        if (saved.length) await this.transact((state) => {
-          const current = state.runs.find(entry => entry.id === run.id)
-          requireCondition(current, 'missing', 'The reserved invocation record is missing.')
-          current.gitCheckpoints = saved
         })
       }
       result = await executeRole(this.ctx, repository, item, run, prompt, history, signal, prepared, started, documents,
         (id, cwd) => this.attachWorkspace(id, cwd, repositories.length > 1 && cwd !== repository?.path ? item.title : undefined),
-        (handle) => { this.discussionHandles.set(handle.agent.id, handle) })
+        (handle) => { this.discussionHandles.set(handle.agent.id, handle) },
+        { characters: this.config.excerptCharacters ?? 4_000, files: this.config.excerptFiles ?? 12 })
+      if (repositories.length && !isDiscussion(run)) {
+        const claimed = this.state.runs.find(entry => entry.id === run.id)
+        requireCondition(claimed, 'missing', 'The reserved invocation record is missing.')
+        delivery = await this.observeEvidence(item, claimed, repositories, signal)
+      }
       if (result.status !== 'failed') failure = undefined
     } catch (error) {
       if (signal.aborted) {
@@ -1619,6 +1725,7 @@ ${reason}
         result = { status: 'interrupted', outcome: 'interrupted', result: '' }
       }
       Object.assign(saved, result, { ended: Date.now() })
+      if (delivery) saved.delivery = delivery
       if (isDiscussion(saved) && result.status !== 'success') saved.discussionOpen = false
       if (run.stage === 'done') {
         if (result.status === 'success') saved.documents = run.archiveTargets ?? documentsForStage(state.workflowDiagram, run.stage)
