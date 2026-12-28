@@ -1,0 +1,67 @@
+.view, .panel, .fields, .list, .field, .checks, .summary {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.view { container: workflow / inline-size; gap: 20px; }
+.view :is(h2,h3,p), .panel :is(h3,p) { margin: 0; }
+.view h2 { font: var(--dsw-font-l-20); }
+.view h3, .panel h3 { font: var(--dsw-font-base-strong-16); }
+.top, .bar, .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.top { justify-content: space-between; gap: 12px; }
+.bar { align-items: end; }
+.bar .field { flex: 1 1 180px; }
+.bar button { min-block-size: 34px; }
+.panel {
+  padding: 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  background: var(--dsw-alias-settings-card-fill);
+  border-radius: var(--dsw-radius-xl);
+}
+.summary { gap: 6px; }
+.editor { display: grid; grid-template-columns: minmax(160px, 22%) minmax(280px, 1fr) minmax(210px, 28%); gap: 16px; align-items: start; }
+.fields { grid-template-columns: repeat(auto-fit, minmax(min(200px,100%), 1fr)); }
+.field { gap: 5px; font: var(--dsw-font-xs-13); }
+.field :is(select, input, textarea) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 34px;
+  padding: 6px 8px;
+  font: var(--dsw-font-s-14);
+  background: var(--dsw-alias-card-fill);
+  color: var(--dsw-alias-label-primary);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+}
+.field textarea { resize: vertical; }
+.list { gap: 4px; }
+.node {
+  display: grid;
+  text-align: start;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  gap: 3px;
+}
+.node[aria-pressed='true'] { border-color: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-state-business-primary); }
+.node small, .subtle { color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xs-13); }
+.error { color: var(--dsw-alias-state-error-primary); }
+.checks { gap: 8px; }
+.route { display: flex; align-items: end; gap: 6px; }
+.route .field { flex: 1; }
+@container workflow (max-width: 860px) {
+  .editor { grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr); }
+  .editor > :last-child { grid-column: 1 / -1; }
+}
+@container workflow (max-width: 560px) {
+  .editor { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .list { grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); }
+  .panel { padding: 12px; }
+  .field :is(input, select, textarea) { font-size: 16px; }
+}

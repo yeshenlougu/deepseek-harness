@@ -4450,6 +4450,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'Requirement to update.' }, { name: 'reason', description: 'Blocking reason, or null to unblock.' }],
       },
       {
+        signature: '@Remote async decideHuman(id: RequirementId, visit: number, revision: number, accepted: boolean, reason: string): Promise<void>',
+        description: 'Resolve a human approval node against the exact board revision shown to its owner.',
+        parameters: [{ name: 'id', description: 'Requirement under review.' }, { name: 'visit', description: 'Specific active workflow visit.' }, { name: 'revision', description: 'Board revision containing the reviewed criteria and document revisions.' }, { name: 'accepted', description: 'Whether to advance along the pass route.' }, { name: 'reason', description: 'Evidence reviewed and owner\'s conclusion.' }],
+      },
+      {
         signature: '@Remote async review(request: ReviewRequest): Promise<void>',
         description: 'Review the exact result and document versions displayed to the owner.',
         parameters: [{ name: 'request', description: 'Current visit, report token, disposition and explanation.' }],
@@ -4502,9 +4507,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'Session linked to a saved invocation in this pipeline.' }, { name: 'signal', description: 'Cancellation while looking up the Session.' }],
       },
       {
-        signature: '@Remote async openDesignDiscussion(id: RequirementId): Promise<SessionId>',
+        signature: '@Remote async openDesignDiscussion(id: RequirementId, visit?: number): Promise<SessionId>',
         description: 'Open or create the current design or acceptance discussion from its requirement card.',
-        parameters: [{ name: 'id', description: 'Requirement currently in a discussion stage.' }],
+        parameters: [{ name: 'id', description: 'Requirement currently in a discussion stage.' }, { name: 'visit', description: 'Optional specific branch visit.' }],
         returns: 'Session identity to open in the workspace.',
       },
       {
@@ -4544,9 +4549,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'Current discussion to finalize.' }, { name: 'expected', description: 'Exact drafts included in the owner\'s confirmation.' }, { name: 'returnReason', description: 'Acceptance rework reason, or null to advance normally.' }, { name: 'criteria', description: 'Exact ordered criteria reviewed by the owner.' }],
       },
       {
-        signature: '@Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void>',
+        signature: '@Remote async invoke( id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null, visit?: number, ): Promise<void>',
         description: 'Start an invocation, or retry one using its original prompt version and input.',
-        parameters: [{ name: 'id', description: 'Requirement to run.' }, { name: 'trigger', description: 'Stage trigger to invoke.' }, { name: 'input', description: 'Additional input.' }, { name: 'retryOf', description: 'Previous unsuccessful invocation, or null for a new run.' }],
+        parameters: [{ name: 'id', description: 'Requirement to run.' }, { name: 'trigger', description: 'Stage trigger to invoke.' }, { name: 'input', description: 'Additional input.' }, { name: 'retryOf', description: 'Previous unsuccessful invocation, or null for a new run.' }, { name: 'visit', description: 'Optional specific branch visit selected on the board.' }],
       },
     ],
   },
@@ -12587,7 +12592,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Requirement',
-    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    workflow?: WorkflowInstance | undefined;\n    registered?: true | undefined;\n    waiting?: WaitingReason | undefined;\n    manualResume?: true;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
+    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    workflow?: WorkflowInstance | undefined;\n    registered?: true | undefined;\n    branches?: {\n        nodeId: string;\n        visit: number;\n        stage: Stage;\n        waiting: WaitingReason;\n    }[] | undefined;\n    waiting?: WaitingReason | undefined;\n    manualResume?: true;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
   },
   {
     name: 'RequirementId',

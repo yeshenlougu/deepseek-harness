@@ -258,6 +258,15 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async block(id: RequirementId, reason: string | null): Promise<void>
 
+/** Resolve a human approval node against the exact board revision shown to its owner.
+ * @param id - Requirement under review.
+ * @param visit - Specific active workflow visit.
+ * @param revision - Board revision containing the reviewed criteria and document revisions.
+ * @param accepted - Whether to advance along the pass route.
+ * @param reason - Evidence reviewed and owner's conclusion.
+ */
+@Remote async decideHuman(id: RequirementId, visit: number, revision: number, accepted: boolean, reason: string): Promise<void>
+
 /** Review the exact result and document versions displayed to the owner.
  * @param request - Current visit, report token, disposition and explanation.
  */
@@ -326,9 +335,10 @@ Persists workflow mutations before publishing state or dispatching agent work.
 
 /** Open or create the current design or acceptance discussion from its requirement card.
  * @param id - Requirement currently in a discussion stage.
+ * @param visit - Optional specific branch visit.
  * @returns Session identity to open in the workspace.
  */
-@Remote async openDesignDiscussion(id: RequirementId): Promise<SessionId>
+@Remote async openDesignDiscussion(id: RequirementId, visit?: number): Promise<SessionId>
 
 /** Read the archived Markdown that belongs to a specific Session, including past visits.
  * @param sessionId - Session that produced the archive.
@@ -380,8 +390,9 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param trigger - Stage trigger to invoke.
  * @param input - Additional input.
  * @param retryOf - Previous unsuccessful invocation, or null for a new run.
+ * @param visit - Optional specific branch visit selected on the board.
  */
-@Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void>
+@Remote async invoke( id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null, visit?: number, ): Promise<void>
 ```
 
 Types: [SessionId](core.zh.md)

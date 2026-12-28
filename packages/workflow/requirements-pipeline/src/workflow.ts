@@ -236,7 +236,15 @@ export function activeVisits(state: PipelineState, item: Requirement): Requireme
  */
 export function boardState(state: PipelineState): PipelineState {
   const index = dispatchIndex(state)
-  return { ...state, requirements: state.requirements.map(item => ({ ...item, waiting: reasonFor(state, item, index) })) }
+  const requirements = state.requirements.map((item) => {
+    const active = activeVisits(state, item)
+    const branches = active.map(visit => ({
+      nodeId: nodeFor(state, visit)?.id ?? visit.stage, stage: visit.stage, visit: visit.visit, waiting: reasonFor(state, visit, index),
+    }))
+    const waiting = reasonFor(state, item, index)
+    return branches.length > 1 ? { ...item, waiting, branches } : { ...item, waiting }
+  })
+  return { ...state, requirements }
 }
 
 /** Find the highest-priority eligible requirement using one pass over the invocation history.
@@ -297,8 +305,36 @@ export function canAutoApprove(state: PipelineState, item: Requirement, run: Run
   const legacy = item.workflow?.template === standardWorkflow && item.workflow.version === 1
   const setting = legacy || !node ? state.workflowDiagram?.nodes.find(value => value.id === item.stage)?.approval : undefined
   const policy = setting ?? node?.approval ?? defaultApproval(item.stage)
-  return policy === 'automatic' && !item.autoExcluded && !item.block && matchingCriteria(run, item.tasks)
+  if (node?.evidence?.length) return false
+  return policy === 'automatic' && !state.paused && !item.autoExcluded && !item.block && matchingCriteria(run, item.tasks)
     && verdictFor(item.tasks, run.stageResult) === 'pass' && run.approval === 'pending'
+}
+
+/** Return only explicit negative outcomes along a configured bounded edge.
+ * @param state - Published policy and current pause controls.
+ * @param item - Active visit.
+ * @param run - Terminal result.
+ * @returns Whether this automatic return is within the node budget.
+ */
+export function canAutoReturn(state: PipelineState, item: Requirement, run: Run): boolean {
+  const node = nodeFor(state, item)
+  if (!node?.autoRework || !item.workflow || item.block || state.paused || item.autoExcluded) return false
+  const count = item.workflow.reworks.find(value => value.nodeId === node.id)?.count ?? 0
+  return run.status === 'success' && run.approval === 'pending' && matchingCriteria(run, item.tasks)
+    && verdictFor(item.tasks, run.stageResult) === 'fail' && count < (node.reworkLimit ?? 2)
+    && publishedWorkflow(state, item.workflow)?.definition.routes.some(route => route.source === node.id && route.port === 'return') === true
+}
+
+/** Commit a human-only node decision without fabricating an Agent or Session.
+ * @param state - Workflow transaction.
+ * @param item - Selected visit.
+ * @param accepted - Approve or follow the configured return path.
+ * @param reason - Owner's assessment of the supporting inputs.
+ */
+export function reviewHuman(state: PipelineState, item: Requirement, accepted: boolean, reason: string): void {
+  requireCondition(nodeFor(state, item)?.kind === 'human' && !item.block && reason.trim() && reason.length <= 4_000,
+    'invalid', 'Review the current human approval node and provide a reason.')
+  routeReviewedNode(state, item, { action: accepted ? 'approve' : 'return', reason: reason.trim() }, 'owner')
 }
 
 /** Create a guarded decision from an exact review snapshot.
@@ -325,9 +361,11 @@ export function decide(state: PipelineState, item: Requirement, request: ReviewR
     && run.reviewId === request.reviewId && run.stage === item.stage && matchingCriteria(run, item.tasks)
     && (run.approval === 'pending' || run.approval === 'invalidated'), 'documentChanged', 'Reopen the current review.')
   requireCondition(run.status === 'success' && !openDiscussion(run), 'result', 'Complete the current stage invocation before confirming.')
-  requireCondition(actor === 'owner' || (request.action === 'approve' && canAutoApprove(state, item, run)),
+  const automaticReturn = actor === 'automatic' && request.action === 'return' && canAutoReturn(state, item, run)
+  requireCondition(actor === 'owner' || automaticReturn || (request.action === 'approve' && canAutoApprove(state, item, run)),
     'result', 'Automatic approval requires a verified pass.')
   if (request.action === 'approve') {
+    requireCondition(!nodeFor(state, item)?.evidence?.length, 'result', 'Verify all required delivery evidence before approval.')
     requireCondition(verdictFor(item.tasks, run.stageResult) === 'pass' && run.approval === 'pending',
       'result', 'A verified pass is required. Return the report or record an explicit exception.')
   } else requireCondition(request.reason.trim(), 'invalid', 'Provide a reason for this decision.')
@@ -341,7 +379,14 @@ export function decide(state: PipelineState, item: Requirement, request: ReviewR
   run.approval = returning ? 'returned' : 'approved'
   const role = item.stage
   if (item.workflow) {
-    routeReviewedNode(state, item, run, request, actor)
+    if (automaticReturn) {
+      const nodeId = nodeFor(state, item)?.id
+      requireCondition(nodeId, 'missing', 'A rework rule must belong to a published node.')
+      const prior = item.workflow.reworks.find(value => value.nodeId === nodeId)
+      if (prior) prior.count++
+      else item.workflow.reworks.push({ nodeId, count: 1 })
+    }
+    routeReviewedNode(state, item, request, actor, run.id)
     return
   }
   let destination: Stage = advanceMilestones[role]
@@ -359,7 +404,7 @@ export function decide(state: PipelineState, item: Requirement, request: ReviewR
 }
 
 function routeReviewedNode(
-  state: PipelineState, item: Requirement, run: Run, request: ReviewRequest, actor: ApprovalDecision['actor'],
+  state: PipelineState, item: Requirement, request: Pick<ReviewRequest, 'action' | 'reason'>, actor: ApprovalDecision['actor'], runId?: RunId,
 ): void {
   const original = requirementAt(state, item.id)
   const cursor = original.workflow
@@ -375,15 +420,16 @@ function routeReviewedNode(
   }
   visit.actor = actor
   visit.at = Date.now()
-  visit.runId = run.id
+  if (runId) visit.runId = runId
   if (request.reason) visit.reason = request.reason
+  const source = item.stage
   const activated = routeDecision(graph, cursor, visit, routeInputs(original), port)
   selectActive(state, original, cursor)
   for (const next of activated) {
     const stage = atVisit(state, original, next.visit).stage
     if (stage === 'analysis' && original.analysis) original.analysis = { workspace: original.analysis.workspace, status: 'queued' }
     original.transitions ??= []
-    original.transitions.push({ stage, visit: next.visit, actor: actor === 'owner' ? 'owner' : run.stage as ActiveStage,
+    original.transitions.push({ stage, visit: next.visit, actor: actor === 'owner' ? 'owner' : source,
       ...(request.reason ? { reason: request.reason } : {}) })
   }
 }
@@ -470,8 +516,9 @@ export function reserve(
     queued.sessionId = run.sessionId
     delete queued.retryOf
   }
-  delete item.manualResume
-  delete item.registered
+  const original = state.requirements.find(value => value.id === item.id) ?? item
+  delete original.manualResume
+  delete original.registered
   state.runs.push(run)
   return { run, prompt: version.prompt }
 }

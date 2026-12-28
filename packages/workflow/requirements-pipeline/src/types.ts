@@ -177,6 +177,8 @@ export interface Requirement {
   workflow?: WorkflowInstance | undefined
   /** Registration without execution. Explicit start releases the hold. */
   registered?: true | undefined
+  /** Host projection lists each unresolved visit and its own wait condition. */
+  branches?: { nodeId: string; visit: number; stage: Stage; waiting: WaitingReason }[] | undefined
   /** Derived on the Host for board readers only. */
   waiting?: WaitingReason | undefined
   /** A rolled-back node awaits an explicit invocation. */

@@ -5,6 +5,7 @@ import type { KeyboardEvent } from 'react'
 import { Button, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locale.ts'
+import { Workflows } from './workflows.tsx'
 import { Board } from './board.tsx'
 import { Repositories } from './repositories.tsx'
 import { Roles } from './roles.tsx'
@@ -14,11 +15,11 @@ import { stages, usePipelineAction } from './view.ts'
 import type { Commands, View } from './view.ts'
 import css from './pipeline-page.module.css'
 
-const tabOrder = ['dashboard', 'board', 'repositories', 'roles', 'settingsTab'] as const
+const tabOrder = ['dashboard', 'board', 'repositories', 'roles', 'workflows', 'settingsTab'] as const
 type Tab = typeof tabOrder[number]
 
 const tabLabels = {
-  dashboard: 'dashboard', board: 'navBoard', repositories: 'navRepositories', roles: 'navRoles', settingsTab: 'navSettings',
+  workflows: 'flowTab', dashboard: 'dashboard', board: 'navBoard', repositories: 'navRepositories', roles: 'navRoles', settingsTab: 'navSettings',
 } as const
 
 /** Render the pipeline symbol at the current sidebar size.
@@ -137,6 +138,7 @@ export function PipelinePage({ t, useResource, renderFactorySlot, commands, refr
       {view && name === 'board' && <Board state={view.state} t={t} commands={commands} readOnly={stale} onRefresh={refresh} />}
       {view && name === 'dashboard' && <Dashboard {...view} onBoard={() => { focusTab('board') }} />}
       {view && name === 'repositories' && <Repositories {...view} renderFactorySlot={renderFactorySlot} />}
+      {view && name === 'workflows' && <Workflows {...view} readOnly={stale} />}
       {view && name === 'roles' && <Roles {...view} active={tab === name} />}
       {view && name === 'settingsTab' && <Settings state={view.state} t={t} commands={commands} readOnly={stale} active={tab === name} />}
     </section>)}

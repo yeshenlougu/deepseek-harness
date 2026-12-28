@@ -27,7 +27,7 @@ import { nodeFor, publishedWorkflow, simulateWorkflow, standardWorkflow } from '
 import { validWorkflowReferences } from './graph-storage.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
-import { advance, automaticTrigger, boardState, canAutoApprove, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
+import { advance, automaticTrigger, boardState, canAutoApprove, canAutoReturn, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve, reviewHuman } from './workflow.ts'
 import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, CreationPreview, CreationRow, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
 import type { SimulationInput, SimulationResult, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowMigration, WorkflowReference } from './types.ts'
@@ -836,6 +836,21 @@ export default class RequirementsPipeline extends TypertRemoteService {
     await this.edit((state) => { editable(state, id).block = reason === null ? '' : text(reason, 1_000) })
   }
 
+  /** Resolve a human approval node against the exact board revision shown to its owner.
+   * @param id - Requirement under review.
+   * @param visit - Specific active workflow visit.
+   * @param revision - Board revision containing the reviewed criteria and document revisions.
+   * @param accepted - Whether to advance along the pass route.
+   * @param reason - Evidence reviewed and owner's conclusion.
+   */
+  @Remote async decideHuman(id: RequirementId, visit: number, revision: number, accepted: boolean, reason: string): Promise<void> {
+    await this.edit((state) => {
+      this.requireNoRollback(id)
+      requireCondition(revision === state.revision, 'documentChanged', 'Reopen the review to see the updated inputs.')
+      reviewHuman(state, atVisit(state, requirementAt(state, id), visit), accepted, reason)
+    })
+  }
+
   /** Review the exact result and document versions displayed to the owner.
    * @param request - Current visit, report token, disposition and explanation.
    */
@@ -1201,15 +1216,17 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
   /** Open or create the current design or acceptance discussion from its requirement card.
    * @param id - Requirement currently in a discussion stage.
+   * @param visit - Optional specific branch visit.
    * @returns Session identity to open in the workspace.
    */
-  @Remote async openDesignDiscussion(id: RequirementId): Promise<SessionId> {
+  @Remote async openDesignDiscussion(id: RequirementId, visit?: number): Promise<SessionId> {
     return this.owner(async () => {
       const persistence = this.ctx.get('sessionPersistence')
       requireCondition(persistence, 'discussionUnavailable', 'Pipeline discussions need profile session storage.')
       const selection = await this.transact(async (state) => {
         this.requireNoRollback(id)
-        const item = requirementAt(state, id)
+        const root = requirementAt(state, id)
+        const item = atVisit(state, root, visit ?? root.visit)
         requireCondition(discussionStage(item.stage), 'invalid', 'Open a discussion in design or acceptance.')
         const runs = state.runs.filter(run => run.item === id && run.visit === item.visit && run.stage === item.stage)
         const prior = runs.findLast(openDiscussion)
@@ -1415,13 +1432,16 @@ ${reason}
    * @param trigger - Stage trigger to invoke.
    * @param input - Additional input.
    * @param retryOf - Previous unsuccessful invocation, or null for a new run.
+   * @param visit - Optional specific branch visit selected on the board.
    */
-  @Remote async invoke(id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null): Promise<void> {
+  @Remote async invoke(
+    id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null, visit?: number,
+  ): Promise<void> {
     await this.owner(async () => {
       const supplied = text(input, 16_000, true)
       const invocation = await this.transact(async (state) => {
         this.requireNoRollback(id)
-        const item = invocable(state, id)
+        const item = visit === undefined ? invocable(state, id) : atVisit(state, requirementAt(state, id), visit)
         if (item.stage === 'analysis' && nodeFor(state, item)?.workspace !== 'none' && item.manualResume && !item.analysis && trigger === 'run' && retryOf === null) {
           item.analysis = await this.planAnalysis(state, item, undefined, this.lifetime.signal)
         }
@@ -1564,7 +1584,11 @@ ${reason}
       }
       if (result.status === 'success' && !isDiscussion(run) && run.trigger === automaticTrigger(state, run.stage, current)) {
         openReview(saved)
-        if (!this.rollingBack.has(item.id) && canAutoApprove(state, current, saved)) advance(state, current, true)
+        if (this.rollingBack.has(item.id)) return
+        if (canAutoApprove(state, current, saved)) advance(state, current, true)
+        else if (canAutoReturn(state, current, saved)) {
+          decide(state, current, decisionFor(saved, 'return', saved.stageResult?.summary || 'Failed verification'), 'automatic')
+        }
       }
     }, undefined, true)
     if (isDiscussion(run) && signal.aborted) await this.releaseDiscussion(run.sessionId as SessionId)

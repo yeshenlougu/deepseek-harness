@@ -14,12 +14,15 @@ import { canEditRepositories, defaultPipelineDefaults, rollbackDestination } fro
 import type {
   AnalysisWorkspacePreview, AutomaticMilestone, CreateWithAnalysisRequest, CreationPreview, CreationRow,
   Criterion, InitialAnalysis, PipelineState,
-  Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowDiagram,
+  Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowDiagram, WorkflowReference,
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from '../workflow-diagram.ts'
 import { BoardSchedule } from './board-schedule.tsx'
 import { DocumentEditor } from './document-editor.tsx'
+import { nodeFor, standardWorkflow } from '../graph.ts'
+import { WorkflowPicker } from './workflows.tsx'
+import { WorkflowProgress } from './workflow-progress.tsx'
 import { ReviewDialog } from './review-dialog.tsx'
 import { RollbackDialog } from './rollback-dialog.tsx'
 import type { Key } from './locale.ts'
@@ -78,13 +81,16 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   const existingDiscussion = runs.some(run => run.visit === item.visit && run.stage === item.stage && openDiscussion(run))
   const occupied = item.repo !== null && (busyRepositories.has(item.repo)
     || ((item.stage === 'analysis' || item.stage === 'design') && item.relatedRepos?.some(repo => busyRepositories.has(repo))))
+  const node = nodeFor(state, item)
+  const human = node?.kind === 'human'
   const roleStage = milestoneRole(state.workflowDiagram, item.stage)
   const role = roleStage === undefined ? undefined : state.roles[roleStage]
   const analysis = item.stage === 'analysis' ? item.analysis : undefined
   const analysisOwnsStage = analysis !== undefined && (analysisPending(analysis) || latest?.initialAnalysis === true)
   const manualInitial = (item.stage === 'analysis' && item.manualResume === true && analysis === undefined)
     || (analysis?.status === 'queued' && analysis.retryOf === undefined && !allowsAutomaticInitialAnalysis(state, item))
-  const regularRun = !analysisOwnsStage && role !== undefined && item.repo !== null && item.tasks.length > 0
+  const regularRun = !analysisOwnsStage && !human && role !== undefined
+    && (node?.workspace === 'none' || (item.repo !== null && item.tasks.length > 0))
   const canRun = !active && !existingDiscussion && !occupied && !item.block && (manualInitial || regularRun)
   const terminal = role?.calls.finalize ? 'finalize' : 'run'
   const canConfirm = item.stage !== 'done' && role !== undefined && !active && !existingDiscussion && !item.block
@@ -93,9 +99,10 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   const orderedTriggers = terminalFirst ? ['finalize', 'run', 'chat'] as const : triggers
   const choices = role === undefined ? [] : orderedTriggers
     .filter(trigger => role.calls[trigger] !== undefined && (!discussionStage(item.stage) || trigger !== 'chat'))
-  const discussion = discussionStage(item.stage) && (role?.calls.chat !== undefined || existingDiscussion)
+  const discussion = !human && discussionStage(item.stage) && (role?.calls.chat !== undefined || existingDiscussion)
     ? { existing: existingDiscussion, disabled: !existingDiscussion && (!!item.block || active || occupied || canConfirm) } : undefined
   const condition = { latest, canRun, canConfirm, choices, discussion }
+  if (human) return { ...condition, statusKey: 'awaitingReview', tone: 'warning', hint: 'flowHuman' }
   if (manualInitial) {
     if (item.block) return { ...condition, statusKey: 'blocked', tone: 'warning', hint: 'unblockHint' }
     if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
@@ -115,6 +122,7 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   if (discussion && (item.repo === null || !item.tasks.length)) {
     return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'boardDesignFinalizePrerequisites' }
   }
+  if (node?.workspace === 'none') return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'runHint' }
   if (item.repo === null) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'repositoryRequired' }
   if (!item.tasks.length) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'needsCriterion' }
   if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
@@ -253,8 +261,9 @@ function AnalysisWorkspaceFields({ workspace, directoryName, setDirectoryName, t
   </section>
 }
 
-function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose, onCreated }: {
+function NewRequirement({ state, repositories, defaults, commands, t, readOnly, onClose, onCreated }: {
   repositories: readonly Repository[]
+  state: PipelineState
   defaults: PipelineState['defaults']
   commands: Commands
   t: T
@@ -268,7 +277,10 @@ function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose
   const [tasks, setTasks] = useState<number[]>([])
   const [registered, setRegistered] = useState(false)
   const [priority, setPriority] = useState<Priority>('normal')
-  const flow = defaults ?? defaultPipelineDefaults
+  const [workflow, setWorkflow] = useState<WorkflowReference>()
+  const selected = workflow ?? state.defaultWorkflow
+  const standard = !selected || (selected.template === standardWorkflow && selected.version === 1)
+  const flow = { ...defaults ?? defaultPipelineDefaults, analysis: standard && (defaults ?? defaultPipelineDefaults).analysis }
   const [directoryName, setDirectoryName] = useState('')
   const workspace = useAnalysisWorkspace(commands, selection, flow.analysis && !readOnly, directoryName)
   const description = useRef<HTMLTextAreaElement>(null)
@@ -304,11 +316,13 @@ function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose
       const criteria: Criterion[] = tasks.map(id => ({ title: field(data, `title-${id}`), criteria: field(data, `criteria-${id}`) }))
       action(() => commands.createWithAnalysis({
         title: field(data, 'title'), description: field(data, 'description'), repo: selection.primary,
-        relatedRepos: selection.related, tasks: criteria, priority, ...(registered ? { registerOnly: true } : {}),
+        relatedRepos: selection.related, tasks: criteria, priority,
+        ...(selected ? { workflow: selected } : {}), ...(registered ? { registerOnly: true } : {}),
         ...(flow.analysis && workspace.needsName && directoryName !== '' ? { directoryName } : {}),
       }), onCreated)
     }) }}>
       <fieldset className={css.formFields} disabled={busy || readOnly}>
+        <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} />
         <Checkbox label={t('boardRegisterOnly')} checked={registered} onChange={setRegistered} />
         <label className={boardCss.formRow}>{t('title')}<Input name="title" maxLength={200} required /></label>
         <div className={boardCss.formRow}>
@@ -507,9 +521,10 @@ function TransitionHistory({ item, runs, t }: { item: Requirement; runs: readonl
 }
 
 function RequirementDetail({
-  item, progress, runs, repositories, repositoryPaths, commands, t, readOnly, onClose,
+  state, item, progress, runs, repositories, repositoryPaths, commands, t, readOnly, onClose,
   diagram, remove, onDeleted, initialDocument,
 }: {
+  state: PipelineState
   item: Requirement
   progress: Progress
   runs: readonly Run[]
@@ -623,6 +638,7 @@ function RequirementDetail({
         <DocumentEditor document={document} active={activeTab?.value === document.nodeId} item={item.id} commands={commands}
           readOnly={readOnly} labels={markdownLabels} t={t} />
       </section>)}
+      {item.workflow && <WorkflowProgress item={item} state={state} commands={commands} t={t} readOnly={readOnly} />}
       <TransitionHistory item={item} runs={runs} t={t} />
     </div>
     <footer className={boardCss.detailFooter}>
@@ -915,7 +931,8 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
 
 const importLimit = 30
 
-function ImportRequirements({ commands, t, readOnly, onClose, onImported }: {
+function ImportRequirements({ state, commands, t, readOnly, onClose, onImported }: {
+  state: PipelineState
   commands: Commands
   t: T
   readOnly: boolean
@@ -924,6 +941,7 @@ function ImportRequirements({ commands, t, readOnly, onClose, onImported }: {
 }) {
   const formId = useId()
   const [invalid, setInvalid] = useState(false)
+  const [workflow, setWorkflow] = useState(state.defaultWorkflow)
   const [titles, setTitles] = useState('')
   const [start, setStart] = useState(false)
   const [preview, setPreview] = useState<{ requests: CreateWithAnalysisRequest[]; result: CreationPreview }>()
@@ -957,11 +975,12 @@ function ImportRequirements({ commands, t, readOnly, onClose, onImported }: {
       setInvalid(!valid)
       if (!valid) return
       const requests: CreateWithAnalysisRequest[] = values.map(title => ({
-        title, description: '', repo: null, relatedRepos: [], tasks: [], priority: 'normal', registerOnly: !start,
+        title, description: '', repo: null, relatedRepos: [], tasks: [], priority: 'normal', registerOnly: !start, ...(workflow ? { workflow } : {}),
       }))
       action(() => commands.previewCreation(requests), (result) => { setPreview({ requests, result }) })
     }}>
       {!preview && <fieldset className={css.formFields} disabled={busy || readOnly}>
+        <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} />
         <label>{t('boardImportTitles')}<textarea name="titles" value={titles} onChange={(event) => { setTitles(event.currentTarget.value) }}
           maxLength={importLimit * 201} required rows={6} /></label>
         <Checkbox label={t('boardImportSchedule')} checked={start} onChange={setStart} />
@@ -1175,7 +1194,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
         </section>
       })}
     </section>
-    {selection ? <RequirementDetail key={selection.id} item={selection} runs={selectedRuns} diagram={state.workflowDiagram}
+    {selection ? <RequirementDetail state={state} key={selection.id} item={selection} runs={selectedRuns} diagram={state.workflowDiagram}
       initialDocument={detail?.document} repositories={state.repositories} repositoryPaths={repositories}
       progress={describeProgress(selection, state, selectedRuns, busyRepositories)}
       commands={commands} t={t} readOnly={readOnly || !liveSelection}
@@ -1186,9 +1205,9 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
         return commands.removeRequirement(selection.id)
       }} onDeleted={() => { opener.current = null; dismissDetail() }} />
       : detail !== undefined && <Modal open title={t('details')} closeLabel={t('close')} onClose={dismissDetail}><p role="status">{t('loading')}</p></Modal>}
-    {dialog === 'create' && <NewRequirement repositories={state.repositories} defaults={state.defaults} commands={commands} t={t} readOnly={readOnly}
+    {dialog === 'create' && <NewRequirement state={state} repositories={state.repositories} defaults={state.defaults} commands={commands} t={t} readOnly={readOnly}
       onClose={() => { setDialog(undefined) }} onCreated={(id) => { opener.current = null; setDialog(undefined); setDetail({ id }) }} />}
-    {dialog === 'import' && <ImportRequirements commands={commands} t={t} readOnly={readOnly}
+    {dialog === 'import' && <ImportRequirements state={state} commands={commands} t={t} readOnly={readOnly}
       onClose={() => { setDialog(undefined) }} onImported={() => { setDialog(undefined); clearFilters() }} />}
     {schedule !== undefined && <BoardSchedule initialStage={schedule} rules={state.schedules ?? []}
       commands={commands} t={t} readOnly={readOnly} onClose={() => { setSchedule(undefined) }} />}

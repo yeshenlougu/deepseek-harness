@@ -97,6 +97,7 @@ export function workNode(node: WorkflowNode): boolean {
 
 function nodeIssue(node: WorkflowNode, roles: readonly string[]): WorkflowIssue['reason'] | undefined {
   if (!/^[\w-]{1,80}$/u.test(node.id) || !node.name.trim() || node.name.length > 100) return 'identity'
+  if (node.id.length > 75 && (node.documents?.length ?? 0) > 1) return 'identity'
   if (workNode(node) && !node.stage) return 'binding'
   if (node.kind === 'discussion' && node.stage !== 'design' && node.stage !== 'acceptance') return 'binding'
   if (node.kind === 'agent' && !node.role && (node.stage === 'design' || node.stage === 'acceptance')) return 'binding'
@@ -151,6 +152,8 @@ export function validateGraph(graph: WorkflowDefinition, roles: readonly string[
       if (pair?.kind !== (node.kind === 'split' ? 'join' : 'split') || pair.pair !== node.id) return { reason: 'pair', nodeId: node.id }
     }
   }
+  const files = nodes.flatMap(node => (node.documents ?? []).map((_, index) => index === 0 ? node.id : `${node.id}-${index + 1}`))
+  if (new Set(files).size !== files.length) return { reason: 'document', nodeId: '' }
   const visited = new Set<string>()
   const checking = new Set<string>()
   const scopes = new Map<string, string>()
