@@ -24,8 +24,8 @@ import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
-import { advance, automaticTrigger, canAutoApprove, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
-import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
+import { advance, automaticTrigger, boardState, canAutoApprove, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
+import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, CreationPreview, CreationRow, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
 export type * from './types.ts'
 
@@ -300,6 +300,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
+  /** Read the board with Host-computed scheduling explanations.
+   * @returns A point-in-time view for the current owner.
+   */
+  @Remote async board(): Promise<PipelineState> {
+    return this.owner(async () => { await this.available(); return structuredClone(boardState(this.state)) })
+  }
+
   /** Follow committed changes to the owner's pipeline.
    * @param signal - Subscription cancellation.
    * @returns Initial snapshot followed by committed revisions.
@@ -309,7 +316,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     let revision = -1
     const aborted = () => active.aborted
     while (!aborted()) {
-      const snapshot = await this.snapshot()
+      const snapshot = await this.board()
       if (snapshot.revision !== revision) {
         revision = snapshot.revision
         yield snapshot
@@ -412,7 +419,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    */
   @Remote async create(title: string, description: string, repo: RepositoryId): Promise<void> {
     await this.edit((state) => {
-      state.requirements.push(prepareRequirement(title, description, repositoryAssociation(state, repo, []), []))
+      this.prepareCreation(state, { title, description, repo, relatedRepos: [], tasks: [], priority: 'normal' }, true)
     })
   }
 
@@ -426,9 +433,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    */
   @Remote async createPrepared(title: string, description: string, repo: RepositoryId, tasks: Criterion[]): Promise<RequirementId> {
     return this.edit((state) => {
-      const requirement = prepareRequirement(title, description, repositoryAssociation(state, repo, []), tasks)
-      state.requirements.push(requirement)
-      return requirement.id
+      return this.prepareCreation(state, { title, description, repo, relatedRepos: [], tasks, priority: 'normal' }, true).id
     })
   }
 
@@ -445,10 +450,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[],
   ): Promise<RequirementId> {
     return this.edit((state) => {
-      const association = repositoryAssociation(state, repo, relatedRepos)
-      const requirement = prepareRequirement(title, description, association, tasks)
-      state.requirements.push(requirement)
-      return requirement.id
+      return this.prepareCreation(state, { title, description, repo, relatedRepos, tasks, priority: 'normal' }, true).id
     })
   }
 
@@ -466,10 +468,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority,
   ): Promise<RequirementId> {
     return this.edit((state) => {
-      const association = repositoryAssociation(state, repo, relatedRepos)
-      const requirement = prepareRequirement(title, description, association, tasks, priority)
-      state.requirements.push(requirement)
-      return requirement.id
+      return this.prepareCreation(state, { title, description, repo, relatedRepos, tasks, priority }).id
     })
   }
 
@@ -556,20 +555,97 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId> {
     return this.edit(async (state) => {
       const active = AbortSignal.any([signal, this.lifetime.signal])
-      const { title, description, repo, relatedRepos, tasks, priority, directoryName } = request
-      const association = repositoryAssociation(state, repo, relatedRepos)
-      const item = prepareRequirement(title, description, association, tasks, priority)
-      requireCondition(isSafePathSegment(item.title, 200), 'invalid', 'Use a requirement name that is valid as a directory name.')
-      item.flow = { ...state.defaults ?? defaultPipelineDefaults }
-      if (item.flow.analysis) item.analysis = await this.planAnalysis(state, item, directoryName, active)
-      else {
-        item.stage = advanceMilestones.analysis
-        item.transitions = [{ stage: item.stage, visit: item.visit, actor: 'owner' }]
-      }
-      active.throwIfAborted()
-      state.requirements.push(item)
+      const item = this.prepareCreation(state, request)
+      await this.prepareFirstNode(state, item, request, active)
       return item.id
     })
+  }
+
+  private prepareCreation(state: PipelineState, request: CreateWithAnalysisRequest, legacyPriority = false): Requirement {
+    const { title, description, repo, relatedRepos, tasks, priority } = request
+    const association = repositoryAssociation(state, repo, relatedRepos)
+    const item = prepareRequirement(title, description, association, tasks, legacyPriority ? undefined : priority)
+    requireCondition(isSafePathSegment(item.title, 200), 'invalid', 'Use a requirement name that is valid as a directory name.')
+    item.flow = { ...state.defaults ?? defaultPipelineDefaults }
+    if (!item.flow.analysis) {
+      item.stage = advanceMilestones.analysis
+      item.transitions = [{ stage: item.stage, visit: item.visit, actor: 'owner' }]
+    }
+    if (request.registerOnly) item.registered = true
+    state.requirements.push(item)
+    return item
+  }
+
+  private async prepareFirstNode(
+    state: PipelineState, item: Requirement, request: CreateWithAnalysisRequest, signal: AbortSignal,
+  ): Promise<void> {
+    if (item.stage === 'analysis') item.analysis = await this.planAnalysis(state, item, request.directoryName, signal)
+    signal.throwIfAborted()
+  }
+
+  private async prepareRows(state: PipelineState, requests: CreateWithAnalysisRequest[], commit: boolean): Promise<CreationRow[]> {
+    requireCondition(requests.length > 0 && requests.length <= 30, 'invalid', 'Import between one and thirty requirements.')
+    const titleKey = (title: string) => title.trim().normalize('NFKC').toLowerCase()
+    const seen = new Set(state.requirements.map(item => titleKey(item.title)))
+    const rows: CreationRow[] = []
+    for (const [index, request] of requests.entries()) {
+      const title = request.title.trim()
+      const key = titleKey(title)
+      if (seen.has(key)) {
+        rows.push({ index, title, status: 'duplicate' })
+        continue
+      }
+      const before = state.requirements.length
+      try {
+        const item = this.prepareCreation(state, { ...request, registerOnly: request.registerOnly ?? true })
+        await this.prepareFirstNode(state, item, request, this.lifetime.signal)
+        seen.add(key)
+        const row: CreationRow = { index, title, status: commit ? 'created' : 'ready', stage: item.stage }
+        if (commit) row.id = item.id
+        rows.push(row)
+      } catch (cause) {
+        if (!(cause instanceof PipelineError) || cause.reason === 'storage') throw cause
+        state.requirements.length = before
+        rows.push({ index, title, status: cause.reason === 'workspace' ? 'workspace' : 'invalid' })
+      }
+    }
+    return rows
+  }
+
+  /** Validate batch rows, including duplicate titles and workspace choices, without dispatching.
+   * @param requests - Candidate rows. Omission of registerOnly holds a batch row for explicit start.
+   * @returns Per-row results and the revision used for validation.
+   */
+  @Remote async previewCreation(requests: CreateWithAnalysisRequest[]): Promise<CreationPreview> {
+    return this.owner(() => this.transact(async state => ({
+      revision: state.revision, rows: await this.prepareRows(state, requests, false),
+    }), () => false))
+  }
+
+  /** Commit valid rows together after rechecking the preview revision.
+   * @param requests - Rows shown in the preview.
+   * @param revision - Revision returned by previewCreation.
+   * @returns Created IDs and individual reasons for skipped rows.
+   */
+  @Remote async importRequirements(requests: CreateWithAnalysisRequest[], revision: number): Promise<CreationRow[]> {
+    return this.edit((state) => {
+      requireCondition(state.revision === revision, 'documentChanged', 'The board changed. Preview the import again.')
+      return this.prepareRows(state, requests, true)
+    })
+  }
+
+  /** Pause or resume all automatic reservations. Manual actions and current work remain available.
+   * @param paused - Whether to hold automatic work, including scheduled stages.
+   */
+  @Remote async pauseAutomation(paused: boolean): Promise<void> {
+    await this.edit((state) => { state.paused = paused })
+  }
+
+  /** Release a registered requirement to the normal board policy.
+   * @param id - Requirement held after import.
+   */
+  @Remote async startRegistered(id: RequirementId): Promise<void> {
+    await this.edit((state) => { delete editable(state, id).registered })
   }
 
   /** Save defaults for newly created requirements.

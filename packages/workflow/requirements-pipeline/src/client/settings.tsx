@@ -148,7 +148,8 @@ function ConcurrencyCard({ state, t, commands, readOnly }: FormProps) {
     setSaved(false)
   }
   const preset = (limits: PipelineConcurrency) => {
-    edit({ global: String(limits.global), analysis: String(limits.analysis), design: String(limits.design), audit: String(limits.audit) })
+    edit({ global: String(limits.global), analysis: String(limits.analysis), design: String(limits.design), audit: String(limits.audit),
+      development: String(limits.development), rework: String(limits.rework) })
   }
   return <form className={css.card} aria-labelledby={id} aria-describedby={`${id}-help`} aria-busy={busy} noValidate onSubmit={(event) => {
     event.preventDefault()
@@ -165,14 +166,13 @@ function ConcurrencyCard({ state, t, commands, readOnly }: FormProps) {
       <p className={css.status} id={`${id}-worktrees`}>{t('settingsWorktreesUnavailable')}</p>
       <div className={css.quotaRows}>
         {quotaFields.map((key) => {
-          const fixed = key === 'development' || key === 'rework'
           const invalid = !inRange(key) || (key === 'global' && exceed)
           const label = t(quotaLabels[key])
           return <div className={css.field} key={key}>
             <label htmlFor={`${id}-${key}`}>{label}</label>
             <LimitStepper id={`${id}-${key}`} label={label} name={key} value={current(key)}
-              disabled={disabled || fixed} invalid={invalid} t={t}
-              describedBy={invalid ? `${id}-validation` : fixed ? `${id}-worktrees` : undefined}
+              disabled={disabled} invalid={invalid} t={t}
+              describedBy={invalid ? `${id}-validation` : undefined}
               onChange={(next) => { edit({ ...draft, [key]: next }) }} />
           </div>
         })}

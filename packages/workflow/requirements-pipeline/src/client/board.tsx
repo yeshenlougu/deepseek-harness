@@ -12,7 +12,8 @@ import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { closedSession, discussionStage, holdsCheckout, isDiscussion, openDiscussion } from '../discussions.ts'
 import { canEditRepositories, defaultPipelineDefaults, rollbackDestination } from '../milestones.ts'
 import type {
-  AnalysisWorkspacePreview, AutomaticMilestone, Criterion, InitialAnalysis, PipelineState,
+  AnalysisWorkspacePreview, AutomaticMilestone, CreateWithAnalysisRequest, CreationPreview, CreationRow,
+  Criterion, InitialAnalysis, PipelineState,
   Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowDiagram,
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
@@ -65,6 +66,11 @@ const analysisProgress = {
 function analysisPending(analysis: InitialAnalysis | undefined): boolean {
   return analysis?.status === 'queued' || analysis?.status === 'preparing' || analysis?.status === 'running'
 }
+
+const waitLabels = {
+  paused: 'boardWaitPaused', board: 'boardWaitBoard', drained: 'boardWaitDrained', capacity: 'boardWaitCapacity',
+  node: 'boardWaitNode', manual: 'boardWaitManual', checkout: 'waitRepository', excluded: 'excludedAutomatic',
+} as const
 
 function describeProgress(item: Requirement, state: PipelineState, runs: readonly Run[], busyRepositories: ReadonlySet<Repository['id']>): Progress {
   const latest = runs.findLast(run => run.visit === item.visit)
@@ -260,6 +266,7 @@ function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose
   const sequence = useRef(0)
   const [selection, setSelection] = useState<RepositorySelection>({ primary: null, related: [] })
   const [tasks, setTasks] = useState<number[]>([])
+  const [registered, setRegistered] = useState(false)
   const [priority, setPriority] = useState<Priority>('normal')
   const flow = defaults ?? defaultPipelineDefaults
   const [directoryName, setDirectoryName] = useState('')
@@ -297,11 +304,12 @@ function NewRequirement({ repositories, defaults, commands, t, readOnly, onClose
       const criteria: Criterion[] = tasks.map(id => ({ title: field(data, `title-${id}`), criteria: field(data, `criteria-${id}`) }))
       action(() => commands.createWithAnalysis({
         title: field(data, 'title'), description: field(data, 'description'), repo: selection.primary,
-        relatedRepos: selection.related, tasks: criteria, priority,
+        relatedRepos: selection.related, tasks: criteria, priority, ...(registered ? { registerOnly: true } : {}),
         ...(flow.analysis && workspace.needsName && directoryName !== '' ? { directoryName } : {}),
       }), onCreated)
     }) }}>
       <fieldset className={css.formFields} disabled={busy || readOnly}>
+        <Checkbox label={t('boardRegisterOnly')} checked={registered} onChange={setRegistered} />
         <label className={boardCss.formRow}>{t('title')}<Input name="title" maxLength={200} required /></label>
         <div className={boardCss.formRow}>
           <label htmlFor={`${formId}-description`}>{t('description')}</label>
@@ -682,6 +690,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
   const disabled = busy || readOnly
   const stageDisabled = disabled || active
   const priority = priorityOf(item)
+  const hint = item.waiting && Object.hasOwn(waitLabels, item.waiting) ? waitLabels[item.waiting as keyof typeof waitLabels] : progress.hint
   const label = t('cardActions', { title: item.title })
   const discussion = multi ? undefined : progress.discussion
   const discussionLabel = t(item.stage === 'acceptance'
@@ -731,7 +740,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
         {lastRun && <time dateTime={new Date(lastRun.started).toISOString()}>{t('boardLastRunAt', { date: date.format(lastRun.started) })}</time>}
       </span>
       <span className={boardCss.itemSummary}>{item.description || t('boardNoDescription')}</span>
-      {progress.hint && <span className={boardCss.cardHint}>{t(progress.hint)}</span>}
+      {hint && <span className={boardCss.cardHint}>{t(hint)}</span>}
     </button>
     {failure && <p className={css.cardFailure} role="alert">{failure}</p>}
     <div className={boardCss.cardActions}>
@@ -758,6 +767,9 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
           const opener = menuFocus()
           if (opener) onOpen(opener, analysisArchive.nodeId)
         }) }}>{t('boardAnalysisArchive')}</MenuItemButton>}
+        {item.registered && <MenuItemButton disabled={disabled} onSelect={() => {
+          select(() => { action(() => commands.startRegistered(item.id)) })
+        }}>{t('boardStartRegistered')}</MenuItemButton>}
         {rollbackDestination(item) && <MenuItemButton disabled={disabled} onSelect={() => {
           select(() => { setRollbackVisit(item.visit) })
         }}>{t('boardRollback')}</MenuItemButton>}
@@ -856,6 +868,8 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
         </div>
       </div>
       <div className={boardCss.controls}>
+        <Button size="sm" variant="outline" disabled={readOnly || busy} aria-pressed={!!state.paused}
+          onClick={() => { action(() => commands.pauseAutomation(!state.paused)) }}>{t(state.paused ? 'boardResume' : 'boardPause')}</Button>
         <Button size="sm" variant="outline" disabled={!configured.length || readOnly || busy} title={t('boardAutomationHint')}
           onClick={() => {
             toolbarHeading.current?.focus()
@@ -910,35 +924,54 @@ function ImportRequirements({ commands, t, readOnly, onClose, onImported }: {
 }) {
   const formId = useId()
   const [invalid, setInvalid] = useState(false)
-  const [last, setLast] = useState<{ title: string; created: number }>()
-  const { action, busy, failure } = usePipelineAction(t)
-  const close = () => { if (!busy) onClose() }
+  const [titles, setTitles] = useState('')
+  const [start, setStart] = useState(false)
+  const [preview, setPreview] = useState<{ requests: CreateWithAnalysisRequest[]; result: CreationPreview }>()
+  const [created, setCreated] = useState<CreationRow[]>()
+  const { action, busy, failure, clearFailure } = usePipelineAction(t)
+  const close = () => { if (!busy) (created ? onImported : onClose)() }
+  const rows = created ?? preview?.result.rows ?? []
+  const statuses = { ready: 'boardImportReady', created: 'boardImportCreated', invalid: 'boardImportInvalid',
+    workspace: 'boardWorkspaceFailed', duplicate: 'boardImportDuplicate' } as const
   return <Modal open onClose={close} title={t('boardImport')} closeLabel={t('close')} className={css.createDialog ?? ''}
     contentClassName={css.createContent ?? ''} footer={<>
-      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
-      <Button variant="primary" type="submit" form={formId} disabled={busy || readOnly || !!last}>{t('boardImportSubmit')}</Button>
+      <Button variant="outline" disabled={busy} onClick={close}>{t(created ? 'close' : 'cancel')}</Button>
+      {!created && preview && <Button variant="outline" disabled={busy} onClick={() => {
+        setPreview(undefined)
+        clearFailure()
+      }}>{t('boardEditImport')}</Button>}
+      {!created && <Button variant="primary" type="submit" form={formId}
+        disabled={busy || readOnly || (!!preview && !rows.some(row => row.status === 'ready'))}>
+        {t(preview ? 'boardImportSubmit' : 'boardImportPreview')}
+      </Button>}
     </>}>
-    <form id={formId} className={css.createForm} onSubmit={(event) => { submit(event, (data) => {
-      if (readOnly || last) return
-      const titles = field(data, 'titles').split(/\r?\n/u).map(title => title.trim()).filter(Boolean)
-      const valid = titles.length >= 1 && titles.length <= importLimit && titles.every(title => title.length <= 200)
+    <form id={formId} className={css.createForm} onSubmit={(event) => {
+      event.preventDefault()
+      if (readOnly || created) return
+      if (preview) {
+        action(() => commands.importRequirements(preview.requests, preview.result.revision), setCreated)
+        return
+      }
+      const values = titles.split(/\r?\n/u).map(title => title.trim()).filter(Boolean)
+      const valid = values.length >= 1 && values.length <= importLimit
       setInvalid(!valid)
       if (!valid) return
-      action(async () => {
-        for (const [created, title] of titles.entries()) {
-          setLast({ title, created })
-          const result = await commands.createMilestone(title, '', null, [], [], 'normal')
-          if (!result.ok) return result
-        }
-        return { ok: true, value: undefined }
-      }, onImported)
-    }) }}>
-      <fieldset className={css.formFields} disabled={busy || readOnly || !!last}>
-        <label>{t('boardImportTitles')}<textarea name="titles" maxLength={importLimit * 201} required rows={6} /></label>
-      </fieldset>
+      const requests: CreateWithAnalysisRequest[] = values.map(title => ({
+        title, description: '', repo: null, relatedRepos: [], tasks: [], priority: 'normal', registerOnly: !start,
+      }))
+      action(() => commands.previewCreation(requests), (result) => { setPreview({ requests, result }) })
+    }}>
+      {!preview && <fieldset className={css.formFields} disabled={busy || readOnly}>
+        <label>{t('boardImportTitles')}<textarea name="titles" value={titles} onChange={(event) => { setTitles(event.currentTarget.value) }}
+          maxLength={importLimit * 201} required rows={6} /></label>
+        <Checkbox label={t('boardImportSchedule')} checked={start} onChange={setStart} />
+      </fieldset>}
       <p className={css.meta}>{t('boardImportHelp')}</p>
+      {preview && <ol>{rows.map(row => <li key={row.index}>
+        <strong>{row.title}</strong> · {t(statuses[row.status])}{row.stage && ` · ${t(row.stage)}`}
+      </li>)}</ol>}
       {invalid && <p className={css.notice} role="alert">{t('boardImportValidate', { limit: importLimit })}</p>}
-      {failure && last && <p className={css.notice} role="alert">{t('boardImportStop', { count: last.created, title: last.title })} {failure}</p>}
+      {failure && <p className={css.notice} role="alert">{failure}</p>}
     </form>
   </Modal>
 }

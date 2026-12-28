@@ -96,7 +96,7 @@ export interface Criterion { title: string; criteria: string }
 export type Priority = 'low' | 'normal' | 'high' | 'urgent'
 /** Workflow choices copied to a new requirement. */
 export interface PipelineDefaults { analysis: boolean; design: 'interactive' | 'automatic'; audit: boolean }
-/** Maximum active invocations, including workspace preparation. Development and rework share one slot. */
+/** Maximum active invocations, including workspace preparation. Identical checkouts always serialize. */
 export interface PipelineConcurrency {
   global: number
   analysis: number
@@ -140,7 +140,22 @@ export interface CreateWithAnalysisRequest {
   tasks: Criterion[]
   priority: Priority
   directoryName?: string
+  /** Imports default to registration. Manual creation defaults to queueing according to board policy. */
+  registerOnly?: boolean | undefined
 }
+/** Result of validating or registering a single import row. */
+export interface CreationRow {
+  index: number
+  title: string
+  status: 'ready' | 'created' | 'duplicate' | 'invalid' | 'workspace'
+  stage?: Stage | undefined
+  id?: RequirementId | undefined
+}
+/** Batch preview revision prevents committing a changed selection or profile. */
+export interface CreationPreview { revision: number; rows: CreationRow[] }
+/** Host-owned explanation for the next automatic claim. */
+export type WaitingReason = 'active' | 'blocked' | 'review' | 'failed' | 'complete' | 'manual' | 'paused'
+  | 'excluded' | 'drained' | 'board' | 'node' | 'checkout' | 'capacity' | 'repository' | 'criteria' | 'ready' | 'discussion'
 /** Entry into a workflow stage. Legacy entries can have an unknown actor. */
 export interface StageTransition { stage: Stage; visit: number; actor?: 'owner' | ActiveStage; rollback?: true; reason?: string }
 /** Requirement and current visit to its stage. */
@@ -156,6 +171,10 @@ export interface Requirement {
   priority?: Priority
   /** Whether to skip automatic starts and advancement. Absent is false. */
   autoExcluded?: boolean
+  /** Registration without execution. Explicit start releases the hold. */
+  registered?: true | undefined
+  /** Derived on the Host for board readers only. */
+  waiting?: WaitingReason | undefined
   /** A rolled-back node awaits an explicit invocation. */
   manualResume?: true
   /** Flow choices for requirements created through the analysis-aware form. */
@@ -238,7 +257,9 @@ export interface WorkflowDiagram { nodes: WorkflowDiagramNode[]; start: string; 
 /** Owner-selected action and wall-clock time for an automatic pipeline stage. */
 export interface PipelineScheduleRequest {
   stage: AutomaticMilestone
-  action: 'start' | 'drain'
+  action: 'start' | 'drain' | 'window'
+  /** Exclusive end of a window, on the next local date for overnight periods. */
+  endTime?: string | undefined
   frequency: 'daily' | 'once'
   /** Local time in 24-hour HH:mm format. */
   time: string
@@ -258,6 +279,8 @@ export interface PipelineScheduleRule extends PipelineScheduleRequest {
 export interface PipelineState {
   version: 1
   revision: number
+  /** Pause all automatic reservations, including scheduled starts. */
+  paused?: boolean | undefined
   /** Stages enabled for every non-excluded requirement. Absent means all lane switches are off. */
   stageAutomation?: AutomaticMilestone[]
   /** Stages that refuse new automatic reservations until started again. Absent means no stage is drained. */

@@ -4263,6 +4263,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The current snapshot.',
       },
       {
+        signature: '@Remote async board(): Promise<PipelineState>',
+        description: 'Read the board with Host-computed scheduling explanations.',
+        parameters: [],
+        returns: 'A point-in-time view for the current owner.',
+      },
+      {
         signature: '@Remote({ mode: \'stream\' }) async *follow(signal: AbortSignal): AsyncIterable<PipelineState>',
         description: 'Follow committed changes to the owner\'s pipeline.',
         parameters: [{ name: 'signal', description: 'Subscription cancellation.' }],
@@ -4340,6 +4346,28 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Save a requirement and its queued technical analysis in one revision.',
         parameters: [{ name: 'request', description: 'Requirement and repository choices. The profile defaults determine whether to reserve an analysis workspace.' }, { name: 'signal', description: 'Request cancellation before the requirement is committed.' }],
         returns: 'ID of the committed requirement.',
+      },
+      {
+        signature: '@Remote async previewCreation(requests: CreateWithAnalysisRequest[]): Promise<CreationPreview>',
+        description: 'Validate batch rows, including duplicate titles and workspace choices, without dispatching.',
+        parameters: [{ name: 'requests', description: 'Candidate rows. Omission of registerOnly holds a batch row for explicit start.' }],
+        returns: 'Per-row results and the revision used for validation.',
+      },
+      {
+        signature: '@Remote async importRequirements(requests: CreateWithAnalysisRequest[], revision: number): Promise<CreationRow[]>',
+        description: 'Commit valid rows together after rechecking the preview revision.',
+        parameters: [{ name: 'requests', description: 'Rows shown in the preview.' }, { name: 'revision', description: 'Revision returned by previewCreation.' }],
+        returns: 'Created IDs and individual reasons for skipped rows.',
+      },
+      {
+        signature: '@Remote async pauseAutomation(paused: boolean): Promise<void>',
+        description: 'Pause or resume all automatic reservations. Manual actions and current work remain available.',
+        parameters: [{ name: 'paused', description: 'Whether to hold automatic work, including scheduled stages.' }],
+      },
+      {
+        signature: '@Remote async startRegistered(id: RequirementId): Promise<void>',
+        description: 'Release a registered requirement to the normal board policy.',
+        parameters: [{ name: 'id', description: 'Requirement held after import.' }],
       },
       {
         signature: '@Remote async setDefaults(defaults: PipelineDefaults): Promise<void>',
@@ -9140,7 +9168,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateWithAnalysisRequest',
-    declaration: 'export interface CreateWithAnalysisRequest {\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos: RepositoryId[];\n    tasks: Criterion[];\n    priority: Priority;\n    directoryName?: string;\n}',
+    declaration: 'export interface CreateWithAnalysisRequest {\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos: RepositoryId[];\n    tasks: Criterion[];\n    priority: Priority;\n    directoryName?: string;\n    registerOnly?: boolean | undefined;\n}',
   },
   {
     name: 'CreateWorktreePhase',
@@ -9149,6 +9177,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CreateWorktreeRequest',
     declaration: 'export interface CreateWorktreeRequest {\n    name?: string;\n    from?: string;\n    fetch?: boolean;\n}',
+  },
+  {
+    name: 'CreationPreview',
+    declaration: 'export interface CreationPreview {\n    revision: number;\n    rows: CreationRow[];\n}',
+  },
+  {
+    name: 'CreationRow',
+    declaration: 'export interface CreationRow {\n    index: number;\n    title: string;\n    status: \'ready\' | \'created\' | \'duplicate\' | \'invalid\' | \'workspace\';\n    stage?: Stage | undefined;\n    id?: RequirementId | undefined;\n}',
   },
   {
     name: 'CredentialInfo',
@@ -11912,7 +11948,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PipelineScheduleRequest',
-    declaration: 'export interface PipelineScheduleRequest {\n    stage: AutomaticMilestone;\n    action: \'start\' | \'drain\';\n    frequency: \'daily\' | \'once\';\n    time: string;\n    date?: string;\n    timeZone: string;\n}',
+    declaration: 'export interface PipelineScheduleRequest {\n    stage: AutomaticMilestone;\n    action: \'start\' | \'drain\' | \'window\';\n    endTime?: string | undefined;\n    frequency: \'daily\' | \'once\';\n    time: string;\n    date?: string;\n    timeZone: string;\n}',
   },
   {
     name: 'PipelineScheduleRule',
@@ -11920,7 +11956,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PipelineState',
-    declaration: 'export interface PipelineState {\n    version: 1;\n    revision: number;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
+    declaration: 'export interface PipelineState {\n    version: 1;\n    revision: number;\n    paused?: boolean | undefined;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
   },
   {
     name: 'PlatformSession',
@@ -12512,7 +12548,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Requirement',
-    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    manualResume?: true;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
+    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    priority?: Priority;\n    autoExcluded?: boolean;\n    registered?: true | undefined;\n    waiting?: WaitingReason | undefined;\n    manualResume?: true;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
   },
   {
     name: 'RequirementId',
@@ -15021,6 +15057,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'VoiceSelection',
     declaration: 'export interface VoiceSelection {\n    readonly voice: string;\n}',
+  },
+  {
+    name: 'WaitingReason',
+    declaration: 'export type WaitingReason = \'active\' | \'blocked\' | \'review\' | \'failed\' | \'complete\' | \'manual\' | \'paused\' | \'excluded\' | \'drained\' | \'board\' | \'node\' | \'checkout\' | \'capacity\' | \'repository\' | \'criteria\' | \'ready\' | \'discussion\';',
   },
   {
     name: 'Watch',

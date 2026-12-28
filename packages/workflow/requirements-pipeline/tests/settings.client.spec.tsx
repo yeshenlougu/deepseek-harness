@@ -56,10 +56,10 @@ describe('pipeline settings', () => {
     expect(worktrees.getAttribute('aria-checked')).toBe('false')
     expect(document.getElementById(worktrees.getAttribute('aria-describedby') ?? '')?.textContent).toBe(en.settingsWorktreesUnavailable)
     for (const role of [en.settingsDeveloperLimit, en.settingsReworkLimit]) {
-      expect(quota(role).disabled).toBe(true)
+      expect(quota(role).disabled).toBe(false)
       expect(quota(role).value).toBe('1')
       expect(step('settingsDecreaseLimit', role).disabled).toBe(true)
-      expect(step('settingsIncreaseLimit', role).disabled).toBe(true)
+      expect(step('settingsIncreaseLimit', role).disabled).toBe(false)
     }
 
     const analyst = quota(en.settingsAnalystLimit)

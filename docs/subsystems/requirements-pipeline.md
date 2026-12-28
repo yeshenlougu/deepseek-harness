@@ -36,6 +36,11 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async snapshot(): Promise<PipelineState>
 
+/** Read the board with Host-computed scheduling explanations.
+ * @returns A point-in-time view for the current owner.
+ */
+@Remote async board(): Promise<PipelineState>
+
 /** Follow committed changes to the owner's pipeline.
  * @param signal - Subscription cancellation.
  * @returns Initial snapshot followed by committed revisions.
@@ -139,6 +144,29 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @returns ID of the committed requirement.
  */
 @Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId>
+
+/** Validate batch rows, including duplicate titles and workspace choices, without dispatching.
+ * @param requests - Candidate rows. Omission of registerOnly holds a batch row for explicit start.
+ * @returns Per-row results and the revision used for validation.
+ */
+@Remote async previewCreation(requests: CreateWithAnalysisRequest[]): Promise<CreationPreview>
+
+/** Commit valid rows together after rechecking the preview revision.
+ * @param requests - Rows shown in the preview.
+ * @param revision - Revision returned by previewCreation.
+ * @returns Created IDs and individual reasons for skipped rows.
+ */
+@Remote async importRequirements(requests: CreateWithAnalysisRequest[], revision: number): Promise<CreationRow[]>
+
+/** Pause or resume all automatic reservations. Manual actions and current work remain available.
+ * @param paused - Whether to hold automatic work, including scheduled stages.
+ */
+@Remote async pauseAutomation(paused: boolean): Promise<void>
+
+/** Release a registered requirement to the normal board policy.
+ * @param id - Requirement held after import.
+ */
+@Remote async startRegistered(id: RequirementId): Promise<void>
 
 /** Save defaults for newly created requirements.
  * @param defaults - Default analysis, design and audit choices.

@@ -11,9 +11,9 @@ import css from './board-schedule.module.css'
 type Rule = NonNullable<PipelineState['schedules']>[number]
 type Filter = Stage | 'all'
 
-const actionLabels = { start: 'boardScheduleStart', drain: 'boardScheduleDrain' } as const satisfies Record<Rule['action'], Key>
+const actionLabels = { start: 'boardScheduleStart', drain: 'boardScheduleDrain', window: 'boardWindow' } as const satisfies Record<Rule['action'], Key>
 const frequencyLabels = { daily: 'boardScheduleDaily', once: 'boardScheduleOnce' } as const satisfies Record<Rule['frequency'], Key>
-const defaultTimes = { start: '21:00', drain: '06:00' } satisfies Record<Rule['action'], string>
+const defaultTimes = { start: '21:00', drain: '06:00', window: '21:00' } satisfies Record<Rule['action'], string>
 
 function Segments<Value extends string>({ label, name, value, options, change }: {
   label: string
@@ -41,7 +41,7 @@ function ScheduleRule({ rule, remove, disabled, t }: {
     : t('boardScheduleOnceAt', { date: rule.date ?? '', time: rule.time })
   return <li className={css.rule}>
     <div className={css.ruleText}>
-      <div className={css.ruleTiming}><strong>{title}</strong><span>{when}</span></div>
+      <div className={css.ruleTiming}><strong>{title}</strong><span>{when}{rule.endTime && ` – ${rule.endTime}`}</span></div>
       <div className={css.ruleTiming}>
         <span>{t('boardScheduleZone', { zone: rule.timeZone })}</span>
         {rule.nextAt === null ? <span>{t('boardScheduleNoNext')}</span> :
@@ -75,7 +75,8 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
   const [kind, setKind] = useState<Rule['action']>('start')
   const [frequency, setFrequency] = useState<Rule['frequency']>('daily')
   const [times, setTimes] = useState(defaultTimes)
-  const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const [endTime, setEndTime] = useState('06:00')
+  const [timeZone, setTimeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
   const [today] = useState(() => {
     const now = new Date()
     const month = String(now.getMonth() + 1).padStart(2, '0')
@@ -128,7 +129,7 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
           const time = times[kind]
           setStatus(undefined)
           action(() => commands.addSchedule({ stage, action: kind, frequency, time, timeZone,
-            ...(frequency === 'once' ? { date } : {}),
+            ...(frequency === 'once' ? { date } : {}), ...(kind === 'window' ? { endTime } : {}),
           }), () => {
             setFilter(current => current === 'all' ? current : stage)
             setStatus('boardScheduleAdded')
@@ -146,7 +147,7 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
             <fieldset className={css.field} disabled={disabled}>
               <span>{t('boardScheduleAction')}</span>
               <Segments label={t('boardScheduleAction')} name={`${id}-action`} value={kind} change={setKind}
-                options={(['start', 'drain'] as const).map(value => ({ value, label: t(actionLabels[value]) }))} />
+                options={(['start', 'drain', 'window'] as const).map(value => ({ value, label: t(actionLabels[value]) }))} />
             </fieldset>
           </div>
           <div className={css.row}>
@@ -164,6 +165,16 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
                   setTimes(current => ({ ...current, [kind]: value }))
                 }} />
             </div>
+          </div>
+          <div className={css.row}>
+            <label className={css.field}>{t('boardZoneName')}
+              <input type="text" value={timeZone} required disabled={disabled} onChange={(event) => { setTimeZone(event.currentTarget.value) }} />
+            </label>
+            {kind === 'window' && <label className={css.field}>{t('boardWindowEnd')}
+              <input type="time" className={css.time} value={endTime} step={60} required disabled={disabled}
+                onChange={(event) => { setEndTime(event.currentTarget.value) }} />
+              <span className={css.note}>{t('boardWindowHelp')}</span>
+            </label>}
           </div>
           <p className={css.note} id={`${id}-zone`}>{t('boardScheduleZone', { zone: timeZone })}</p>
           {kind === 'drain' && <p className={css.note}>{t('boardScheduleDrainHelp')}</p>}

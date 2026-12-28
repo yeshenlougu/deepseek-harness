@@ -32,12 +32,11 @@ export const maxPipelineConcurrency = 50
 
 /** Validate the profile's capacity allocation without worktree isolation.
  * @param value - Limits to validate.
- * @returns Whether each limit is in range, development and rework are fixed, and the role limits fit the global limit.
+ * @returns Whether each limit is in range and the role limits fit the global limit.
  */
 export function isValidPipelineConcurrency(value: PipelineConcurrency): boolean {
   const roleLimits = [value.analysis, value.design, value.development, value.rework, value.audit]
-  return value.development === 1 && value.rework === 1
-    && [value.global, ...roleLimits].every(limit => Number.isInteger(limit) && limit >= 1 && limit <= maxPipelineConcurrency)
+  return [value.global, ...roleLimits].every(limit => Number.isInteger(limit) && limit >= 1 && limit <= maxPipelineConcurrency)
     && roleLimits.reduce((sum, limit) => sum + limit, 0) <= value.global
 }
 

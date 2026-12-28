@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { executeRole } from '../src/execute.ts'
 import RequirementsPipeline from '../src/index.ts'
-import { addScheduleRule, applyDueSchedules } from '../src/schedule.ts'
+import { addScheduleRule, applyDueSchedules, skipMissedSchedules } from '../src/schedule.ts'
 import { stateSchema } from '../src/storage.ts'
 import type { PipelineScheduleRequest, PipelineState, RepositoryId, Requirement, RequirementId, RunId } from '../src/types.ts'
 import { initialWorkflowDiagram } from '../src/workflow-diagram.ts'
@@ -362,4 +362,73 @@ it('stops dispatch if committing the due action fails', async () => {
   expect(executeRole).not.toHaveBeenCalled()
   expect(pool.media.get(unitName)?.global).toEqual(before)
   expect(error).toHaveBeenCalledWith('requirements-pipeline: storage commit failed', expect.any(Error))
+})
+
+it('recovers overnight windows before dispatch, including overlapping periods and an equal-time drain', () => {
+  const state = initialState()
+  const item = queueInitial(state)
+  const period = { ...daily, action: 'window', time: '22:00', endTime: '06:00' } as const
+  const evening = Date.parse('2026-12-04T21:00:00Z')
+  addScheduleRule(state, period, evening)
+  expect(nextAutomatic(state)).toBeUndefined()
+  expect(skipMissedSchedules(state, Date.parse('2026-12-05T03:00:00Z'))).toBe(true)
+  expect(nextAutomatic(state)).toBe(item)
+  addScheduleRule(state, { ...period, time: '04:00', endTime: '08:00' }, Date.parse('2026-12-05T03:00:00Z'))
+  applyDueSchedules(state, Date.parse('2026-12-05T06:00:00Z'))
+  expect(nextAutomatic(state)).toBe(item)
+  expect(stateSchema.parse(state)).toEqual(state)
+  skipMissedSchedules(state, Date.parse('2026-12-05T09:00:00Z'))
+  expect(nextAutomatic(state)).toBeUndefined()
+  addScheduleRule(state, { ...daily, action: 'drain', time: '22:00' }, Date.parse('2026-12-05T09:00:00Z'))
+  applyDueSchedules(state, Date.parse('2026-12-05T22:00:00Z'))
+  expect(nextAutomatic(state)).toBeUndefined()
+})
+
+it('rejects nonexistent one-time window endpoints and skips an incomplete daily window across DST', () => {
+  const state = initialState()
+  const now = Date.parse('2026-03-07T19:00:00Z')
+  const period = { ...daily, action: 'window', time: '01:30', endTime: '02:30', timeZone: 'America/New_York' } as const
+  expect(() => { addScheduleRule(state, { ...period, frequency: 'once', date: '2026-03-08' }, now) }).toThrow('exists')
+  expect(() => { addScheduleRule(state, { ...period, time: '02:30' }, now) }).toThrow('different')
+  addScheduleRule(state, period, now)
+  expect(state.schedules?.[0]?.nextAt).toBe(Date.parse('2026-03-09T05:30:00Z'))
+})
+
+it('holds first analysis for the board, profile pause, registration and per-item exclusions', () => {
+  const state = initialState()
+  const item = queueInitial(state)
+  expect(nextAutomatic(state)).toBeUndefined()
+  state.stageAutomation = ['analysis']
+  state.paused = true
+  expect(nextAutomatic(state)).toBeUndefined()
+  state.paused = false
+  item.registered = true
+  expect(nextAutomatic(state)).toBeUndefined()
+  delete item.registered
+  item.autoExcluded = true
+  expect(nextAutomatic(state)).toBeUndefined()
+  item.autoExcluded = false
+  expect(nextAutomatic(state)).toBe(item)
+})
+
+it('previews duplicate rows, commits valid registrations once and rechecks the board revision', async () => {
+  const state = initialState()
+  state.defaults = { analysis: false, design: 'interactive', audit: true }
+  const { service } = await mount(await poolWithState(state))
+  const requests = ['First', ' FIRST ', ' ', 'Last'].map(title => ({
+    title, repo: null, relatedRepos: [], tasks: [], description: '', priority: 'normal' as const,
+  }))
+  const preview = await service.previewCreation(requests)
+  expect(preview.rows.map(row => row.status)).toEqual(['ready', 'duplicate', 'invalid', 'ready'])
+  expect((await service.snapshot()).requirements).toEqual([])
+  const rows = await service.importRequirements(requests, preview.revision)
+  expect(rows.map(row => row.status)).toEqual(['created', 'duplicate', 'invalid', 'created'])
+  expect((await service.board()).requirements).toMatchObject([
+    { stage: 'design', registered: true, waiting: 'manual' }, { stage: 'design', registered: true, waiting: 'manual' },
+  ])
+  await expect(service.importRequirements(requests, preview.revision)).rejects.toMatchObject({ details: { reason: 'documentChanged' } })
+  await service.pauseAutomation(true)
+  await service.startRegistered(rows[0]!.id!)
+  expect((await service.board()).requirements[0]?.waiting).toBe('paused')
+  expect(executeRole).not.toHaveBeenCalled()
 })

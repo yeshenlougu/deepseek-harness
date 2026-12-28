@@ -74,6 +74,8 @@ function register(ctx: Context): void {
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: id, locale: NS,
     inject: () => ({ refresh, onExit: () => { ctx.layout.selectPanel(null) }, commands: {
+      pauseAutomation: api.pauseAutomation, startRegistered: api.startRegistered,
+      previewCreation: api.previewCreation, importRequirements: api.importRequirements,
       createMilestone: api.createMilestone, setRepositories: api.setRepositories,
       createWithAnalysis: api.createWithAnalysis, previewAnalysis: api.previewAnalysis, removeRequirement: api.removeRequirement,
       setDefaults: api.setDefaults, setConcurrency: api.setConcurrency, setWorkflowDiagram: api.setWorkflowDiagram,

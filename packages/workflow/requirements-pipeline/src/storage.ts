@@ -78,7 +78,7 @@ const documentList = z.array(z.object({
 /** Durable version-one workflow records. */
 export const stateSchema: z.ZodType<PipelineState> = z.object({
   version: z.literal(1), revision: z.int().nonnegative(),
-  stageAutomation: enabledMilestones.optional(),
+  paused: z.boolean().optional(), stageAutomation: enabledMilestones.optional(),
   drainedStages: enabledMilestones.max(automaticMilestones.length).refine(stages => new Set(stages).size === stages.length).optional(),
   schedules: schedulesSchema.optional(),
   defaults: defaultsSchema.optional(), concurrency: concurrencySchema.optional(), workflowDiagram: workflowDiagramSchema.optional(),
@@ -89,7 +89,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     tasks: z.array(criterion), stage,
     transitions: z.array(z.object({ stage, visit: version, actor: active.or(z.literal('owner')).optional(),
       rollback: z.literal(true).optional(), reason: z.string().max(4_000).optional() })).optional(),
-    manualResume: z.literal(true).optional(),
+    registered: z.literal(true).optional(), manualResume: z.literal(true).optional(),
     visit: version, block: z.string(), feedback: z.string(), automaticMilestones: enabledMilestones.optional(),
   }).refine(({ repo, relatedRepos }) => !relatedRepos?.length || (repo !== null
     && !relatedRepos.includes(repo) && new Set(relatedRepos).size === relatedRepos.length), {

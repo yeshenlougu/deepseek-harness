@@ -27,7 +27,7 @@ const zone = z.string().max(100).regex(/^[a-z][a-z\d_+./-]*$/iu).transform((valu
 })
 
 const scheduleFields = z.object({
-  stage: z.enum(automaticMilestones), action: z.enum(['start', 'drain']), frequency: z.enum(['daily', 'once']),
+  stage: z.enum(automaticMilestones), action: z.enum(['start', 'drain', 'window']), endTime: localTime.optional(), frequency: z.enum(['daily', 'once']),
   time: localTime, date: z.iso.date().optional(), timeZone: zone,
 })
 
@@ -59,9 +59,46 @@ function nextDaily(rule: PipelineScheduleRequest, after: number): number {
   throw new RangeError('No daily pipeline occurrence could be resolved in this time zone.')
 }
 
+function windowTimes(rule: PipelineScheduleRequest, date: Temporal.PlainDate): { start: number; end: number } | undefined {
+  if (!rule.endTime || rule.endTime === rule.time) return undefined
+  const next = rule.endTime < rule.time ? date.add({ days: 1 }) : date
+  const start = resolveLocal(date, rule.time, rule.timeZone)
+  const end = resolveLocal(next, rule.endTime, rule.timeZone)
+  if (start === undefined || end === undefined || start >= end) return undefined
+  return { start, end }
+}
+
+function periods(rule: PipelineScheduleRequest, now: number) {
+  const today = localDate(now, rule.timeZone)
+  const dates = rule.frequency === 'once' ? (rule.date ? [Temporal.PlainDate.from(rule.date)] : [])
+    : [-1, 0, 1, 2, 3].map(days => today.add({ days }))
+  return dates.flatMap(day => windowTimes(rule, day) ?? [])
+}
+
+function nextWindow(rule: PipelineScheduleRequest, now: number): number | undefined {
+  return periods(rule, now).flatMap(value => [value.start, value.end]).find(at => at > now)
+}
+
+function applyWindow(state: PipelineState, stage: AutomaticMilestone, now: number): void {
+  const windows = state.schedules?.filter(rule => rule.stage === stage && rule.action === 'window') ?? []
+  const active = windows.some(rule => periods(rule, now).some(value => value.start <= now && now < value.end))
+  if (active) startAutomaticStage(state, stage)
+  else drainStage(state, stage)
+}
+
+function drainStage(state: PipelineState, stage: AutomaticMilestone): void {
+  state.drainedStages = automaticMilestones.filter(value => value === stage || state.drainedStages?.includes(value))
+}
+
 const MAX_SCHEDULE_EPOCH = Date.parse('9999-12-31T23:59:59.999Z')
 
 function validSavedOccurrence(rule: PipelineScheduleRule): boolean {
+  if (rule.action === 'window') {
+    if (!rule.endTime || rule.time === rule.endTime || (rule.frequency === 'once') !== (rule.date !== undefined)) return false
+    if (rule.nextAt === null) return rule.status === 'missed' && rule.frequency === 'once' && periods(rule, 0).length === 1
+    return !rule.status && periods(rule, rule.nextAt).some(value => value.start === rule.nextAt || value.end === rule.nextAt)
+  }
+  if (rule.endTime !== undefined) return false
   if (rule.frequency === 'once') {
     const target = onceAt(rule)
     return target !== undefined && (rule.status === 'missed' ? rule.nextAt === null : rule.nextAt === target)
@@ -81,7 +118,7 @@ const storedSchedule = scheduleFields.extend({
 
 function ruleKey(rule: PipelineScheduleRule): string {
   const occurrence = rule.frequency === 'daily' ? `${rule.timeZone}:${rule.time}` : onceAt(rule)
-  return `${rule.stage}:${rule.action}:${rule.frequency}:${occurrence}`
+  return `${rule.stage}:${rule.action}:${rule.frequency}:${occurrence}:${rule.endTime ?? ''}`
 }
 
 /** Validated, bounded saved rules with unique IDs and occurrences. */
@@ -102,7 +139,11 @@ export function addScheduleRule(state: PipelineState, request: PipelineScheduleR
   requireCondition(parsed.success, 'invalid', 'Select an automatic stage, valid time and named time zone.')
   const rule = withOptionalDate(parsed.data)
   requireCondition(rule.frequency !== 'daily' || rule.date === undefined, 'invalid', 'Remove the date from the daily rule.')
-  const nextAt = rule.frequency === 'daily' ? nextDaily(rule, now) : onceAt(rule)
+  requireCondition((rule.action === 'window') === (rule.endTime !== undefined) && rule.time !== rule.endTime,
+    'invalid', 'Choose different start and end times for a window.')
+  let nextAt: number | undefined
+  if (rule.action === 'window') nextAt = nextWindow(rule, now)
+  else nextAt = rule.frequency === 'daily' ? nextDaily(rule, now) : onceAt(rule)
   requireCondition(nextAt !== undefined && nextAt > now, 'invalid', 'Select a future date and time that exists in the selected time zone.')
   requireCondition(rule.frequency === 'daily' || nextAt - now <= MAX_ONCE_LEAD_MS, 'invalid', 'Schedule a one-time action within the next 366 days.')
   const rules = state.schedules ?? []
@@ -111,6 +152,7 @@ export function addScheduleRule(state: PipelineState, request: PipelineScheduleR
   const key = ruleKey(entry)
   requireCondition(!rules.some(existing => ruleKey(existing) === key), 'invalid', 'This stage already has the same scheduling rule.')
   state.schedules = [...rules, entry]
+  if (rule.action === 'window') applyWindow(state, rule.stage, now)
 }
 
 /** Remove a saved rule without changing the current stage setting.
@@ -122,7 +164,9 @@ export function removeScheduleRule(state: PipelineState, id: string): void {
   const rules = state.schedules ?? []
   const next = rules.filter(rule => rule.id !== id)
   requireCondition(next.length !== rules.length, 'missing', 'The scheduling rule could not be found.')
+  const removed = rules.find(rule => rule.id === id)
   state.schedules = next
+  if (removed?.action === 'window') applyWindow(state, removed.stage, Date.now())
 }
 
 /** Enable a stage and resume automatic reservations if it has been drained.
@@ -143,7 +187,11 @@ export function skipMissedSchedules(state: PipelineState, now: number): boolean 
   let changed = false
   for (const rule of state.schedules ?? []) {
     if (rule.nextAt === null || rule.nextAt > now) continue
-    if (rule.frequency === 'daily') rule.nextAt = nextDaily(rule, now)
+    if (rule.action === 'window') {
+      applyWindow(state, rule.stage, now)
+      rule.nextAt = nextWindow(rule, now) ?? null
+      if (rule.nextAt === null) rule.status = 'missed'
+    } else if (rule.frequency === 'daily') rule.nextAt = nextDaily(rule, now)
     else {
       rule.nextAt = null
       rule.status = 'missed'
@@ -164,8 +212,15 @@ export function applyDueSchedules(state: PipelineState, now: number): boolean {
   due.sort((a, b) => a.at - b.at || Number(a.rule.action === 'drain') - Number(b.rule.action === 'drain'))
   const consumed = new Set<string>()
   for (const { rule } of due) {
+    if (rule.action === 'window') {
+      applyWindow(state, rule.stage, now)
+      const next = nextWindow(rule, now)
+      if (next === undefined) consumed.add(rule.id)
+      else rule.nextAt = next
+      continue
+    }
     if (rule.action === 'start') startAutomaticStage(state, rule.stage)
-    else state.drainedStages = automaticMilestones.filter(stage => stage === rule.stage || state.drainedStages?.includes(stage))
+    else drainStage(state, rule.stage)
     if (rule.frequency === 'daily') rule.nextAt = nextDaily(rule, now)
     else consumed.add(rule.id)
   }

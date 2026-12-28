@@ -34,6 +34,7 @@ function initialState(): PipelineState {
 function fixture(overrides: Partial<Commands> = {}): Commands {
   return {
     createMilestone: unexpected, createWithAnalysis: unexpected, setRepositories: unexpected, addCriterion: unexpected,
+    pauseAutomation: unexpected, startRegistered: unexpected, previewCreation: unexpected, importRequirements: unexpected,
     block: unexpected, review: unexpected, setDefaults: unexpected, setConcurrency: unexpected,
     setWorkflowDiagram: unexpected,
     saveTemplate: unexpected, bindRole: unexpected, invoke: unexpected, setStageAutomatic: unexpected,

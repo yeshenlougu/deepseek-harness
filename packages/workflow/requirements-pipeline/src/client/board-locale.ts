@@ -1,5 +1,12 @@
 /** Chinese labels for the board and its requirement dialogs. */
 export const boardZh = {
+  boardWindow: '运行时段', boardWindowEnd: '结束时间', boardZoneName: '时区', boardWindowHelp: '结束时间早于开始时间时，次日排空。',
+  boardPause: '暂停全部自动执行', boardResume: '恢复自动执行', boardStartRegistered: '加入调度队列',
+  boardWaitPaused: '全局自动执行已暂停', boardWaitBoard: '阶段自动执行已关闭', boardWaitDrained: '阶段已排空',
+  boardWaitCapacity: '等待可用并发名额', boardWaitNode: '节点需要手动启动', boardWaitManual: '等待手动启动',
+  boardImportPreview: '预览导入', boardImportSchedule: '导入后按看板规则启动', boardImportDuplicate: '标题重复',
+  boardImportInvalid: '输入无效', boardImportReady: '可导入', boardImportCreated: '已导入', boardEditImport: '返回编辑',
+  boardRegisterOnly: '仅登记，稍后手动启动',
   reviewResult: '复核结果', reviewVerdict: '结论', reviewPass: '通过', reviewFail: '未通过', reviewInfo: '需要补充', reviewUnknown: '未核实',
   reviewRequestInfo: '要求补充', reviewWaive: '记录豁免并推进', reviewException: '此结论无法直接通过。如要豁免，请先记录依据。',
   reviewReason: '复核说明（退回、要求补充或豁免时必填）', reviewStale: '复核内容已变更，请关闭后重新打开。', reviewTests: '测试证据',
@@ -42,7 +49,7 @@ export const boardZh = {
   boardImport: '导入需求', boardImportSubmit: '导入', boardImportTitles: '需求标题（每行一条）',
   boardImportValidate: '请填写 1 至 {limit} 条需求标题，每条不超过 200 个字符',
   boardImportStop: '已导入 {count} 条；在「{title}」处停止，请核对看板后再导入剩余需求',
-  boardImportHelp: '导入的需求不会绑定仓库或创建验收标准',
+  boardImportHelp: '默认仅登记，使用当前流程设置。重复标题和无效行会跳过。',
   boardPartialFailure: '操作在「{title}」处停止：{error}', boardBatchUnavailable: '所选需求没有可更改的自动运行设置',
   boardMarkdownImport: '导入 Markdown', boardMarkdownFailed: '无法读取 Markdown，已保留原描述',
   boardMarkdownTooLong: '说明不能超过 16,000 个字符，已保留原描述', boardImageAttachment: '添加图片',
@@ -82,6 +89,13 @@ export const boardZh = {
 
 /** English labels for the same board controls and states as the Chinese dictionary. */
 export const boardEn: Record<keyof typeof boardZh, string> = {
+  boardWindow: 'Run window', boardWindowEnd: 'End time', boardZoneName: 'Time zone', boardWindowHelp: 'An earlier end time drains on the next day.',
+  boardPause: 'Pause all automation', boardResume: 'Resume automation', boardStartRegistered: 'Add to queue',
+  boardWaitPaused: 'Automation paused', boardWaitBoard: 'Stage automation is off', boardWaitDrained: 'Stage drained',
+  boardWaitCapacity: 'Waiting for capacity', boardWaitNode: 'Manual node', boardWaitManual: 'Waiting for manual start',
+  boardImportPreview: 'Preview import', boardImportSchedule: 'Queue work under board rules after import', boardImportDuplicate: 'Duplicate title',
+  boardImportInvalid: 'Invalid input', boardImportReady: 'Ready to import', boardImportCreated: 'Imported', boardEditImport: 'Edit rows',
+  boardRegisterOnly: 'Register only and start later',
   reviewResult: 'Review result', reviewVerdict: 'Verdict', reviewPass: 'Passed', reviewFail: 'Failed', reviewInfo: 'Needs information', reviewUnknown: 'Unverified',
   reviewRequestInfo: 'Request information', reviewWaive: 'Record exception and advance', reviewException: 'This result cannot be approved. Explain any exception before advancing.',
   reviewReason: 'Review notes (required for returns, information requests and exceptions)', reviewStale: 'The review changed. Close it and reopen the latest result.',
@@ -125,7 +139,7 @@ export const boardEn: Record<keyof typeof boardZh, string> = {
   boardImport: 'Import requirements', boardImportSubmit: 'Import', boardImportTitles: 'Requirement titles (one per line)',
   boardImportValidate: 'Enter 1 to {limit} requirement titles, up to 200 characters each.',
   boardImportStop: 'Imported {count}. Stopped at “{title}”. Check the board before importing the remaining requirements.',
-  boardImportHelp: 'Imported requirements have no associated repository or acceptance criteria.',
+  boardImportHelp: 'Registration uses current defaults. Duplicate titles and invalid rows are skipped.',
   boardPartialFailure: 'Stopped at “{title}”: {error}', boardBatchUnavailable: 'No automatic-run settings to change for the selected requirements',
   boardMarkdownImport: 'Import Markdown', boardMarkdownFailed: 'Could not read the Markdown file. The description was kept.',
   boardMarkdownTooLong: 'The description cannot exceed 16,000 characters. The description was kept.', boardImageAttachment: 'Add images',

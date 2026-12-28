@@ -7,7 +7,7 @@ import { starterRolePrompts } from './starter-role-prompts.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from './workflow-diagram.ts'
 import { discussionStage, holdsCheckout, openDiscussion } from './discussions.ts'
 import { documentsForStage } from './workflow-documents.ts'
-import type { ActiveStage, ApprovalDecision, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, ReviewId, ReviewRequest, Run, RunId, Stage, Trigger } from './types.ts'
+import type { ActiveStage, ApprovalDecision, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, ReviewId, ReviewRequest, Run, RunId, Stage, Trigger, WaitingReason } from './types.ts'
 
 const priorityRank: Record<Priority, number> = { low: 0, normal: 1, high: 2, urgent: 3 }
 
@@ -88,7 +88,7 @@ export function editable(state: PipelineState, id: RequirementId): Requirement {
  * @returns Whether the node and board enable the stage and the requirement is not excluded.
  */
 export function automaticEnabled(state: PipelineState, item: Requirement): boolean {
-  return !item.manualResume && item.autoExcluded !== true && (item.stage !== 'audit' || item.flow?.audit !== false)
+  return !state.paused && !item.registered && !item.manualResume && item.autoExcluded !== true && (item.stage !== 'audit' || item.flow?.audit !== false)
     && allowsStageAutomation(state.workflowDiagram, item.stage)
     && state.stageAutomation?.some(stage => stage === item.stage) === true
 }
@@ -124,7 +124,7 @@ export function hasCapacity(state: PipelineState, stage: Stage): boolean {
   if (active.length >= limits.global) return false
   if (stage === 'acceptance' || stage === 'done') return true
   if (stage === 'development' || stage === 'rework') {
-    return !active.some(run => run.stage === 'development' || run.stage === 'rework')
+    return active.filter(run => run.stage === stage).length < limits[stage]
   }
   return active.filter(run => run.stage === stage).length < limits[stage]
 }
@@ -163,25 +163,82 @@ export function queueInitialAnalysisRetry(state: PipelineState, item: Requiremen
   analysis.retryOf = retryOf
 }
 
-/** Find the highest-priority requirement eligible to claim an automatic invocation.
+interface DispatchIndex {
+  active: Run[]
+  occupied: Set<RepositoryId>
+  latest: Map<RequirementId, Run>
+  running: Set<RequirementId>
+}
+
+function dispatchIndex(state: PipelineState): DispatchIndex {
+  const active: Run[] = []
+  const occupied = new Set<RepositoryId>()
+  const latest = new Map<RequirementId, Run>()
+  const running = new Set<RequirementId>()
+  for (const run of state.runs) {
+    latest.set(run.item, run)
+    if (!holdsCheckout(run)) continue
+    active.push(run)
+    running.add(run.item)
+    if (run.repo) occupied.add(run.repo)
+    for (const id of run.repositories ?? []) occupied.add(id)
+  }
+  const paths = new Set(state.repositories.filter(repo => occupied.has(repo.id)).map(repo => checkoutKey(repo.path)))
+  for (const repo of state.repositories) if (paths.has(checkoutKey(repo.path))) occupied.add(repo.id)
+  return { active, occupied, latest, running }
+}
+
+function reasonFor(state: PipelineState, item: Requirement, index: DispatchIndex): WaitingReason {
+  if (index.running.has(item.id)) return 'active'
+  if (item.block) return 'blocked'
+  const latest = index.latest.get(item.id)
+  const initial = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
+  if (latest?.visit === item.visit && !initial?.retryOf) {
+    if (openDiscussion(latest)) return 'discussion'
+    if (latest.status !== 'success') return 'failed'
+    if (item.stage === 'done') return 'complete'
+    return latest.reviewId ? 'review' : 'manual'
+  }
+  if (!automaticTrigger(state, item.stage)) return item.stage === 'done' ? 'complete' : 'node'
+  if (!initial?.retryOf) {
+    if (item.registered || item.manualResume) return 'manual'
+    if (state.paused) return 'paused'
+    if (item.autoExcluded) return 'excluded'
+    if (state.drainedStages?.includes(item.stage)) return 'drained'
+    if (!state.stageAutomation?.includes(item.stage)) return 'board'
+    if (!automaticEnabled(state, item)) return 'node'
+  }
+  if (!initial && item.repo === null) return 'repository'
+  if (!initial && !item.tasks.length) return 'criteria'
+  if (associatedRepositories(item).some(id => index.occupied.has(id))) return 'checkout'
+  const limits = state.concurrency ?? defaultPipelineConcurrency
+  if (index.active.length >= limits.global) return 'capacity'
+  if (item.stage !== 'acceptance' && item.stage !== 'done'
+    && index.active.filter(run => run.stage === item.stage).length >= limits[item.stage]) return 'capacity'
+  return 'ready'
+}
+
+/** Project the same eligibility used by automatic dispatch without persisting derived explanations.
+ * @param state - Committed profile.
+ * @returns A board snapshot with current waiting reasons.
+ */
+export function boardState(state: PipelineState): PipelineState {
+  const index = dispatchIndex(state)
+  return { ...state, requirements: state.requirements.map(item => ({ ...item, waiting: reasonFor(state, item, index) })) }
+}
+
+/** Find the highest-priority eligible requirement using one pass over the invocation history.
  * @param state - Current committed workflow snapshot.
  * @param eligible - Whether the Host can reserve a new invocation right now.
  * @returns Next eligible requirement, or undefined when every milestone waits.
  */
 export function nextAutomatic(state: PipelineState, eligible: (item: Requirement) => boolean = () => true): Requirement | undefined {
+  const index = dispatchIndex(state)
   let selected: Requirement | undefined
   let selectedRank = -1
   for (const item of state.requirements) {
-    if (item.block || !eligible(item) || !hasCapacity(state, item.stage)) continue
     const rank = priorityRank[item.priority ?? 'normal']
-    if (rank <= selectedRank || state.runs.some(run => run.item === item.id && holdsCheckout(run))) continue
-    const initial = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
-    if (initial && !initial.retryOf && !allowsAutomaticInitialAnalysis(state, item)) continue
-    const earlier = initial?.retryOf ? retryTarget(state, item, 'run', initial.retryOf) : undefined
-    if (!initial && (item.repo === null || state.drainedStages?.includes(item.stage) || !automaticEnabled(state, item) || !item.tasks.length
-      || state.runs.some(run => run.item === item.id && run.visit === item.visit))) continue
-    if (automaticTrigger(state, item.stage) === undefined) continue
-    if (reservedRepositories(item, earlier).some(id => repositoryBusy(state, id))) continue
+    if (rank <= selectedRank || !eligible(item) || reasonFor(state, item, index) !== 'ready') continue
     selected = item
     selectedRank = rank
   }
@@ -356,6 +413,7 @@ export function reserve(
     delete queued.retryOf
   }
   delete item.manualResume
+  delete item.registered
   state.runs.push(run)
   return { run, prompt: version.prompt }
 }

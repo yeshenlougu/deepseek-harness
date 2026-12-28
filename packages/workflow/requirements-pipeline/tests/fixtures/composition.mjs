@@ -180,7 +180,7 @@ try {
     const initial = (await iterator.next()).value
     assert.equal(initial.revision, beforeCreate.revision + 1)
     assert.deepEqual(initial.requirements, [{
-      id, title: 'Prepared requirement', description: 'Keep the checkout intact.', repo,
+      id, title: 'Prepared requirement', description: 'Keep the checkout intact.', repo, flow: beforeCreate.defaults, waiting: 'board',
       tasks: [{ title: 'Verify checkout', criteria: 'Local changes remain untouched.' }],
       automaticMilestones: [], stage: 'analysis', visit: 1, block: '', feedback: '',
       transitions: [{ stage: 'analysis', visit: 1, actor: 'owner' }],
@@ -481,6 +481,7 @@ try {
       { code: 'requirementsPipeline/refused', details: { reason: 'documentChanged' } })
     await rpc('endDiscussion', { sessionId: bound })
     await rpc('setDefaults', { defaults: { ...defaults, analysis: true } })
+    await setAutomatic('analysis', true)
     const firstAnalysis = await rpc('createWithAnalysis', { request: {
       ...analysisForm, title: 'Automatically analyze a repository-free requirement',
     } })
@@ -494,6 +495,7 @@ try {
     assert.equal(completed.record.sessionId, analyzed.analysis.sessionId)
     assert.equal(completed.record.repo, null)
 
+    await setAutomatic('analysis', false)
     const beforeGitRecovery = git('status', '--porcelain=v1')
     const completedPlan = await rpc('previewRollback', { id })
     assert.equal(completedPlan.to, 'acceptance')
