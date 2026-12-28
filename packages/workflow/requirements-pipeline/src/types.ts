@@ -142,6 +142,8 @@ export interface CreateWithAnalysisRequest {
   directoryName?: string
   /** Imports default to registration. Manual creation defaults to queueing according to board policy. */
   registerOnly?: boolean | undefined
+  /** Pin an enabled published workflow. Omission selects the profile default. */
+  workflow?: WorkflowReference | undefined
 }
 /** Result of validating or registering a single import row. */
 export interface CreationRow {
@@ -171,6 +173,8 @@ export interface Requirement {
   priority?: Priority
   /** Whether to skip automatic starts and advancement. Absent is false. */
   autoExcluded?: boolean
+  /** Version and execution history fixed when the requirement is registered. */
+  workflow?: WorkflowInstance | undefined
   /** Registration without execution. Explicit start releases the hold. */
   registered?: true | undefined
   /** Derived on the Host for board readers only. */
@@ -211,6 +215,8 @@ export interface Run extends Binding {
   outcome: string
   result: string
   retryOf: RunId | null
+  /** Exact node of the pinned workflow. Absent for pre-versioning invocations. */
+  nodeId?: string | undefined
   /** The follow-up turn holds the same repositories until all child work settles. */
   turnActive?: true | undefined
   turnIssue?: 'busy' | 'changed' | 'interrupted' | undefined
@@ -277,8 +283,11 @@ export interface PipelineScheduleRule extends PipelineScheduleRequest {
 }
 /** Profile-owned workflow snapshot. */
 export interface PipelineState {
-  version: 1
+  version: 1 | 2
   revision: number
+  workflows?: WorkflowTemplate[] | undefined
+  defaultWorkflow?: WorkflowReference | undefined
+  migration?: { at: number; backup: string } | undefined
   /** Pause all automatic reservations, including scheduled starts. */
   paused?: boolean | undefined
   /** Stages enabled for every non-excluded requirement. Absent means all lane switches are off. */
@@ -300,4 +309,106 @@ export interface PipelineState {
   closedSessions?: string[]
   roles: Record<ActiveStage, Role>
   templates: Template[]
+}
+
+/** Profile-scoped identity of a workflow template. */
+export type WorkflowId = Branded<'PipelineWorkflowId'>
+/** A published version pinned for an entire requirement. */
+export interface WorkflowReference { template: WorkflowId; version: number }
+/** Declarative predicates evaluated against the requirement at the route. */
+export type RouteCondition = 'has-repository' | 'has-related' | 'has-criteria' | 'high-priority'
+/** Delivery checks the Host must verify in addition to the submitted verdict. */
+export type EvidenceKind = 'tests' | 'commit' | 'pull-request' | 'checks'
+/** Editor and execution fields for one bounded workflow node. */
+export interface WorkflowNode {
+  id: string
+  name: string
+  kind: 'start' | 'end' | 'agent' | 'discussion' | 'human' | 'condition' | 'split' | 'join'
+  stage?: ActiveStage | undefined
+  role?: string | undefined
+  workspace?: 'none' | 'primary' | 'all' | 'related' | undefined
+  relatedIndex?: number | undefined
+  automatic?: boolean | undefined
+  approval?: 'manual' | 'automatic' | undefined
+  autoRework?: boolean | undefined
+  reworkLimit?: number | undefined
+  evidence?: EvidenceKind[] | undefined
+  documents?: string[] | undefined
+  condition?: RouteCondition | undefined
+  /** The matching join for a split or the matching split for a join. */
+  pair?: string | undefined
+}
+/** Edges are local to a version. Only explicit return edges may revisit work. */
+export interface WorkflowRoute { source: string; target: string; port: 'pass' | 'return' | 'yes' | 'no' | 'branch' }
+/** Serializable execution graph. Code delivery always includes audit and acceptance. */
+export interface WorkflowDefinition { purpose: 'code' | 'research'; nodes: WorkflowNode[]; routes: WorkflowRoute[] }
+/** Frozen execution graph. */
+export interface WorkflowVersion { version: number; publishedAt: number; definition: WorkflowDefinition }
+/** Owner-editable draft and immutable published history. */
+export interface WorkflowTemplate {
+  id: WorkflowId
+  name: string
+  disabled: boolean
+  versions: WorkflowVersion[]
+  draft?: WorkflowDefinition | undefined
+  revision: number
+}
+/** One live or completed workflow step. Parents record actual dependencies across joins. */
+export interface NodeInstance {
+  nodeId: string
+  visit: number
+  status: 'active' | 'approved' | 'returned' | 'invalidated'
+  parents: number[]
+  path: { group: number; branch: number }[]
+  actor?: 'automatic' | 'owner' | undefined
+  reason?: string | undefined
+  at?: number | undefined
+  runId?: RunId | undefined
+}
+/** One split activation, with the branch arrivals required by its paired join. */
+export interface BranchInstance {
+  id: number
+  split: string
+  join: string
+  expected: number
+  arrivals: { branch: number; parents: number[] }[]
+  closed: boolean
+}
+/** Durable workflow cursor and dependency history for one requirement. */
+export interface WorkflowInstance extends WorkflowReference {
+  nodes: NodeInstance[]
+  groups: BranchInstance[]
+  reworks: { nodeId: string; count: number }[]
+  lastVisit: number
+}
+/** First invalid node or routing invariant found in an editor draft. */
+export interface WorkflowIssue {
+  reason: 'identity' | 'endpoints' | 'binding' | 'workspace' | 'document' | 'routing' | 'cycle' | 'unreachable' | 'pair' | 'delivery' | 'rework'
+  nodeId: string
+}
+/** Safe simulation inputs with no Agent, file or Git operations. */
+export interface SimulationInput {
+  repository: boolean
+  related: boolean
+  criteria: boolean
+  priority: Priority
+  fail: string[]
+}
+/** Ordered activation trace and whether simulation reached the configured end. */
+export interface SimulationResult { steps: string[]; completed: boolean; issue?: WorkflowIssue | undefined }
+/** Requested template revision, with optimistic concurrency on the editor draft. */
+export interface WorkflowEdit {
+  template: WorkflowId | null
+  name: string
+  revision: number
+  definition: WorkflowDefinition
+  publish: boolean
+}
+/** Explicit mapping of the active node to a compatible published workflow. */
+export interface WorkflowMigration {
+  id: RequirementId
+  visit: number
+  target: WorkflowReference
+  nodeId: string
+  reason: string
 }

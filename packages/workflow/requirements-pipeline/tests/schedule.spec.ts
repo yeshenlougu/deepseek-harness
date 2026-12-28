@@ -78,7 +78,7 @@ function queueInitial(state: PipelineState): Requirement {
 async function poolWithState(state: PipelineState): Promise<MemoryMediaPool> {
   const pool = new MemoryMediaPool()
   const backend = new MemoryStorageBackend(pool)
-  const unit = await backend.kv.open({ name: unitName, version: 1, tables: [], hasGlobal: true })
+  const unit = await backend.kv.open({ name: unitName, version: state.version, tables: [], hasGlobal: true })
   await unit.setGlobal(state)
   await unit.close()
   await backend.close()
@@ -430,5 +430,40 @@ it('previews duplicate rows, commits valid registrations once and rechecks the b
   await service.pauseAutomation(true)
   await service.startRegistered(rows[0]!.id!)
   expect((await service.board()).requirements[0]?.waiting).toBe('paused')
+  expect(executeRole).not.toHaveBeenCalled()
+})
+
+it('preserves the untouched first-generation profile before migration without triggering queued work', async () => {
+  const legacy = initialState()
+  legacy.version = 1
+  delete legacy.workflows
+  delete legacy.defaultWorkflow
+  const item = queueInitial(legacy)
+  legacy.stageAutomation = ['analysis']
+  const pool = await poolWithState(legacy)
+  const { service, close } = await mount(pool)
+  await vi.advanceTimersByTimeAsync(0)
+  const migrated = await service.snapshot()
+  expect(migrated.version).toBe(2)
+  expect(migrated.requirements[0]).toMatchObject({ id: item.id, manualResume: true, workflow: { template: 'standard', version: 1 } })
+  expect(pool.media.get('requirements_pipeline_v1_backup')?.global).toEqual(legacy)
+  expect(pool.versions.get(unitName)).toBe(2)
+  expect(executeRole).not.toHaveBeenCalled()
+  await close()
+  const reopened = await mount(pool)
+  expect(await reopened.service.snapshot()).toEqual(migrated)
+})
+
+it('leaves version one intact when its backup cannot be written', async () => {
+  const legacy = initialState()
+  legacy.version = 1
+  delete legacy.workflows
+  delete legacy.defaultWorkflow
+  const pool = await poolWithState(legacy)
+  pool.failNextWrites = 1
+  const { service } = await mount(pool)
+  await expect(service.snapshot()).rejects.toMatchObject({ details: { reason: 'storage' } })
+  expect(pool.versions.get(unitName)).toBe(1)
+  expect(pool.media.get(unitName)?.global).toEqual(legacy)
   expect(executeRole).not.toHaveBeenCalled()
 })

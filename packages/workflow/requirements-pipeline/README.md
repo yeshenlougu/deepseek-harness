@@ -50,7 +50,7 @@ To build the archive from the plugin source checkout, run `pnpm run build:artifa
 
 ## Dev Note
 
-The Host owns workflow decisions and commits to profile storage. The Web Client subscribes to committed revisions through the generated Remote API. See the [requirements pipeline API](../../../docs/subsystems/requirements-pipeline.md) and [Client resources](../../../docs/subsystems/client-resources.md) for subscription lifetimes.
+The Host owns workflow decisions and commits to profile storage. Four published starters cover the standard flow, quick fixes, parallel repository work and research. Each requirement pins one immutable version. Publishing a new version or disabling a template preserves every existing reference. A version-one profile is backed up in `requirements_pipeline_v1_backup` before the Host upgrades `requirements_pipeline` and holds existing work for manual resumption. See the [upgrade guide](../../../docs/upgrade-guide/v0.4.0-rc.1/requirements-pipeline/guide.md). The Web Client subscribes to committed revisions through the generated Remote API. See the [requirements pipeline API](../../../docs/subsystems/requirements-pipeline.md) and [Client resources](../../../docs/subsystems/client-resources.md) for subscription lifetimes.
 
 ## Model Experience
 

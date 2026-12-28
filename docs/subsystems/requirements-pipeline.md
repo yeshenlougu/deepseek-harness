@@ -168,6 +168,35 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async startRegistered(id: RequirementId): Promise<void>
 
+/** Save an editable draft or publish a validated immutable workflow version.
+ * @param edit - Draft and the last observed template revision, or null ID to create a template.
+ * @returns The template identity.
+ */
+@Remote async saveWorkflow(edit: WorkflowEdit): Promise<WorkflowId>
+
+/** Disable a template for new requirements while retaining all published versions.
+ * @param id - Template to update.
+ * @param disabled - Whether to remove it from new requirements.
+ */
+@Remote async disableWorkflow(id: WorkflowId, disabled: boolean): Promise<void>
+
+/** Select the published workflow pinned by subsequent creations and imports.
+ * @param reference - Enabled template and version.
+ */
+@Remote async setDefaultWorkflow(reference: WorkflowReference): Promise<void>
+
+/** Simulate a workflow without creating Agents or reserving repositories.
+ * @param definition - Serializable editor draft.
+ * @param input - Routing inputs and negative outcomes.
+ * @returns Ordered node activations or a validation issue.
+ */
+@Remote async simulateWorkflow(definition: WorkflowDefinition, input: SimulationInput): Promise<SimulationResult>
+
+/** Map an idle requirement to a compatible published node and hold for manual resumption.
+ * @param request - Source visit, destination and owner explanation.
+ */
+@Remote async migrateWorkflow(request: WorkflowMigration): Promise<void>
+
 /** Save defaults for newly created requirements.
  * @param defaults - Default analysis, design and audit choices.
  */

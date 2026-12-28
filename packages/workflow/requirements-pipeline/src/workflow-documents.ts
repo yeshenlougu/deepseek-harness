@@ -1,6 +1,7 @@
 /** Resolve node filenames and select committed archive references for the detail view. */
+import { nodeFor, standardWorkflow } from './graph.ts'
 import { activeStagePath, automaticMilestones } from './milestones.ts'
-import type { Requirement, Run, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDocument } from './types.ts'
+import type { PipelineState, Requirement, Run, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDocument } from './types.ts'
 
 /** Maximum length of a saved, editable document. */
 export const workflowDocumentLimit = 64_000
@@ -71,4 +72,20 @@ export function archivedDocuments(
     for (const document of archived) documents.set(document.nodeId, { ...document, stage: run.stage, runId: run.id })
   }
   return [...documents.values()]
+}
+
+/** Resolve the immutable document list for a published visit, retaining legacy archive names.
+ * @param state - Profile containing the workflow and legacy archive overrides.
+ * @param item - Requirement at dispatch.
+ * @returns Each expected document with unique archive coordinates.
+ */
+export function documentsForVisit(state: PipelineState, item: Requirement): WorkflowDocument[] {
+  if (!item.workflow || (item.workflow.template === standardWorkflow && item.workflow.version === 1)) {
+    return documentsForStage(state.workflowDiagram, item.stage)
+  }
+  const node = nodeFor(state, item)
+  if (!node) return []
+  return (node.documents ?? []).map((fileName, index) => ({
+    nodeId: index === 0 ? node.id : `${node.id}-${index + 1}`, name: node.name, fileName,
+  }))
 }

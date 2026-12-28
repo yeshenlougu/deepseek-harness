@@ -181,6 +181,8 @@ try {
     assert.equal(initial.revision, beforeCreate.revision + 1)
     assert.deepEqual(initial.requirements, [{
       id, title: 'Prepared requirement', description: 'Keep the checkout intact.', repo, flow: beforeCreate.defaults, waiting: 'board',
+      workflow: { template: 'standard', version: 1, groups: [], reworks: [], lastVisit: 1,
+        nodes: [{ nodeId: 'analysis', visit: 1, status: 'active', parents: [], path: [] }] },
       tasks: [{ title: 'Verify checkout', criteria: 'Local changes remain untouched.' }],
       automaticMilestones: [], stage: 'analysis', visit: 1, block: '', feedback: '',
       transitions: [{ stage: 'analysis', visit: 1, actor: 'owner' }],
@@ -613,7 +615,7 @@ try {
     const pipeline = [...reopened.loader.entries()].find(entry => entry.options.name === packageName)
     await pipeline.update({ ...pipeline.options, disabled: true })
     await reopened.loader.await()
-    const store = await reopened.storage.backend.get('json').kv.open({ name: 'requirements_pipeline', version: 1, tables: [], hasGlobal: true })
+    const store = await reopened.storage.backend.get('json').kv.open({ name: 'requirements_pipeline', version: 2, tables: [], hasGlobal: true })
     try {
       await store.setGlobal(legacy)
     } finally {

@@ -22,11 +22,15 @@ import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPip
 import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
+import { atVisit, migrateProfile, migrateRequirement, pinWorkflow, saveWorkflow, selectedWorkflow, selectActive } from './workflows.ts'
+import { nodeFor, publishedWorkflow, simulateWorkflow, standardWorkflow } from './graph.ts'
+import { validWorkflowReferences } from './graph-storage.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
 import { advance, automaticTrigger, boardState, canAutoApprove, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
 import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, CreationPreview, CreationRow, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
+import type { SimulationInput, SimulationResult, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowMigration, WorkflowReference } from './types.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -170,7 +174,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     }
     const backend = ctx.storage.backend.get('json')
     if (!backend.kv) throw new PipelineError('storage', 'The requirements pipeline requires JSON profile storage.')
-    this.opened = backend.kv.open({ name: 'requirements_pipeline', version: 1, tables: [], hasGlobal: true })
+    this.opened = backend.kv.open({ name: 'requirements_pipeline', version: 2, compatibleVersions: [1], tables: [], hasGlobal: true })
     this.ready = this.load()
     // A synchronous Session creation veto runs before the Agent becomes addressable.
     ctx.on('session/created', (session) => { this.requireResumableSession(session.id) })
@@ -215,6 +219,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const { global } = await unit.loadAll()
       if (global === null) return
       const state = stateSchema.parse(global)
+      const migrated = await migrateProfile(this.ctx, global, state)
+      requireCondition(validWorkflowReferences(state), 'storage', 'The saved workflow references cannot be restored.')
       const upgraded = upgradeStarterRolePrompts(state)
       const abandoned = state.runs.filter(run => run.turnActive)
       for (const run of abandoned) {
@@ -231,7 +237,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
         if (analysis) analysis.status = 'interrupted'
       }
       const rescheduled = skipMissedSchedules(state, Date.now())
-      if (upgraded || interrupted.length || abandoned.length || rescheduled) await unit.setGlobal({ ...state, revision: ++state.revision })
+      if (migrated || upgraded || interrupted.length || abandoned.length || rescheduled) {
+        await unit.setGlobal({ ...state, revision: ++state.revision })
+      }
       this.state = state
     } catch (cause) {
       this.storageFailure = new PipelineError('storage', 'Pipeline data could not be loaded. Check the Host log before restarting the plugin.', { cause })
@@ -571,6 +579,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       item.stage = advanceMilestones.analysis
       item.transitions = [{ stage: item.stage, visit: item.visit, actor: 'owner' }]
     }
+    pinWorkflow(state, item, request.workflow)
     if (request.registerOnly) item.registered = true
     state.requirements.push(item)
     return item
@@ -579,7 +588,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
   private async prepareFirstNode(
     state: PipelineState, item: Requirement, request: CreateWithAnalysisRequest, signal: AbortSignal,
   ): Promise<void> {
-    if (item.stage === 'analysis') item.analysis = await this.planAnalysis(state, item, request.directoryName, signal)
+    if (item.stage === 'analysis' && item.workflow?.template === standardWorkflow && item.workflow.version === 1) {
+      item.analysis = await this.planAnalysis(state, item, request.directoryName, signal)
+    }
     signal.throwIfAborted()
   }
 
@@ -646,6 +657,50 @@ export default class RequirementsPipeline extends TypertRemoteService {
    */
   @Remote async startRegistered(id: RequirementId): Promise<void> {
     await this.edit((state) => { delete editable(state, id).registered })
+  }
+
+  /** Save an editable draft or publish a validated immutable workflow version.
+   * @param edit - Draft and the last observed template revision, or null ID to create a template.
+   * @returns The template identity.
+   */
+  @Remote async saveWorkflow(edit: WorkflowEdit): Promise<WorkflowId> {
+    return this.edit(state => saveWorkflow(state, edit))
+  }
+
+  /** Disable a template for new requirements while retaining all published versions.
+   * @param id - Template to update.
+   * @param disabled - Whether to remove it from new requirements.
+   */
+  @Remote async disableWorkflow(id: WorkflowId, disabled: boolean): Promise<void> {
+    await this.edit((state) => {
+      const template = state.workflows?.find(value => value.id === id)
+      requireCondition(template && (!disabled || id !== state.defaultWorkflow?.template), 'invalid', 'Choose a different default first.')
+      template.disabled = disabled
+      template.revision++
+    })
+  }
+
+  /** Select the published workflow pinned by subsequent creations and imports.
+   * @param reference - Enabled template and version.
+   */
+  @Remote async setDefaultWorkflow(reference: WorkflowReference): Promise<void> {
+    await this.edit((state) => { state.defaultWorkflow = selectedWorkflow(state, reference).reference })
+  }
+
+  /** Simulate a workflow without creating Agents or reserving repositories.
+   * @param definition - Serializable editor draft.
+   * @param input - Routing inputs and negative outcomes.
+   * @returns Ordered node activations or a validation issue.
+   */
+  @Remote async simulateWorkflow(definition: WorkflowDefinition, input: SimulationInput): Promise<SimulationResult> {
+    return this.owner(() => simulateWorkflow(definition, input))
+  }
+
+  /** Map an idle requirement to a compatible published node and hold for manual resumption.
+   * @param request - Source visit, destination and owner explanation.
+   */
+  @Remote async migrateWorkflow(request: WorkflowMigration): Promise<void> {
+    await this.edit((state) => { migrateRequirement(state, request) })
   }
 
   /** Save defaults for newly created requirements.
@@ -755,7 +810,21 @@ export default class RequirementsPipeline extends TypertRemoteService {
       item.tasks.push({ title: text(title, 200), criteria: text(criteria, 2_000) })
       if (item.analysis?.status === 'queued') {
         requireCondition(item.analysis.retryOf === undefined, 'running', 'Wait for the queued technical analysis retry before adding acceptance criteria.')
-      } else if (!state.runs.some(run => run.item === id && openDiscussion(run))) item.visit++
+      } else if (!state.runs.some(run => run.item === id && openDiscussion(run))) {
+        if (!item.workflow) item.visit++
+        else {
+          const cursor = item.workflow
+          const active = cursor.nodes.filter(node => node.status === 'active')
+          for (const visit of active) {
+            visit.status = 'invalidated'
+            cursor.nodes.push({ nodeId: visit.nodeId, status: 'active', visit: ++cursor.lastVisit, parents: visit.parents, path: visit.path })
+          }
+          for (const run of state.runs) {
+            if (run.item === id && run.reviewId && active.some(node => node.visit === run.visit)) run.approval = 'invalidated'
+          }
+          selectActive(state, item, cursor)
+        }
+      }
     })
   }
 
@@ -776,7 +845,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       requireCondition(parsed.success, 'invalid', 'Choose a result and a review action.')
       const { id, runId, action } = parsed.data
       this.requireNoRollback(id)
-      const item = editable(state, id)
+      const item = atVisit(state, requirementAt(state, id), request.visit)
       const run = state.runs.find(entry => entry.item === id && entry.id === runId)
       requireCondition(run?.reviewId === request.reviewId && run, 'documentChanged', 'Reopen the current review.')
       if (action === 'approve' || action === 'waive') {
@@ -865,7 +934,25 @@ export default class RequirementsPipeline extends TypertRemoteService {
             const { workspace, directoryName } = item.analysis
             item.analysis = { workspace, status: 'queued', ...(directoryName === undefined ? {} : { directoryName }) }
           }
-          enterStage(item, plan.to, 'owner')
+          if (item.workflow) {
+            const cursor = item.workflow
+            const graph = publishedWorkflow(state, cursor)?.definition
+            const prior = cursor.nodes.findLast(node => node.visit < item.visit
+              && graph?.nodes.some(value => value.id === node.nodeId && value.stage === plan.to))
+            requireCondition(prior || cursor.template === standardWorkflow, 'invalid', 'Choose a completed workflow visit.')
+            const from = prior?.visit ?? item.visit
+            for (const node of cursor.nodes) {
+              if (node.visit >= from) node.status = 'invalidated'
+            }
+            for (const run of state.runs) {
+              if (run.item === id && run.visit >= from && run.reviewId) run.approval = 'invalidated'
+            }
+            const nodeId = prior?.nodeId ?? plan.to
+            cursor.nodes.push({ nodeId, visit: ++cursor.lastVisit, parents: prior?.parents ?? [], path: prior?.path ?? [], status: 'active' })
+            selectActive(state, item, cursor)
+            item.transitions ??= []
+            item.transitions.push({ stage: item.stage, visit: item.visit, actor: 'owner' })
+          } else enterStage(item, plan.to, 'owner')
           const transition = item.transitions?.at(-1)
           if (transition) {
             transition.rollback = true
@@ -1018,7 +1105,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     const run = state.runs.findLast(entry => entry.sessionId === id)
     requireCondition(run && openDiscussion(run), 'discussionUnavailable', 'This discussion has ended. Open a new one from the card.')
     this.requireNoRollback(run.item)
-    const item = requirementAt(state, run.item)
+    const item = atVisit(state, requirementAt(state, run.item), run.visit)
     requireCondition(item.stage === run.stage && item.visit === run.visit, 'discussionUnavailable', 'This discussion no longer belongs to the current node.')
     return { item, run }
   }
@@ -1335,7 +1422,7 @@ ${reason}
       const invocation = await this.transact(async (state) => {
         this.requireNoRollback(id)
         const item = invocable(state, id)
-        if (item.stage === 'analysis' && item.manualResume && !item.analysis && trigger === 'run' && retryOf === null) {
+        if (item.stage === 'analysis' && nodeFor(state, item)?.workspace !== 'none' && item.manualResume && !item.analysis && trigger === 'run' && retryOf === null) {
           item.analysis = await this.planAnalysis(state, item, undefined, this.lifetime.signal)
         }
         if (retryOf !== null && state.runs.some(run => run.id === retryOf && run.initialAnalysis)) {
@@ -1466,7 +1553,7 @@ ${reason}
         if (result.status === 'success') saved.documents = run.archiveTargets ?? documentsForStage(state.workflowDiagram, run.stage)
         return
       }
-      const current = editable(state, item.id)
+      const current = atVisit(state, requirementAt(state, item.id), run.visit)
       const currentAnalysis = run.initialAnalysis ? current.analysis : undefined
       if (currentAnalysis) {
         currentAnalysis.status = result.status
@@ -1475,7 +1562,7 @@ ${reason}
         if (diagnostic) currentAnalysis.error = diagnostic
         else delete currentAnalysis.error
       }
-      if (result.status === 'success' && !isDiscussion(run) && run.trigger === automaticTrigger(state, run.stage)) {
+      if (result.status === 'success' && !isDiscussion(run) && run.trigger === automaticTrigger(state, run.stage, current)) {
         openReview(saved)
         if (!this.rollingBack.has(item.id) && canAutoApprove(state, current, saved)) advance(state, current, true)
       }
@@ -1530,7 +1617,7 @@ ${reason}
         if (applyDueSchedules(state, Date.now())) return { kind: 'scheduled' } as const
         const item = nextAutomatic(state, item => !this.rollingBack.has(item.id))
         if (item === undefined) return undefined
-        const trigger = automaticTrigger(state, item.stage)
+        const trigger = automaticTrigger(state, item.stage, item)
         requireCondition(trigger, 'invalid', 'Bind a role operation before starting this milestone.')
         return { kind: 'invocation', invocation: reserveInvocation(state, item, trigger, '', item.analysis?.retryOf ?? null, true) } as const
       }, value => value !== undefined)

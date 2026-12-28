@@ -1,0 +1,82 @@
+/** Persisted graph fields and cross-reference checks for published workflow versions. */
+import { z } from 'zod'
+import { publishedWorkflow, validateGraph } from './graph.ts'
+import type { PipelineState, RunId, WorkflowDefinition, WorkflowId } from './types.ts'
+
+const id = z.string().regex(/^[\w-]{1,80}$/u)
+const template = id.transform(value => value as WorkflowId)
+const positive = z.int().positive()
+const node = z.object({
+  id, name: z.string().trim().min(1).max(100),
+  kind: z.enum(['start', 'end', 'agent', 'discussion', 'human', 'condition', 'split', 'join']),
+  stage: z.enum(['analysis', 'design', 'development', 'audit', 'acceptance', 'rework']).optional(),
+  role: id.optional(), workspace: z.enum(['none', 'primary', 'all', 'related']).optional(), relatedIndex: z.int().min(0).max(49).optional(),
+  automatic: z.boolean().optional(), approval: z.enum(['manual', 'automatic']).optional(),
+  autoRework: z.boolean().optional(), reworkLimit: z.int().min(1).max(10).optional(),
+  evidence: z.array(z.enum(['tests', 'commit', 'pull-request', 'checks'])).max(4).optional(),
+  documents: z.array(z.string().max(120)).max(10).optional(),
+  condition: z.enum(['has-repository', 'has-related', 'has-criteria', 'high-priority']).optional(), pair: id.optional(),
+}).strict()
+
+/** Only bounded serializable graph instructions are accepted. */
+export const definitionSchema: z.ZodType<WorkflowDefinition> = z.object({
+  purpose: z.enum(['code', 'research']), nodes: z.array(node).min(2).max(50),
+  routes: z.array(z.object({ source: id, target: id, port: z.enum(['pass', 'return', 'yes', 'no', 'branch']) }).strict()).max(100),
+}).strict()
+
+/** Reusable version reference for published templates. */
+export const workflowReferenceSchema = z.object({ template, version: positive })
+/** Templates retain their full published history, including disabled entries. */
+export const workflowsSchema = z.array(z.object({
+  id: template, name: z.string().trim().min(1).max(100), revision: positive, disabled: z.boolean(),
+  draft: definitionSchema.optional(),
+  versions: z.array(z.object({ version: positive, publishedAt: z.number(), definition: definitionSchema })),
+}))
+/** Durable workflow visits and arrivals within nested splits. */
+export const instanceSchema = workflowReferenceSchema.extend({
+  lastVisit: positive,
+  nodes: z.array(z.object({
+    nodeId: id, visit: positive, status: z.enum(['active', 'approved', 'returned', 'invalidated']),
+    parents: z.array(positive), path: z.array(z.object({ group: positive, branch: z.int().nonnegative() })),
+    actor: z.enum(['automatic', 'owner']).optional(), reason: z.string().max(4_000).optional(), at: z.number().optional(),
+    runId: z.uuid().transform(value => value as RunId).optional(),
+  })).min(1),
+  groups: z.array(z.object({
+    id: positive, split: id, join: id, expected: z.int().min(2).max(50), closed: z.boolean(),
+    arrivals: z.array(z.object({ branch: z.int().nonnegative(), parents: z.array(positive) })),
+  })),
+  reworks: z.array(z.object({ nodeId: id, count: z.int().nonnegative() })),
+})
+
+/** Reject unresolved versions and damaged execution cursors before any automatic dispatch.
+ * @param state - Structurally decoded durable profile.
+ * @returns Whether all graph and workflow references are safe to execute.
+ */
+export function validWorkflowReferences(state: PipelineState): boolean {
+  if (state.version === 1) return true
+  const workflows = state.workflows
+  if (!workflows?.length || !state.defaultWorkflow || !publishedWorkflow(state, state.defaultWorkflow)) return false
+  if (new Set(workflows.map(value => value.id)).size !== workflows.length) return false
+  for (const workflow of workflows) {
+    if (workflow.disabled && workflow.id === state.defaultWorkflow.template) return false
+    if (workflow.versions.some((value, index) => value.version !== index + 1 || validateGraph(value.definition))) return false
+  }
+  for (const item of state.requirements) {
+    const cursor = item.workflow
+    if (!cursor) continue
+    const graph = publishedWorkflow(state, cursor)?.definition
+    if (!graph || !cursor.nodes.some(node => node.visit === item.visit && node.status === 'active')) return false
+    const visits = new Set<number>()
+    for (const node of cursor.nodes) {
+      if (visits.has(node.visit) || node.visit > cursor.lastVisit || node.parents.some(parent => !visits.has(parent))) return false
+      if (!graph.nodes.some(entry => entry.id === node.nodeId)) return false
+      if (node.path.some(slot => !cursor.groups.some(group => group.id === slot.group && slot.branch < group.expected))) return false
+      visits.add(node.visit)
+    }
+    if (cursor.groups.some((group, index) => group.id !== index + 1 || group.arrivals.length > group.expected
+      || group.arrivals.some(value => value.branch >= group.expected || value.parents.some(parent => !visits.has(parent)))
+      || new Set(group.arrivals.map(value => value.branch)).size !== group.arrivals.length
+      || !graph.nodes.some(value => value.id === group.split && value.pair === group.join))) return false
+  }
+  return true
+}

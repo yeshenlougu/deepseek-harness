@@ -52,6 +52,8 @@ dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipe
 <a id="dev-note"></a>
 ## 开发备注
 
+四套已发布模板分别用于标准流程、快速修复、多仓库并行和研究。需求固定到已发布的不可变版本。发布新版本或停用模板不会改变已有引用。宿主先将第一版配置备份至 `requirements_pipeline_v1_backup`，再升级 `requirements_pipeline`，已有工作等待人工恢复。详见[升级指南](../../../docs/upgrade-guide/v0.4.0-rc.1/requirements-pipeline/guide.zh.md)。
+
 Host 负责流程决策并提交到配置存储。Web Client 通过生成的 Remote API 订阅已提交的修订。接口和订阅生命周期见[需求管道 API](../../../docs/subsystems/requirements-pipeline.zh.md)与 [Client 资源](../../../docs/subsystems/client-resources.zh.md)。
 
 <a id="model-experience"></a>

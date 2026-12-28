@@ -1,6 +1,7 @@
 /** Validation for profile data loaded from local storage. */
 import { z } from 'zod'
 import { automaticMilestones, defaultAutomaticMilestones, isValidPipelineConcurrency } from './milestones.ts'
+import { instanceSchema, validWorkflowReferences, workflowReferenceSchema, workflowsSchema } from './graph-storage.ts'
 import { schedulesSchema } from './schedule.ts'
 import type { PipelineState, RepositoryId, RequirementId, ReviewId, RevisionId, RunId } from './types.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
@@ -75,9 +76,12 @@ const documentList = z.array(z.object({
   nodeId, name: z.string().max(workflowDiagramLimits.maxNameLength), fileName: z.string().refine(isWorkflowDocumentName),
 })).max(workflowDiagramLimits.maxNodes)
 
-/** Durable version-one workflow records. */
+/** Versioned profile data, with legacy field normalization before migration. */
 export const stateSchema: z.ZodType<PipelineState> = z.object({
-  version: z.literal(1), revision: z.int().nonnegative(),
+  version: z.union([z.literal(1), z.literal(2)]), workflows: workflowsSchema.optional(),
+  defaultWorkflow: workflowReferenceSchema.optional(),
+  migration: z.object({ at: z.number(), backup: z.string() }).optional(),
+  revision: z.int().nonnegative(),
   paused: z.boolean().optional(), stageAutomation: enabledMilestones.optional(),
   drainedStages: enabledMilestones.max(automaticMilestones.length).refine(stages => new Set(stages).size === stages.length).optional(),
   schedules: schedulesSchema.optional(),
@@ -89,7 +93,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     tasks: z.array(criterion), stage,
     transitions: z.array(z.object({ stage, visit: version, actor: active.or(z.literal('owner')).optional(),
       rollback: z.literal(true).optional(), reason: z.string().max(4_000).optional() })).optional(),
-    registered: z.literal(true).optional(), manualResume: z.literal(true).optional(),
+    workflow: instanceSchema.optional(), registered: z.literal(true).optional(), manualResume: z.literal(true).optional(),
     visit: version, block: z.string(), feedback: z.string(), automaticMilestones: enabledMilestones.optional(),
   }).refine(({ repo, relatedRepos }) => !relatedRepos?.length || (repo !== null
     && !relatedRepos.includes(repo) && new Set(relatedRepos).size === relatedRepos.length), {
@@ -101,7 +105,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     repositories: z.array(repositoryId).optional(), initialAnalysis: z.literal(true).optional(),
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
-    turnActive: z.literal(true).optional(), turnIssue: z.enum(['busy', 'changed', 'interrupted']).optional(),
+    nodeId: nodeId.optional(), turnActive: z.literal(true).optional(), turnIssue: z.enum(['busy', 'changed', 'interrupted']).optional(),
     baseline: z.array(z.object({
       repo: repositoryId, branch: z.string(), commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u).nullable(),
     })).optional(),
@@ -180,4 +184,4 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
       rework: { calls: roles.rework.calls },
     },
   }
-})
+}).refine(validWorkflowReferences, 'Invalid published workflow or execution cursor.')

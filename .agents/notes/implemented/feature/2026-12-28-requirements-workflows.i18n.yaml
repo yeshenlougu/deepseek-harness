@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-28-requirements-workflows.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-28-requirements-workflows.md
+/agent-note-requirements-workflow-approval-and-recovery:
+  en: 20edc2a73b5e79b1
+  zh: e22bb83d07eedfff
+/agent-note-requirements-workflow-approval-and-recovery/problem:
+  en: 50e8616dd88929a7
+  zh: d386644f930ac9cd
+/agent-note-requirements-workflow-approval-and-recovery/decision:
+  en: dfca1752a88e0323
+  zh: 90be66e749b85197
+/agent-note-requirements-workflow-approval-and-recovery/alternatives-considered:
+  en: d3fe15df765de71c
+  zh: ea6e62e230baf1ec
+/agent-note-requirements-workflow-approval-and-recovery/consequences:
+  en: 4ed0dbd57734c63b
+  zh: f7e29fba9cf416bf
