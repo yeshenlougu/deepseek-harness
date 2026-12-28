@@ -381,6 +381,9 @@ export function SettingsWorkflow({ diagram, t, readOnly, save, expanded, onExpan
     setCamera(center(graphCamera, node))
   }
 
+  let panelTitle = selectedNode ? nameOf(selectedNode) : t('workflowOverview')
+  if (panel.kind === 'create') panelTitle = t('workflowAdd')
+  if (simulating) panelTitle = t('workflowSimulate')
   const inspector = editing || simulating
   const canEditNodes = editing && !simulating && !disabled
   const endGesture = (event: PointerEvent<SVGSVGElement>) => {
@@ -406,7 +409,8 @@ export function SettingsWorkflow({ diagram, t, readOnly, save, expanded, onExpan
         {!showing && <p>{t('workflowCount', { nodes: nodes.length, routes: routes.length })}</p>}
       </div>
       <div className={css.actions}>
-        {!showing ? <Button ref={modeAction} variant="outline" aria-expanded={false} onClick={() => { switchMode('view') }}>{t('workflowExpand')}</Button> : <>
+        {!showing && <Button ref={modeAction} variant="outline" aria-expanded={false} onClick={() => { switchMode('view') }}>{t('workflowExpand')}</Button>}
+        {showing && <>
           {editing && <Button variant="outline" icon={<IconPlusOutlineRegular size={14} />} disabled={disabled || simulating || nodes.length >= workflowDiagramLimits.maxNodes} onClick={() => {
             setIssue(undefined)
             showPanel({ kind: 'create' }, true)
@@ -466,11 +470,12 @@ export function SettingsWorkflow({ diagram, t, readOnly, save, expanded, onExpan
             </>
             return <foreignObject key={node.id} x={node.x} y={node.y} width={nodeWidth} height={nodeHeight}
               className={css.foreign} data-workflow-node={node.id}>
-              {editing && !simulating ? <button className={css.node} type="button" title={name} data-kind={kind} aria-pressed={checked}
+              {editing && !simulating && <button className={css.node} type="button" title={name} data-kind={kind} aria-pressed={checked}
                 aria-label={t('workflowNodeLabel', { name, kind: t(kind) })} aria-describedby={canEditNodes ? nodeDescription : undefined}
                 onClick={(event) => { showPanel({ kind: 'node', id: node.id }, event.detail === 0) }} onKeyDown={(event) => { onNodeKey(event, node) }}
-                onPointerDown={(event) => { event.stopPropagation(); if (canEditNodes) beginGesture(event, node) }}>{content}</button>
-                : <div className={css.node} data-kind={kind} data-highlighted={checked} title={name}>{content}</div>}
+                onPointerDown={(event) => { event.stopPropagation(); if (canEditNodes) beginGesture(event, node) }}>{content}</button>}
+              {(!editing || simulating) && <div className={css.node} data-kind={kind} data-highlighted={checked}
+                title={name}>{content}</div>}
             </foreignObject>
           })}
           {wire && wireStart && <line className={css.wire} data-outcome={wire.outcome} aria-hidden="true"
@@ -498,7 +503,7 @@ export function SettingsWorkflow({ diagram, t, readOnly, save, expanded, onExpan
       {inspector && <aside className={css.inspector} aria-labelledby={inspectorId}>
         <div className={css.inspectorHeader}>
           <h4 id={inspectorId} ref={inspectorTitle} tabIndex={-1}>
-            {simulating ? t('workflowSimulate') : panel.kind === 'create' ? t('workflowAdd') : selectedNode ? nameOf(selectedNode) : t('workflowOverview')}
+            {panelTitle}
           </h4>
           {selectedNode && <Button variant="ghost" size="sm" onClick={() => { setIssue(undefined); showPanel({ kind: 'overview' }, true) }}>{t('workflowBack')}</Button>}
         </div>
@@ -595,9 +600,10 @@ export function SettingsWorkflow({ diagram, t, readOnly, save, expanded, onExpan
           </div>}
         </>}
         {currentStep && <>
-          <p className={css.simulationStatus} role="status">{currentStep.node === end ? t('workflowSimulationDone') : t('workflowSimulationCurrent', {
-            name: currentNode ? nameOf(currentNode) : currentStep.node,
-          })}</p>
+          <p className={css.simulationStatus} role="status">
+            {currentStep.node === end && t('workflowSimulationDone')}
+            {currentStep.node !== end && t('workflowSimulationCurrent', { name: currentNode ? nameOf(currentNode) : currentStep.node })}
+          </p>
           <div className={css.actions}>
             {outcomes.map((outcome) => {
               const unavailable = currentStep.node === end || !targetFor(viewing, currentStep.node, outcome)
@@ -616,8 +622,10 @@ export function SettingsWorkflow({ diagram, t, readOnly, save, expanded, onExpan
       </aside>}
     </div>
     {(failure || draft || (editing && notice)) && <footer className={css.footer}>
-      {failure ? <p className={css.error} role="alert">{failure}</p> : <p className={css.note} role="status">
-        {notice ? t(notice) : draft ? t(editing ? 'workflowUnsaved' : 'workflowResumeDraft') : null}
+      {failure && <p className={css.error} role="alert">{failure}</p>}
+      {!failure && <p className={css.note} role="status">
+        {notice && t(notice)}
+        {!notice && draft && t(editing ? 'workflowUnsaved' : 'workflowResumeDraft')}
       </p>}
       {editing && draft && <Button variant="outline" disabled={disabled} onClick={reset}>{t('workflowReset')}</Button>}
     </footer>}

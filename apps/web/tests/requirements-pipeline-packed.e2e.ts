@@ -122,6 +122,9 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
   const singleTitle = 'Design in one checkout'
   const runId = randomUUID()
   const missingRunId = randomUUID()
+  const auditId = randomUUID()
+  const auditRunId = randomUUID()
+  const auditTitle = 'Check the delivery report'
   await withDefaultWeb(test, async ({ root: directory, url }) => {
     const browser = await chromium.launch()
     try {
@@ -169,6 +172,19 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       expect(await page.getByRole('textbox', { name: 'Archive filename', exact: true }).inputValue()).toBe('design.md')
 
       await page.getByRole('tab', { name: 'Board', exact: true }).click()
+      const auditMenu = page.getByRole('button', { name: `Actions for ${auditTitle}`, exact: true })
+      await auditMenu.click()
+      await page.getByRole('menuitem', { name: 'Review audit result', exact: true }).click()
+      const review = page.getByRole('dialog', { name: 'Review audit result', exact: true })
+      await review.getByRole('heading', { name: 'Complete findings', exact: true }).waitFor()
+      await review.getByText('Validate access for each role', { exact: true }).waitFor()
+      expect(await review.getByRole('button', { name: 'Confirm and advance', exact: true }).count()).toBe(0)
+      const exception = review.getByRole('button', { name: 'Record exception and advance', exact: true })
+      expect(await exception.isDisabled()).toBe(true)
+      if (process.env.DSH_PIPELINE_AUDIT_SCREENSHOT) await page.screenshot({ animations: 'disabled', path: process.env.DSH_PIPELINE_AUDIT_SCREENSHOT })
+      await review.getByRole('textbox').fill('Recheck permission defaults')
+      await review.getByRole('button', { name: 'Request information', exact: true }).click()
+      await review.waitFor({ state: 'hidden' })
       const disableAll = page.getByRole('button', { name: 'Disable all', exact: true })
       expect(await disableAll.isDisabled()).toBe(true)
       await page.getByRole('button', { name: 'Enable (3)', exact: true }).click()
@@ -243,6 +259,15 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await panel.getByRole('heading', { name: 'Revised analysis', exact: true }).waitFor()
       await panel.getByRole('button', { name: 'Save document', exact: true }).click()
       await panel.getByRole('status').getByText('Document saved', { exact: true }).waitFor()
+      await panel.getByRole('button', { name: 'Revision history', exact: true }).click()
+      const revisions = page.getByRole('dialog', { name: 'Revision history', exact: true })
+      await revisions.getByRole('button', { name: /^v1 · Agent/u }).click()
+      await revisions.getByRole('button', { name: 'Compare with current', exact: true }).click()
+      await revisions.locator('ins').waitFor()
+      expect(await revisions.locator('del').textContent()).toContain('Initial analysis')
+      expect(await revisions.locator('ins').textContent()).toContain('Revised analysis')
+      await page.keyboard.press('Escape')
+      await revisions.waitFor({ state: 'hidden' })
       await detail.getByRole('button', { name: 'Back to board', exact: true }).click()
       await startDiscussion.click()
       await page.getByText(responseText, { exact: true }).first().waitFor()
@@ -402,14 +427,20 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
           visit: 1, trigger: 'run', input: '', started: 0, ended: 1, status: 'success', outcome: 'completed',
           result: 'Brief analysis handoff', retryOf: null, template: 'technical-analysis', version: 1,
           documents: [{ nodeId: 'analysis', name: '', fileName: 'analysis.md' }] }
+        const audit = { ...analysis, id: auditRunId, sessionId: 'session-audit-result', item: auditId, repo: primaryId, stage: 'audit',
+          visit: 4, template: 'audit', result: 'Brief overview', documents: [], archiveTargets: [{ nodeId: 'audit', name: 'Audit', fileName: 'audit.md' }] }
+        const auditDirectory = join(home, 'data/requirements-pipeline/documents', auditId, auditRunId, 'audit')
+        await mkdir(auditDirectory, { recursive: true, mode: 0o700 })
+        await writeFile(join(auditDirectory, 'audit.md'), '# Complete findings\n\nPermission checks are incomplete.\n')
         const archiveDirectory = join(home, 'data/requirements-pipeline/documents', requirementId, runId, 'analysis')
         await mkdir(archiveDirectory, { recursive: true, mode: 0o700 })
         await writeFile(join(archiveDirectory, 'analysis.md'), '# Initial analysis\n')
         await writeFile(join(storage, 'requirements_pipeline.json'), JSON.stringify({
           unit: { name: 'requirements_pipeline', version: 1 },
-          global: { ...state, version: 1, requirements: [design, { ...design, id: singleId, title: singleTitle, relatedRepos: [] }],
-            repositories: [{ id: primaryId, path: await realpath(primary) }, { id: relatedId, path: await realpath(related) }],
-            runs: [analysis, { ...analysis, id: missingRunId, item: singleId, sessionId: 'session-legacy-analysis' }] },
+          global: { ...state, version: 1, requirements: [design, { ...design, id: singleId, title: singleTitle, relatedRepos: [] },
+            { ...design, id: auditId, title: auditTitle, stage: 'audit', visit: 4, relatedRepos: [] }],
+          repositories: [{ id: primaryId, path: await realpath(primary) }, { id: relatedId, path: await realpath(related) }],
+          runs: [analysis, audit, { ...analysis, id: missingRunId, item: singleId, sessionId: 'session-legacy-analysis' }] },
           tables: {},
         }))
         await writeFile(join(home, 'cordis.patch.yml'), JSON.stringify([

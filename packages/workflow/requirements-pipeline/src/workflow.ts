@@ -79,7 +79,7 @@ export function automaticEnabled(state: PipelineState, item: Requirement): boole
   const node = nodeFor(state, item)
   const standard = !item.workflow || (item.workflow.template === standardWorkflow && item.workflow.version === 1)
   const allowed = standard ? allowsStageAutomation(state.workflowDiagram, item.stage) : node?.automatic === true
-  return !state.paused && !item.registered && !item.manualResume && item.autoExcluded !== true && (item.stage !== 'audit' || item.flow?.audit !== false)
+  return !state.paused && !item.registered && !item.manualResume && item.autoExcluded !== true && (!standard || item.stage !== 'audit' || item.flow?.audit !== false)
     && allowed
     && state.stageAutomation?.some(stage => stage === item.stage) === true
 }
@@ -114,9 +114,6 @@ export function hasCapacity(state: PipelineState, stage: Stage): boolean {
   const limits = state.concurrency ?? defaultPipelineConcurrency
   if (active.length >= limits.global) return false
   if (stage === 'acceptance' || stage === 'done') return true
-  if (stage === 'development' || stage === 'rework') {
-    return active.filter(run => run.stage === stage).length < limits[stage]
-  }
   return active.filter(run => run.stage === stage).length < limits[stage]
 }
 
@@ -137,7 +134,8 @@ function retryTarget(state: PipelineState, item: Requirement, trigger: Trigger, 
   const earlier = state.runs.find(run =>
     run.id === retryOf && run.item === item.id && run.visit === item.visit && run.stage === item.stage && run.trigger === trigger,
   )
-  requireCondition(earlier && earlier.status !== 'running' && earlier.status !== 'success', 'invalid', 'Only an unsuccessful invocation from this stage visit can be retried.')
+  requireCondition(earlier && earlier.status !== 'running' && earlier.status !== 'success' && state.runs.findLast(run =>
+    run.item === item.id && run.visit === item.visit)?.id === earlier.id, 'invalid', 'Only an unsuccessful invocation from this stage visit can be retried.')
   return earlier
 }
 
@@ -200,7 +198,7 @@ function reasonFor(state: PipelineState, item: Requirement, index: DispatchIndex
     if (item.stage === 'done') return 'complete'
     return latest.reviewId ? 'review' : 'manual'
   }
-  if (node?.kind === 'human') return 'review'
+  if (node?.kind === 'human') return item.registered ? 'manual' : 'review'
   if (!automaticTrigger(state, item.stage, item)) return item.stage === 'done' ? 'complete' : 'node'
   if (!initial?.retryOf) {
     if (item.registered || item.manualResume || item.workflow?.nodes.find(node => node.visit === item.visit)?.held) return 'manual'
@@ -277,7 +275,8 @@ export function nextAutomatic(state: PipelineState, eligible: (item: Requirement
  */
 export function automaticTrigger(state: PipelineState, stage: Stage, item?: Requirement): 'finalize' | 'run' | undefined {
   const node = item && nodeFor(state, item)
-  if (node?.kind === 'human') return undefined
+  const standard = item?.workflow?.template === standardWorkflow && item.workflow.version === 1
+  if (node?.kind === 'human' || (node?.kind === 'end' && !standard)) return undefined
   const role = milestoneRole(state.workflowDiagram, stage)
   if (role === undefined) return undefined
   if (state.roles[role].calls.finalize) return 'finalize'
@@ -305,7 +304,8 @@ export function canAutoApprove(state: PipelineState, item: Requirement, run: Run
   const legacy = item.workflow?.template === standardWorkflow && item.workflow.version === 1
   const setting = legacy || !node ? state.workflowDiagram?.nodes.find(value => value.id === item.stage)?.approval : undefined
   const policy = setting ?? node?.approval ?? defaultApproval(item.stage)
-  if (missingEvidence(run, node?.evidence ?? []).length) return false
+  if (missingEvidence(run, node?.evidence ?? []).length || run.delivery?.some(value => value.stale)) return false
+  if (run.inputs?.some(input => !input.revision)) return false
   return policy === 'automatic' && !state.paused && !item.autoExcluded && !item.block && matchingCriteria(run, item.tasks)
     && verdictFor(item.tasks, run.stageResult) === 'pass' && run.approval === 'pending'
 }
@@ -430,7 +430,7 @@ function routeReviewedNode(
     if (returning) next.feedback = request.reason
     if (port === 'retry') next.held = true
     const stage = atVisit(state, original, next.visit).stage
-    if (stage === 'analysis' && original.analysis) original.analysis = { workspace: original.analysis.workspace, status: 'queued' }
+    if (stage === 'analysis' && cursor.template === standardWorkflow && original.analysis) original.analysis = { workspace: original.analysis.workspace, status: 'queued' }
     original.transitions ??= []
     original.transitions.push({ stage, visit: next.visit, actor: actor === 'owner' ? 'owner' : source,
       ...(request.reason ? { reason: request.reason } : {}) })
@@ -476,11 +476,16 @@ export function reserve(
   requireCondition(!item.block, 'blocked', 'The requirement is blocked.')
   requireCondition(!state.runs.some(run => run.item === item.id && run.visit === item.visit && holdsCheckout(run)), 'running', 'The requirement has an active invocation.')
   const queued = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
+  const held = item.workflow?.nodes.find(value => value.visit === item.visit)?.held
   const manualClaim = queued !== undefined && queued.retryOf === undefined && trigger === 'run' && retryOf === null
-    && !allowsAutomaticInitialAnalysis(state, item)
+    && (held || !allowsAutomaticInitialAnalysis(state, item))
   requireCondition(!queued || fromQueue || manualClaim, 'running', 'The first technical analysis is already queued.')
   const earlier = retryOf === null ? undefined : retryTarget(state, item, trigger, retryOf)
   const node = nodeFor(state, item)
+  const previous = state.runs.findLast(run => run.item === item.id && run.visit === item.visit)
+  requireCondition(!previous?.reviewId || previous.approval === 'invalidated', 'result', 'Resolve the current review before rerunning.')
+  requireCondition(!node || node.kind !== 'end' || (item.workflow?.template === standardWorkflow && item.workflow.version === 1),
+    'invalid', 'The published workflow has finished.')
   requireCondition(node?.kind !== 'human', 'invalid', 'This node requires owner review.')
   const discussion = discussionStage(item.stage) && trigger === 'chat'
   requireCondition(!discussion || !node || node.kind === 'discussion', 'invalid', 'Choose the configured node trigger.')
@@ -499,6 +504,7 @@ export function reserve(
   const role = milestoneRole(state.workflowDiagram, item.stage)
   const profile = state.roleProfiles?.find(value => value.id === (node?.role ?? role))
   const bound = role === undefined ? undefined : state.roles[role]
+  requireCondition(!node?.role || profile, 'missing', 'Restore the role pinned by this workflow before invoking it.')
   const currentBinding = (profile ?? bound)?.calls[trigger]
   requireCondition(currentBinding, 'invalid', 'This trigger is unavailable in the current stage.')
   const binding = earlier ?? currentBinding
@@ -513,7 +519,7 @@ export function reserve(
     stage: item.stage, visit: item.visit, trigger, input: earlier?.input ?? input, template: binding.template, version: binding.version,
     ...(discussion ? { discussionOpen: true } : {}),
     ...(discussion || trigger === automaticTrigger(state, item.stage, item)
-      ? { archiveTargets: documentsForVisit(state, item) } : {}),
+      ? { archiveTargets: earlier?.archiveTargets ?? documentsForVisit(state, item) } : {}),
     started: Date.now(), ended: null, status: 'running', outcome: '', result: '', retryOf, documents: [],
   }
   if (queued) {

@@ -66,7 +66,8 @@ describe('workflow settings editor', () => {
     renderWorkflow(save)
     edit()
     for (const name of [en.analysis, en.development, en.rework, en.audit]) {
-      const kind = name === en.analysis ? en.workflowStart : name === en.rework ? en.workflowRework : en.workflowMilestone
+      const ordinary = name === en.rework ? en.workflowRework : en.workflowMilestone
+      const kind = name === en.analysis ? en.workflowStart : ordinary
       fireEvent.click(button(nodeLabel(name, kind)))
       expect(screen.getByRole('switch', { name: en.workflowEnableAutomation, checked: true })).toBeTruthy()
     }

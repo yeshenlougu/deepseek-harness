@@ -17,7 +17,7 @@ import type {
   Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowDiagram, WorkflowReference,
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
-import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from '../workflow-diagram.ts'
+import { allowsAutomaticInitialAnalysis, allowsStageAutomation, configurableStage, milestoneRole } from '../workflow-diagram.ts'
 import { BoardSchedule } from './board-schedule.tsx'
 import { Activity, FullHistory } from './activity.tsx'
 import { ChangeRequestLink } from './delivery.tsx'
@@ -91,12 +91,12 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   const analysisOwnsStage = analysis !== undefined && (analysisPending(analysis) || latest?.initialAnalysis === true)
   const manualInitial = (item.stage === 'analysis' && item.manualResume === true && analysis === undefined)
     || (analysis?.status === 'queued' && analysis.retryOf === undefined && !allowsAutomaticInitialAnalysis(state, item))
-  const regularRun = !analysisOwnsStage && !human && role !== undefined
+  const regularRun = !analysisOwnsStage && !human && (node?.kind !== 'end' || item.workflow?.template === standardWorkflow) && role !== undefined
     && (node?.workspace === 'none' || (item.repo !== null && item.tasks.length > 0))
   const canRun = !active && !existingDiscussion && !occupied && !item.block && (manualInitial || regularRun)
   const terminal = role?.calls.finalize ? 'finalize' : 'run'
   const canConfirm = item.stage !== 'done' && role !== undefined && !active && !existingDiscussion && !item.block
-    && latest?.status === 'success' && latest.trigger === terminal
+    && latest?.status === 'success' && (latest.trigger === terminal || !!latest.reviewId)
   const terminalFirst = (item.stage === 'design' && item.flow?.design === 'automatic') || item.stage === 'done'
   const orderedTriggers = terminalFirst ? ['finalize', 'run', 'chat'] as const : triggers
   const choices = role === undefined ? [] : orderedTriggers
@@ -117,7 +117,8 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   if (item.block) return { ...condition, statusKey: 'blocked', tone: 'warning', hint: 'unblockHint' }
   if (canConfirm) return { ...condition, statusKey: 'awaitingReview', tone: 'warning', hint: item.stage === 'audit' ? 'auditReviewHint' : 'confirmHint' }
   if (latest?.status === 'failed' || latest?.status === 'interrupted' || latest?.status === 'blocked') {
-    const hint = latest.outcome === 'archiveMissing' ? 'boardArchiveRunMissing' : occupied ? 'waitRepository' : 'retryHint'
+    const retryHint = occupied ? 'waitRepository' : 'retryHint'
+    const hint = latest.outcome === 'archiveMissing' ? 'boardArchiveRunMissing' : retryHint
     return { ...condition, statusKey: latest.status === 'failed' ? 'runFailed' : latest.status, tone: 'error', hint }
   }
   if (item.stage === 'done') return { ...condition, statusKey: 'done', tone: 'complete', hint: undefined }
@@ -128,7 +129,7 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   if (item.repo === null) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'repositoryRequired' }
   if (!item.tasks.length) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'needsCriterion' }
   if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
-  const automatic = !latest && !item.manualResume && allowsStageAutomation(state.workflowDiagram, item.stage)
+  const automatic = !latest && !item.manualResume && (node?.automatic ?? allowsStageAutomation(state.workflowDiagram, item.stage))
     && stageAutomatic(state, item.stage) && (item.stage !== 'audit' || item.flow?.audit !== false)
   if (automatic && !item.autoExcluded) return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'autoRunHint' }
   if (role.calls.finalize) return { ...condition, statusKey: 'ready', tone: 'neutral', hint: latest ? 'finalizeHint' : 'discussionHint' }
@@ -203,9 +204,11 @@ function useWorkspacePreview(preview: Commands['previewAnalysis'], selection: Re
   }, [preview, request])
   const current = request !== undefined && settled?.request === request ? settled : undefined
   const reply = current?.reply
-  const error = current === undefined || reply?.ok ? undefined
-    : reply?.error.code === 'requirementsPipeline/refused' && reply.error.details.reason === 'invalid' ? 'boardWorkspaceInvalid'
-      : 'boardWorkspaceFailed'
+  let error: Key | undefined
+  if (current && !reply?.ok) {
+    const invalid = reply?.error.code === 'requirementsPipeline/refused' && reply.error.details.reason === 'invalid'
+    error = invalid ? 'boardWorkspaceInvalid' : 'boardWorkspaceFailed'
+  }
   return {
     value: reply?.ok ? reply.value : undefined,
     loading: request !== undefined && current === undefined,
@@ -281,6 +284,7 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
   const [priority, setPriority] = useState<Priority>('normal')
   const [workflow, setWorkflow] = useState<WorkflowReference>()
   const selected = workflow ?? state.defaultWorkflow
+  const requiresRelated = selected?.template === 'multi-repo' && selected.version === 1 && !selection.related.length
   const standard = !selected || (selected.template === standardWorkflow && selected.version === 1)
   const flow = { ...defaults ?? defaultPipelineDefaults, analysis: standard && (defaults ?? defaultPipelineDefaults).analysis }
   const [directoryName, setDirectoryName] = useState('')
@@ -311,10 +315,10 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
   return <Modal open onClose={close} title={t('create')} closeLabel={t('close')} className={boardCss.detailDialog ?? ''}
     contentClassName={css.createContent ?? ''} footer={<>
       <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
-      <Button variant="primary" type="submit" form={formId} disabled={busy || markdownBusy || readOnly || !workspace.ready}>{t(busy ? 'creating' : 'createSubmit')}</Button>
+      <Button variant="primary" type="submit" form={formId} disabled={busy || markdownBusy || readOnly || requiresRelated || !workspace.ready}>{t(busy ? 'creating' : 'createSubmit')}</Button>
     </>}>
     <form className={css.createForm} id={formId} onSubmit={(event) => { submit(event, (data) => {
-      if (readOnly || markdownBusy || !workspace.ready) return
+      if (readOnly || markdownBusy || requiresRelated || !workspace.ready) return
       const criteria: Criterion[] = tasks.map(id => ({ title: field(data, `title-${id}`), criteria: field(data, `criteria-${id}`) }))
       action(() => commands.createWithAnalysis({
         title: field(data, 'title'), description: field(data, 'description'), repo: selection.primary,
@@ -353,6 +357,7 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
           </select>
         </div>
         <RepositoryFields repositories={repositories} selection={selection} onChange={setSelection} analysis={flow.analysis} t={t} />
+        {requiresRelated && <p className={css.notice}>{t('relatedRequired')}</p>}
         {flow.analysis && <AnalysisWorkspaceFields workspace={workspace} directoryName={directoryName}
           setDirectoryName={setDirectoryName} t={t} />}
         <section className={css.creationCriteria}>
@@ -390,6 +395,7 @@ function EditRepositories({ item, repositories, commands, t, locked, readOnly, o
   const { action, busy, failure } = usePipelineAction(t)
   const close = () => { if (!busy) onClose() }
   const disabled = readOnly || locked
+  const refusal = locked ? t('repositoriesLocked') : failure
   const changingPlan = item.analysis?.status === 'queued' && !locked
   const workspace = useAnalysisWorkspace(commands, selection, changingPlan && !disabled, directoryName, item.id)
   const changed = selection.primary !== item.repo || selection.related.length !== (item.relatedRepos?.length ?? 0)
@@ -415,7 +421,7 @@ function EditRepositories({ item, repositories, commands, t, locked, readOnly, o
           setDirectoryName={setDirectoryName} t={t} />}
       </fieldset>
       {(readOnly || locked || failure) && <p className={css.notice} role="alert">
-        {readOnly ? t('snapshotFailed') : locked ? t('repositoriesLocked') : failure}
+        {readOnly ? t('snapshotFailed') : refusal}
       </p>}
     </form>
   </Modal>
@@ -432,8 +438,10 @@ function DeleteRequirement({ title, active, readOnly, t, onCancel, remove, onDel
 }) {
   const { action, busy, failure } = usePipelineAction(t, { running: 'boardDeleteRunning' })
   const close = () => { if (!busy) onCancel() }
-  const blocked = readOnly ? t('snapshotFailed') : active ? t('boardDeleteRunning') : undefined
-  const notice = failure ? t('boardDeleteFailure', { error: failure }) : busy ? undefined : blocked
+  const reason = active ? t('boardDeleteRunning') : undefined
+  const blocked = readOnly ? t('snapshotFailed') : reason
+  const currentNotice = busy ? undefined : blocked
+  const notice = failure ? t('boardDeleteFailure', { error: failure }) : currentNotice
   return <Modal open tone="warning" title={t('boardDeleteTitle')} closeLabel={t('close')} onClose={close}
     description={t('boardDeleteDescription', { title })} className={boardCss.deleteDialog ?? ''}
     contentClassName={boardCss.deleteContent ?? ''} footer={<>
@@ -515,7 +523,8 @@ function TransitionHistory({ item, runs, t }: { item: Requirement; runs: readonl
     <ol className={boardCss.transitionList}>
       {transitions.map(({ stage, visit, actor, rollback, reason }) => <li key={visit} className={boardCss.transitionEntry}>
         <span className={boardCss.transitionStage}>{t(stage)}</span>
-        {actor && <span>{actor === 'owner' ? t(rollback ? 'boardRollbackRecord' : 'boardTransitionOwner') : t('boardTransitionAutomatic', { stage: t(actor) })}</span>}
+        {actor === 'owner' && <span>{t(rollback ? 'boardRollbackRecord' : 'boardTransitionOwner')}</span>}
+        {actor && actor !== 'owner' && <span>{t('boardTransitionAutomatic', { stage: t(actor) })}</span>}
         {reason && <span>{reason}</span>}
       </li>)}
     </ol>
@@ -614,7 +623,8 @@ function RequirementDetail({
         {item.stage !== 'done' && <details className={css.addCriteria}>
           <summary>{t('add')}</summary>
           <form onSubmit={(event) =>{  submit(event, (data, reset) =>{  action(() => commands.addCriterion(item.id, field(data, 'title'), field(data, 'criteria')), reset) }) }}>
-            <fieldset className={css.stageFields} disabled={busy || readOnly || runs.some(holdsCheckout)}>
+            <fieldset className={css.stageFields}
+              disabled={busy || readOnly || runs.some(holdsCheckout) || item.workflow?.groups.some(group => !group.closed)}>
               <label>{t('subtask')}<Input name="title" maxLength={200} required /></label>
               <label>{t('criterion')}<textarea name="criteria" rows={2} maxLength={2_000} required /></label>
               <Button variant="outline" type="submit">{t('saveSubtask')}</Button>
@@ -704,6 +714,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
   const [rollbackVisit, setRollbackVisit] = useState<number>()
   const { action, navigate, busy, failure } = usePipelineAction(t)
   const retry = failedRun(progress.latest)
+  const canAttempt = progress.canRun || (retry?.initialAnalysis && !analysisPending(item.analysis))
   const lastRun = runs.at(-1)
   const analysisArchive = menu === undefined ? undefined : archivedDocuments(item, runs, diagram).find(document => document.stage === 'analysis')
   const history = runs.filter(run => run.stage === item.stage && closedSession(run)).reverse()
@@ -716,9 +727,9 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
   const hint = item.waiting && Object.hasOwn(waitLabels, item.waiting) ? waitLabels[item.waiting as keyof typeof waitLabels] : progress.hint
   const label = t('cardActions', { title: item.title })
   const discussion = multi ? undefined : progress.discussion
-  const discussionLabel = t(item.stage === 'acceptance'
-    ? (discussion?.existing ? 'pipelineOpenAcceptance' : 'pipelineNewAcceptance')
-    : (discussion?.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion'))
+  const acceptance = discussion?.existing ? 'pipelineOpenAcceptance' : 'pipelineNewAcceptance'
+  const design = discussion?.existing ? 'boardOpenDiscussion' : 'boardStartDiscussion'
+  const discussionLabel = t(item.stage === 'acceptance' ? acceptance : design)
   const historyRows = (entries: readonly Run[]) => <ul className={boardCss.sessionHistory}>{entries.map((run) => {
     const time = run.ended ?? run.started
     const status = run.status === 'failed' ? 'runFailed' : run.status
@@ -766,6 +777,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
       </span>
       <span className={boardCss.itemSummary}>{item.description || t('boardNoDescription')}</span>
       {hint && <span className={boardCss.cardHint}>{t(hint)}</span>}
+      {progress.latest?.outcome === 'modelUnavailable' && <span className={css.notice}>{t('pipelineModelUnavailable')}</span>}
     </button>
     {failure && <p className={css.cardFailure} role="alert">{failure}</p>}
     <div className={boardCss.cardActions}>
@@ -802,15 +814,17 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
           {t('pipelineHistory')}
         </MenuItemButton>}
         {retry && !isDiscussion(retry) && (canChangeStage || item.stage === 'done')
-          && (progress.canRun || (retry.initialAnalysis && !analysisPending(item.analysis)))
+          && canAttempt
           && <MenuItemButton disabled={stageDisabled} onSelect={() => {
             select(() => { action(() => commands.invoke(item.id, retry.trigger, '', retry.id, item.visit)) })
           }}>{t(retry.initialAnalysis ? 'boardAnalysisRetry' : 'retry')}</MenuItemButton>}
         {progress.canConfirm && <MenuItemButton disabled={stageDisabled} onSelect={() => {
           select(() => { setReviewing(progress.latest) })
         }}>{t(item.stage === 'audit' ? 'reviewAuditResult' : 'reviewResult')}</MenuItemButton>}
-        {progress.canRun && !progress.canConfirm && progress.choices.map(choice => <MenuItemButton key={choice} disabled={stageDisabled}
-          onSelect={() => { openOperation(choice) }}>{t(choice)}</MenuItemButton>)}
+        {canAttempt && !progress.canConfirm && progress.choices.map(choice =>
+          <MenuItemButton key={choice} disabled={stageDisabled} onSelect={() => { openOperation(choice) }}>
+            {t(retry ? 'newAttempt' : choice)}
+          </MenuItemButton>)}
         {canChangeStage && <MenuItemButton separatorBefore disabled={stageDisabled} onSelect={() => { openOperation('block') }}>
           {t('block')}
         </MenuItemButton>}
@@ -842,7 +856,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
       onClose={() => { setReviewing(undefined) }} />}
     {operation && <RequirementOperation item={item} operation={operation.kind}
       disabled={stageDisabled || item.visit !== operation.visit
-        || (isTriggerOperation(operation.kind) ? !progress.canRun : !canChangeStage)}
+        || (isTriggerOperation(operation.kind) ? !canAttempt : !canChangeStage)}
       commands={commands} t={t} onClose={() => { setOperation(undefined) }} />}
   </li>
 }
@@ -863,16 +877,18 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
   const { action, busy, failure } = usePipelineAction(t)
   const [lastStage, setLastStage] = useState<Stage>()
   const toolbarHeading = useRef<HTMLHeadingElement>(null)
-  const availability = automationOrder.filter(stage => allowsStageAutomation(state.workflowDiagram, stage) && !stageAutomatic(state, stage))
+  const availability = automationOrder.filter(stage => configurableStage(state, stage) && !stageAutomatic(state, stage))
   const enable = availability.filter(stage => selected.includes(stage))
   const configured = automationOrder.filter(stage => state.stageAutomation?.includes(stage))
   const allSelected = availability.length > 0 && enable.length === availability.length
   const monitored = monitorOrder.flatMap((stage) => {
     const active = state.runs.filter(run => run.stage === stage && holdsCheckout(run))
-    const allowed = allowsStageAutomation(state.workflowDiagram, stage)
+    const allowed = configurableStage(state, stage)
     const enabled = allowed && stageAutomatic(state, stage)
     const draining = active.length > 0 && state.drainedStages?.includes(stage)
-    return active.length || enabled ? [{ stage, active, allowed, enabled, draining }] : []
+    const mode = enabled ? 'boardAutomationEnabled' : 'boardAutomationDisabled'
+    const message = t(draining ? 'boardAutomationDraining' : mode)
+    return active.length || enabled ? [{ stage, active, allowed, enabled, message }] : []
   })
   const configure = (targets: readonly AutomaticMilestone[], enabled: boolean) => {
     action(async () => {
@@ -916,7 +932,7 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
     {!!monitored.length && <section className={boardCss.monitor} aria-label={t('boardAutomation')}>
       <h2>{t('boardAutomation')}</h2>
       <div className={boardCss.monitorCards}>
-        {monitored.map(({ stage, active, allowed, enabled, draining }) => <article key={stage}
+        {monitored.map(({ stage, active, allowed, enabled, message }) => <article key={stage}
           className={boardCss.monitorCard} data-phase={stage}>
           <header className={boardCss.monitorHeading}>
             <h3><span className={boardCss.dot} aria-hidden="true" />{t(stage)}</h3>
@@ -928,7 +944,7 @@ function Automation({ state, commands, readOnly, t, onOpen, onSchedule }: {
                 configure([stage], next)
               }} />
           </header>
-          <p>{t(draining ? 'boardAutomationDraining' : enabled ? 'boardAutomationEnabled' : 'boardAutomationDisabled')} · {t('boardActiveRuns', { count: active.length })}</p>
+          <p>{message} · {t('boardActiveRuns', { count: active.length })}</p>
           {active.length ? active.map((run) => {
             const item = state.requirements.find(entry => entry.id === run.item)
             if (!item) return null
@@ -954,6 +970,8 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
   const formId = useId()
   const [invalid, setInvalid] = useState(false)
   const [workflow, setWorkflow] = useState(state.defaultWorkflow)
+  const [selection, setSelection] = useState<RepositorySelection>({ primary: null, related: [] })
+  const requiresRelated = workflow?.template === 'multi-repo' && workflow.version === 1 && !selection.related.length
   const [titles, setTitles] = useState('')
   const [start, setStart] = useState(false)
   const [preview, setPreview] = useState<{ requests: CreateWithAnalysisRequest[]; result: CreationPreview }>()
@@ -971,7 +989,7 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
         clearFailure()
       }}>{t('boardEditImport')}</Button>}
       {!created && <Button variant="primary" type="submit" form={formId}
-        disabled={busy || readOnly || (!!preview && !rows.some(row => row.status === 'ready'))}>
+        disabled={busy || readOnly || requiresRelated || (!!preview && !rows.some(row => row.status === 'ready'))}>
         {t(preview ? 'boardImportSubmit' : 'boardImportPreview')}
       </Button>}
     </>}>
@@ -987,7 +1005,8 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
       setInvalid(!valid)
       if (!valid) return
       const requests: CreateWithAnalysisRequest[] = values.map(title => ({
-        title, description: '', repo: null, relatedRepos: [], tasks: [], priority: 'normal', registerOnly: !start, ...(workflow ? { workflow } : {}),
+        title, description: '', repo: selection.primary, relatedRepos: selection.related, tasks: [], priority: 'normal',
+        registerOnly: !start, ...(workflow ? { workflow } : {}),
       }))
       action(() => commands.previewCreation(requests), (result) => { setPreview({ requests, result }) })
     }}>
@@ -995,6 +1014,8 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
         <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} />
         <label>{t('boardImportTitles')}<textarea name="titles" value={titles} onChange={(event) => { setTitles(event.currentTarget.value) }}
           maxLength={importLimit * 201} required rows={6} /></label>
+        <RepositoryFields repositories={state.repositories} selection={selection} onChange={setSelection} analysis={false} t={t} />
+        {requiresRelated && <p className={css.notice}>{t('relatedRequired')}</p>}
         <Checkbox label={t('boardImportSchedule')} checked={start} onChange={setStart} />
       </fieldset>}
       <p className={css.meta}>{t('boardImportHelp')}</p>
@@ -1195,7 +1216,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
             </Tooltip>
             <span className={boardCss.laneCount}>{items.length}</span>
             <StageAutomaticSwitch stage={stage} enabled={stageAutomatic(state, stage)}
-              allowed={allowsStageAutomation(state.workflowDiagram, stage)}
+              allowed={configurableStage(state, stage)}
               commands={commands} readOnly={readOnly} t={t} />
           </header>
           {listed.length ? <ul className={boardCss.stack}>{listed.map((item) => {

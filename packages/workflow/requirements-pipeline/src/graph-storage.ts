@@ -81,21 +81,50 @@ export function validWorkflowReferences(state: PipelineState): boolean {
       || value.definition.nodes.some(node => node.role && !roles.some(role =>
         role.id === node.role && role.stage === node.stage)))) return false
   }
+  const repositories = new Set(state.repositories.map(value => value.id))
+  const requirements = new Map(state.requirements.map(item => [item.id, item]))
+  if (requirements.size !== state.requirements.length || repositories.size !== state.repositories.length) return false
+  const runs = new Map(state.runs.map(run => [run.id, run]))
+  if (runs.size !== state.runs.length) return false
+  for (const run of state.runs) {
+    const item = requirements.get(run.item)
+    if (!item || (run.repo !== null && !repositories.has(run.repo)) || run.repositories?.some(id => !repositories.has(id))) return false
+    if (run.retryOf && runs.get(run.retryOf)?.item !== run.item) return false
+    if (run.decisions?.some(entry => entry.runId !== run.id || entry.id !== run.item || entry.visit !== run.visit)) return false
+    if (run.inputs?.some((input) => {
+      const origin = runs.get(input.runId)
+      if (!origin || origin.item !== run.item || origin.visit >= run.visit) return true
+      return input.revision && !origin.revisions?.some(entry => entry.id === input.revision && entry.nodeId === input.nodeId)
+    })) return false
+    if (item.workflow && (run.status === 'running' || run.discussionOpen)
+      && !item.workflow.nodes.some(entry => entry.visit === run.visit && entry.status === 'active')) return false
+  }
   for (const item of state.requirements) {
     const cursor = item.workflow
     if (!cursor) continue
+    if ((item.repo !== null && !repositories.has(item.repo)) || item.relatedRepos?.some(id => !repositories.has(id))) return false
     const graph = publishedWorkflow(state, cursor)?.definition
-    if (!graph || !cursor.nodes.some(node => node.visit === item.visit && node.status === 'active')) return false
+    const current = cursor.nodes.find(node => node.visit === item.visit && node.status === 'active')
+    const pinned = graph?.nodes.find(node => node.id === current?.nodeId)
+    if (!current || !pinned || !graph || (pinned.stage ?? 'done') !== item.stage) return false
     const visits = new Set<number>()
     for (const node of cursor.nodes) {
       if (visits.has(node.visit) || node.visit > cursor.lastVisit || node.parents.some(parent => !visits.has(parent))) return false
-      if (!graph.nodes.some(entry => entry.id === node.nodeId)) return false
+      const entry = graph.nodes.find(value => value.id === node.nodeId)
+      if (!entry || (entry.kind !== 'end' && !entry.stage)) return false
+      if (node.runId) {
+        const run = runs.get(node.runId)
+        if (!run || run.item !== item.id || run.visit !== node.visit) return false
+      }
+      if (node.status === 'active' && node.path.some(slot =>
+        cursor.groups.some(group => group.id === slot.group && group.closed))) return false
       if (node.path.some(slot => !cursor.groups.some(group => group.id === slot.group && slot.branch < group.expected))) return false
       visits.add(node.visit)
     }
     if (cursor.groups.some((group, index) => group.id !== index + 1 || group.arrivals.length > group.expected
       || group.arrivals.some(value => value.branch >= group.expected || value.parents.some(parent => !visits.has(parent)))
       || new Set(group.arrivals.map(value => value.branch)).size !== group.arrivals.length
+      || graph.routes.filter(route => route.source === group.split && route.port === 'branch').length !== group.expected
       || !graph.nodes.some(value => value.id === group.split && value.pair === group.join))) return false
   }
   return true

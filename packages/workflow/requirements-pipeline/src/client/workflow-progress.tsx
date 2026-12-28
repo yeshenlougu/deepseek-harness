@@ -48,6 +48,7 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
       const latest = runs.findLast(run => run.visit === value.visit)
       const running = latest && holdsCheckout(latest)
       const reason = approval?.visit === value.visit ? approval.reason : ''
+      const stale = !!reason && approval?.revision !== state.revision
       const decide = (accepted: boolean) => {
         if (!approval) return
         action(() => commands.decideHuman(item.id, value.visit, approval.revision, accepted, reason), () => { setApproval(undefined) })
@@ -55,29 +56,31 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
       const failed = latest && (latest.status === 'failed' || latest.status === 'interrupted' || latest.status === 'blocked')
       return <div key={value.visit} className={css.summary}>
         <strong>{node.name === node.id && node.stage ? t(node.stage) : node.name} · {t('flowVisit', { visit: value.visit })}</strong>
-        {node.kind === 'human' ? <>
+        {node.kind === 'human' && <>
           <label className={css.field}>{t('flowRequiredReason')}
             <textarea rows={2} value={reason} maxLength={4_000} onChange={(event) => {
               setApproval({ visit: value.visit, revision: state.revision, reason: event.currentTarget.value })
             }} />
           </label>
+          {stale && <p className={css.error} role="alert">{t('reviewStale')}</p>}
           <div className={css.buttons}>
-            <Button variant="primary" disabled={disabled || !reason.trim()} onClick={() => { decide(true) }}>{t('flowHumanApprove')}</Button>
-            <Button variant="outline" disabled={disabled || !reason.trim()} onClick={() => { decide(false) }}>{t('flowHumanReturn')}</Button>
+            <Button variant="primary" disabled={disabled || stale || !reason.trim()} onClick={() => { decide(true) }}>{t('flowHumanApprove')}</Button>
+            <Button variant="outline" disabled={disabled || stale || !reason.trim()} onClick={() => { decide(false) }}>{t('flowHumanReturn')}</Button>
           </div>
-        </> : <div className={css.buttons}>
-          {running ? <span>{t('running')}</span> : latest?.reviewId
-            ? <Button variant="outline" onClick={() => { setReview(latest) }}>{t('reviewResult')}</Button>
-            : <>
-              {node.kind === 'discussion' && <Button variant="outline" disabled={disabled} onClick={() => {
-                action(() => openDesignSession(commands, item.id, value.visit))
-              }}>{t('chat')}</Button>}
-              {(!latest || !openDiscussion(latest)) && <Button variant="outline" disabled={disabled}
-                onClick={() => {
-                  const trigger = node.kind === 'discussion' ? 'finalize' : 'run'
-                  action(() => commands.invoke(item.id, trigger, '', failed && latest.trigger === trigger ? latest.id : null, value.visit))
-                }}>{t(failed ? 'retry' : 'run')}</Button>}
-            </>}
+        </>}
+        {node.kind !== 'human' && <div className={css.buttons}>
+          {running && <span>{t('running')}</span>}
+          {!running && latest?.reviewId && <Button variant="outline" onClick={() => { setReview(latest) }}>{t('reviewResult')}</Button>}
+          {!running && !latest?.reviewId && <>
+            {node.kind === 'discussion' && <Button variant="outline" disabled={disabled} onClick={() => {
+              action(() => openDesignSession(commands, item.id, value.visit))
+            }}>{t('chat')}</Button>}
+            {(!latest || !openDiscussion(latest)) && <Button variant="outline" disabled={disabled}
+              onClick={() => {
+                const trigger = node.kind === 'discussion' ? 'finalize' : 'run'
+                action(() => commands.invoke(item.id, trigger, '', failed && latest.trigger === trigger ? latest.id : null, value.visit))
+              }}>{t(failed ? 'retry' : 'run')}</Button>}
+          </>}
         </div>}
       </div>
     })}

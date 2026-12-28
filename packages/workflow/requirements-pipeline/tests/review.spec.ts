@@ -24,6 +24,7 @@ function settle(stage: ActiveStage, report?: StageResult) {
     tasks: structuredClone(criteria), stage, visit: 1, block: '', feedback: '', automaticMilestones: [],
   }
   state.requirements.push(item)
+  state.repositories.push({ id: item.repo!, path: '/fixture' })
   const trigger = state.roles[stage].calls.finalize ? 'finalize' : 'run'
   const { run } = reserve(state, item, trigger, '', null)
   run.status = 'success'
@@ -80,13 +81,13 @@ it('retains original and revised documents and refuses empty or stale edits', as
   vi.stubEnv('DSH_HOME', home)
   const { run } = settle('audit', pass)
   const target = run.documents![0]!
-  await writeArchivedFile(run.item, run.id, target, '# Original')
+  await writeArchivedFile(home, run.item, run.id, target, '# Original')
   const original = recordOriginal(run, target, '# Original', 'agent')
-  await appendRevision(run, target, '# Original', '# Edited')
-  await expect(readRevision(run, target)).resolves.toBe('# Edited')
-  await expect(readRevision(run, target, original.id)).resolves.toBe('# Original')
-  await expect(appendRevision(run, target, '# Edited', '   ')).rejects.toThrow('Markdown')
-  await expect(appendRevision(run, target, '# Original', 'Other')).rejects.toThrow('changed')
+  await appendRevision(home, run, target, '# Original', '# Edited')
+  await expect(readRevision(home, run, target)).resolves.toBe('# Edited')
+  await expect(readRevision(home, run, target, original.id)).resolves.toBe('# Original')
+  await expect(appendRevision(home, run, target, '# Edited', '   ')).rejects.toThrow('Markdown')
+  await expect(appendRevision(home, run, target, '# Original', 'Other')).rejects.toThrow('changed')
   expect(run.revisions).toHaveLength(2)
 })
 

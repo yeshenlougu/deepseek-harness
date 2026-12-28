@@ -4,7 +4,7 @@ import { Temporal } from '@js-temporal/polyfill'
 import { z } from 'zod'
 import { automaticMilestones } from './milestones.ts'
 import type { AutomaticMilestone, PipelineScheduleRequest, PipelineScheduleRule, PipelineState } from './types.ts'
-import { requireCondition } from './workflow.ts'
+import { PipelineError, requireCondition } from './errors.ts'
 
 const MAX_RULES = 100
 const MAX_ONCE_LEAD_MS = 366 * 24 * 60 * 60 * 1_000
@@ -56,7 +56,7 @@ function nextDaily(rule: PipelineScheduleRequest, after: number): number {
     const candidate = resolveLocal(date, rule.time, rule.timeZone)
     if (candidate !== undefined && candidate > after) return candidate
   }
-  throw new RangeError('No daily pipeline occurrence could be resolved in this time zone.')
+  throw new PipelineError('invalid', 'No daily pipeline occurrence could be resolved in this time zone.')
 }
 
 function windowTimes(rule: PipelineScheduleRequest, date: Temporal.PlainDate): { start: number; end: number } | undefined {
@@ -70,8 +70,8 @@ function windowTimes(rule: PipelineScheduleRequest, date: Temporal.PlainDate): {
 
 function periods(rule: PipelineScheduleRequest, now: number) {
   const today = localDate(now, rule.timeZone)
-  const dates = rule.frequency === 'once' ? (rule.date ? [Temporal.PlainDate.from(rule.date)] : [])
-    : [-1, 0, 1, 2, 3].map(days => today.add({ days }))
+  const once = rule.date ? [Temporal.PlainDate.from(rule.date)] : []
+  const dates = rule.frequency === 'once' ? once : [-1, 0, 1, 2, 3].map(days => today.add({ days }))
   return dates.flatMap(day => windowTimes(rule, day) ?? [])
 }
 

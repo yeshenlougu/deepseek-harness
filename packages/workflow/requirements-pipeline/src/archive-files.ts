@@ -2,22 +2,34 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import type { Context } from '@deepseek-ai/cordis'
 import type { DocumentRevision, RequirementId, RevisionId, Run, RunId, WorkflowDocument } from './types.ts'
 import { isWorkflowDocumentName } from './workflow-diagram.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
 import { PipelineError, requireCondition } from './workflow.ts'
 
+/** Read the application launcher's resolved data location, shared by workspaces and archives.
+ * @param ctx - Profile owner supplied by the DSH launcher.
+ * @returns The absolute Harness home.
+ */
+export function pipelineHome(ctx: Context): string {
+  const home: unknown = ctx.get('dshHomePath')
+  requireCondition(typeof home === 'function', 'storage', 'Start this profile through the DSH launcher.')
+  const root: unknown = home()
+  requireCondition(typeof root === 'string' && isAbsolute(root), 'storage', 'The launcher must supply an absolute Harness home.')
+  return root
+}
+
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === code
 }
 
-async function archivePath(item: RequirementId, run: RunId, doc: WorkflowDocument, create: boolean): Promise<string> {
+async function archivePath(home: string, item: RequirementId, run: RunId, doc: WorkflowDocument, create: boolean): Promise<string> {
   requireCondition([item, run, doc.nodeId].every(id => /^[\w-]{1,100}$/u.test(id)) && isWorkflowDocumentName(doc.fileName),
     'invalid', 'The archive coordinates are invalid.')
-  let path = resolveDshHome()
+  let path = home
   for (const segment of ['data', 'requirements-pipeline', 'documents', item, run, doc.nodeId]) {
     path = join(path, segment)
     if (create) {
@@ -33,14 +45,15 @@ async function archivePath(item: RequirementId, run: RunId, doc: WorkflowDocumen
 }
 
 /** Read one bounded UTF-8 archive without following a symlink at the file path.
+ * @param home - Absolute Harness home supplied by the launcher.
  * @param item - Requirement owning the archive.
  * @param run - Invocation owning this version of the archive.
  * @param doc - Validated node coordinates and configured filename.
  * @returns File contents or null if the archive has not been created.
  */
-export async function readArchivedFile(item: RequirementId, run: RunId, doc: WorkflowDocument): Promise<string | null> {
+export async function readArchivedFile(home: string, item: RequirementId, run: RunId, doc: WorkflowDocument): Promise<string | null> {
   try {
-    const path = await archivePath(item, run, doc, false)
+    const path = await archivePath(home, item, run, doc, false)
     const entry = await lstat(path)
     requireCondition(entry.isFile(), 'storage', 'The archive must be a regular file.')
     const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -61,15 +74,18 @@ export async function readArchivedFile(item: RequirementId, run: RunId, doc: Wor
 }
 
 /** Atomically save one node's Markdown in the private archive directory.
+ * @param home - Absolute Harness home supplied by the launcher.
  * @param item - Requirement owning the archive.
  * @param run - Invocation owning this version of the archive.
  * @param doc - Validated node coordinates and configured filename.
  * @param markdown - Exact Markdown to store.
  */
-export async function writeArchivedFile(item: RequirementId, run: RunId, doc: WorkflowDocument, markdown: string): Promise<void> {
+export async function writeArchivedFile(
+  home: string, item: RequirementId, run: RunId, doc: WorkflowDocument, markdown: string,
+): Promise<void> {
   requireCondition(markdown.trim() && markdown.length <= workflowDocumentLimit && markdown.isWellFormed(), 'invalid', 'Enter valid Markdown within the length limit.')
   try {
-    const path = await archivePath(item, run, doc, true)
+    const path = await archivePath(home, item, run, doc, true)
     await writeFileAtomic(path, markdown, { mode: 0o600 })
   } catch (cause) {
     if (cause instanceof PipelineError) throw cause
@@ -102,33 +118,37 @@ function coordinates(document: WorkflowDocument, revision: DocumentRevision): Wo
 }
 
 /** Read a selected version or the latest committed revision, verifying its contents.
+ * @param home - Absolute Harness home supplied by the launcher.
  * @param run - Owning invocation.
  * @param document - File metadata from the invocation.
  * @param id - Optional pinned version for history or downstream input.
  * @returns The complete document, or null for a missing legacy file.
  */
-export async function readRevision(run: Run, document: WorkflowDocument, id?: RevisionId): Promise<string | null> {
+export async function readRevision(home: string, run: Run, document: WorkflowDocument, id?: RevisionId): Promise<string | null> {
   const revision = run.revisions?.findLast(entry => entry.nodeId === document.nodeId && (id === undefined || entry.id === id))
   requireCondition(id === undefined || revision, 'documentChanged', 'Refresh the list of document revisions.')
   const target = revision ? coordinates(document, revision) : document
   const legacy = run.documentEdits?.find(entry => entry.nodeId === document.nodeId)?.markdown
-  const body = await readArchivedFile(run.item, run.id, target) ?? (revision && !revision.original ? null : legacy ?? null)
+  const body = await readArchivedFile(home, run.item, run.id, target) ?? (revision && !revision.original ? null : legacy ?? null)
   requireCondition(!revision || (body !== null && digest(body) === revision.digest), 'documentChanged', 'Restore the archived revision before continuing.')
   return body
 }
 
 /** Append a committed edit after verifying the exact text the editor saw.
+ * @param home - Absolute Harness home supplied by the launcher.
  * @param run - Owning invocation.
  * @param document - Current archive target.
  * @param expected - Initial contents of the editor.
  * @param markdown - Nonempty new document body.
  */
-export async function appendRevision(run: Run, document: WorkflowDocument, expected: string | null, markdown: string): Promise<void> {
-  const current = await readRevision(run, document)
+export async function appendRevision(
+  home: string, run: Run, document: WorkflowDocument, expected: string | null, markdown: string,
+): Promise<void> {
+  const current = await readRevision(home, run, document)
   requireCondition(current === expected, 'documentChanged', 'The file changed after editing began.')
   if (current && !run.revisions?.some(entry => entry.nodeId === document.nodeId)) recordOriginal(run, document, current, 'agent')
   const revision: DocumentRevision = { id: randomUUID() as RevisionId, nodeId: document.nodeId, at: Date.now(),
     author: 'owner', digest: digest(markdown), original: false }
-  await writeArchivedFile(run.item, run.id, coordinates(document, revision), markdown)
+  await writeArchivedFile(home, run.item, run.id, coordinates(document, revision), markdown)
   ;(run.revisions ??= []).push(revision)
 }

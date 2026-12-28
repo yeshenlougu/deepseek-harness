@@ -25,7 +25,7 @@ export function RunHistory({ runs, t, openSession, canOpenSession, retryEnabled,
   return <div className={titles ? dashboard.runList : css.stack}>
     {failure && <p className={css.notice} role="alert">{failure}</p>}
     {runs.slice().reverse().map(run => <details key={run.id} className={titles ? dashboard.runItem : css.historyItem}>
-      {titles ? <summary className={dashboard.runSummary}>
+      {titles && <summary className={dashboard.runSummary}>
         <span className={dashboard.runTitle}>{titles.get(run.item) ?? t('historyUnknownTitle', { id: run.item })}
           <span>{t(run.stage)} · {t(run.trigger)}</span>
         </span>
@@ -33,7 +33,8 @@ export function RunHistory({ runs, t, openSession, canOpenSession, retryEnabled,
         <time dateTime={new Date(run.started).toISOString()}>{new Date(run.started).toLocaleString(undefined, {
           month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
         })}</time>
-      </summary> : <summary>{t(run.stage)} · {t(run.trigger)} · {t(run.status === 'failed' ? 'runFailed' : run.status)} · {new Date(run.started).toLocaleString()}</summary>}
+      </summary>}
+      {!titles && <summary>{t(run.stage)} · {t(run.trigger)} · {t(run.status === 'failed' ? 'runFailed' : run.status)} · {new Date(run.started).toLocaleString()}</summary>}
       <div className={titles ? dashboard.runBody : css.historyBody}>
         <p className={css.meta}><code>{t('templateVersion', { template: run.template, version: run.version })}</code></p>
         {run.execution && <p className={css.meta}>{t('roleRunProfile', { role: run.execution.role,

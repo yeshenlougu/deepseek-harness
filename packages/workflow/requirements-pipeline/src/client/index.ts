@@ -8,7 +8,7 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import remote from '@deepseek-ai/dsh-requirements-pipeline/remote'
 import type { PipelineState } from '../types.ts'
 import { registerPipelineConversation } from './conversation.tsx'
@@ -114,7 +114,7 @@ function register(ctx: Context): void {
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const unmount = await ctx.remote.$mount(remote)
-  const ui = ctx.inject(['remote.requirementsPipeline', 'locale', 'slots', 'resources', 'sessions', 'uiWorkspace', 'layout'], register)
+  const ui = ctx.inject(['remote:requirementsPipeline', 'locale', 'slots', 'resources', 'sessions', 'uiWorkspace', 'layout'], register)
   try {
     await ui
   } catch (error) {

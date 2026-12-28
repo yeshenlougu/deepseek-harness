@@ -148,8 +148,8 @@ function RepositoryDetail({ t, repo, status, occupied, busy, check, fetch }: {
     </section>
     <section className={styles.detailSection}>
       <h3>{t('repoChanges')}</h3>
-      {status?.changes.length ? <ul className={styles.files}>{status.changes.map(line => <li key={line}><code>{line}</code></li>)}</ul>
-        : <p className={styles.muted}>{t(status ? 'repoNoChanges' : 'repoUninspected')}</p>}
+      {!!status?.changes.length && <ul className={styles.files}>{status.changes.map(line => <li key={line}><code>{line}</code></li>)}</ul>}
+      {!status?.changes.length && <p className={styles.muted}>{t(status ? 'repoNoChanges' : 'repoUninspected')}</p>}
     </section>
     <section className={styles.detailSection}><h3>{t('repoStash')}</h3><p className={styles.muted}>{t('repoUnavailable')}</p></section>
     <details className={styles.detailSection}>
@@ -195,7 +195,8 @@ export function Repositories({ state, t, commands, busy, renderFactorySlot }: Vi
   const dialogRepo = dialog && 'repo' in dialog ? dialog.repo : undefined
   const status = dialogRepo && statuses.get(dialogRepo.id)
   const repoOccupied = dialogRepo !== undefined && occupied.has(dialogRepo.id)
-  const branchIssue = repoOccupied ? 'repoActive' : status?.changes.length ? 'dirtyCheckout' : undefined
+  const checkoutIssue = status?.changes.length ? 'dirtyCheckout' : undefined
+  const branchIssue = repoOccupied ? 'repoActive' : checkoutIssue
   const alternatives = status?.branches.filter(value => value !== status.branch) ?? []
   const canSwitch = !locked && !branchIssue && alternatives.includes(branch)
   const plan = dialog?.kind === 'update' && dialog.preflight ? updatePlan(dialog.repos, dialog.preflight, occupied) : undefined
@@ -349,10 +350,13 @@ export function Repositories({ state, t, commands, busy, renderFactorySlot }: Vi
     }
   }
 
-  const dialogTitle = dialog?.kind === 'detail' ? repoName(dialog.repo.path)
-    : dialog?.kind === 'branch' ? t('repoBranchDialog', { name: repoName(dialog.repo.path) })
-      : dialog?.kind === 'update' ? dialog.batch ? t('repoBatchUpdate') : t('repoOneUpdate', { name: repoName(dialog.repos[0]?.path ?? '') })
-        : t(dialog?.kind === 'add' ? 'repoAddLocal' : 'repoHistory')
+  let dialogTitle = t(dialog?.kind === 'add' ? 'repoAddLocal' : 'repoHistory')
+  if (dialog?.kind === 'detail') dialogTitle = repoName(dialog.repo.path)
+  if (dialog?.kind === 'branch') dialogTitle = t('repoBranchDialog', { name: repoName(dialog.repo.path) })
+  if (dialog?.kind === 'update') {
+    dialogTitle = dialog.batch ? t('repoBatchUpdate') : t('repoOneUpdate', { name: repoName(dialog.repos[0]?.path ?? '') })
+  }
+  const standardDialog = dialog?.kind === 'branch' ? styles.branchDialog : styles.dialog
   const cancel = <Button size="sm" variant="outline" disabled={pending !== undefined} onClick={close}>
     {t(dialog?.kind === 'history' || (dialog?.kind === 'update' && !plan?.ready.length) ? 'close' : 'cancel')}
   </Button>
@@ -429,7 +433,7 @@ export function Repositories({ state, t, commands, busy, renderFactorySlot }: Vi
     </section>
 
     <Modal open={dialog !== undefined} title={dialogTitle} closeLabel={t('close')} onClose={close} backdropBlur={false}
-      className={(dialog?.kind === 'detail' ? styles.drawer : dialog?.kind === 'branch' ? styles.branchDialog : styles.dialog) ?? ''}
+      className={(dialog?.kind === 'detail' ? styles.drawer : standardDialog) ?? ''}
       contentClassName={styles.dialogContent ?? ''}
       footer={dialog?.kind !== 'detail' && <div className={styles.footer}>
         {cancel}

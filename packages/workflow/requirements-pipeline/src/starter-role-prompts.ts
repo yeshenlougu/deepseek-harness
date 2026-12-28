@@ -1,4 +1,5 @@
 /** Factory prompts and the upgrade from the original versions. */
+import { PipelineError } from './errors.ts'
 import type { PipelineState } from './types.ts'
 
 const handoff = `## 共同约定
@@ -144,7 +145,7 @@ export function upgradeStarterRolePrompts(state: PipelineState): boolean {
       if (previous?.version !== 2 || previous.prompt !== `${previousPrompt}\n\n${handoff}`) continue
     }
     const replacement = starterRolePrompts.find(entry => entry.id === id)
-    if (!replacement) throw new Error(`Factory role prompt ${id} is missing.`)
+    if (!replacement) throw new PipelineError('storage', `Factory role prompt ${id} is missing.`)
     const version = binding.version + 1
     template.versions.push({ version, prompt: replacement.prompt })
     state.roles[stage].calls[trigger] = { template: id, version }

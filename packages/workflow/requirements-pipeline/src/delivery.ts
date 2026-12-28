@@ -1,7 +1,7 @@
 /** Read-only checkout and change request evidence. No Forge action service is used. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ChangeRequestSnapshot } from '@deepseek-ai/dsh-experimental-forge'
-import { checkoutIdentities, collectGitEvidence } from './git.ts'
+import { checkoutIdentities, checkoutRemote, collectGitEvidence } from './git.ts'
 import type { CheckoutIdentity, DeliveryEvidence, ForgeEvidence, Repository, Requirement, Run } from './types.ts'
 import { requireCondition } from './errors.ts'
 
@@ -35,11 +35,16 @@ async function observeForge(ctx: Context, url: string, signal: AbortSignal): Pro
     const service = ctx.get('forge:status')
     if (!ref || !service) return unavailable
     const response = await service.fetchChecks(ref, signal)
-    if ('headSha' in response) return summary(url, response)
+    if ('headSha' in response) {
+      if (ctx.get('forge')?.changeRequestUrl(response.ref) !== url) return unavailable
+      return summary(url, response)
+    }
     if (response.code !== 'unavailable') return unavailable
     const result = Promise.withResolvers<ForgeEvidence>()
     const stop = service.watch(ref, (update) => {
-      result.resolve('snapshot' in update ? summary(url, update.snapshot) : unavailable)
+      if ('snapshot' in update && ctx.get('forge')?.changeRequestUrl(update.snapshot.ref) === url) {
+        result.resolve(summary(url, update.snapshot))
+      } else result.resolve(unavailable)
     }, { maxAgeMs: 0 })
     const cancel = () => { result.resolve(unavailable) }
     signal.addEventListener('abort', cancel, { once: true })
@@ -81,7 +86,13 @@ export async function collectDelivery(
         return { ...prior, stale: true, at: Date.now() }
       }
       if (url) {
-        evidence.forge = await observeForge(ctx, url, signal)
+        const expected = ctx.get('forge')?.changeRequestFromUrl(url)?.repository
+        const source = await checkoutRemote(repository.path, signal)
+        const origin = source && ctx.get('forge')?.repositoryFromRemote(source)
+        if (expected && origin && expected.forge === origin.forge && expected.host === origin.host
+          && expected.owner === origin.owner && expected.name === origin.name) {
+          evidence.forge = await observeForge(ctx, url, signal)
+        }
         const [current] = await checkoutIdentities([repository], signal)
         evidence.stale ||= current?.commit !== after.commit || current?.branch !== after.branch
       }

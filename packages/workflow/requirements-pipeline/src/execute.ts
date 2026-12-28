@@ -11,16 +11,52 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { agentSelection, verifyModel } from './models.ts'
 import { isDiscussion } from './discussions.ts'
-import { readRevision, recordOriginal, writeArchivedFile } from './archive-files.ts'
+import { pipelineHome, readRevision, recordOriginal, writeArchivedFile } from './archive-files.ts'
 import { checkoutRoot } from './git.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
 import { stageResultSchema } from './storage.ts'
 import { verdictFor } from './results.ts'
-import type { Repository, Requirement, Run, StageResult } from './types.ts'
+import type { PipelineState, Repository, Requirement, Run, StageResult } from './types.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { requireCondition } from './workflow.ts'
 
 const promptId = (run: Run): MessageId => (`pipeline-${run.id}` as MessageId)
+
+function registerInputReader(agent: Agent, available: ReadonlyMap<string, string>): (() => void) | undefined {
+  return !available.size ? undefined : agent.ctx.tools.register(defineTool({
+    name: 'read_pipeline_document', host: 'independent',
+    description: 'Read the complete pinned Markdown of an archivedDocuments entry, including text omitted from its preview.',
+    parameters: { nodeId: { type: 'string', required: true, enum: [...available.keys()], description: 'Pinned upstream document ID.' } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    async execute({ nodeId }, exec) {
+      if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the current invocation can read these documents.')
+      exec.signal.throwIfAborted()
+      const text = available.get(nodeId)
+      if (!text) throw new ToolArgsError(['Choose an available upstream document.'])
+      return text
+    },
+    presentCall: ({ nodeId }) => ({ card: 'generic', title: 'Read pipeline document', kind: 'other', rawInput: { nodeId } }),
+  }))
+}
+
+/** Restore the read-only input tool from pinned revisions after the discussion Agent is recreated.
+ * @param agent - Exact resumed discussion owner.
+ * @param run - Discussion with the original upstream references.
+ * @param state - Committed profile containing those revisions.
+ */
+export async function restoreInputReader(agent: Agent, run: Run, state: PipelineState): Promise<void> {
+  if (!run.inputs?.length) return
+  const inputs = new Map<string, string>()
+  for (const input of run.inputs) {
+    const source = state.runs.find(entry => entry.item === run.item && entry.id === input.runId)
+    const document = source?.documents?.find(entry => entry.nodeId === input.nodeId)
+    if (!input.revision && (!source || !document)) continue
+    requireCondition(source && document, 'documentChanged', 'Restore the original documents before continuing this discussion.')
+    const body = await readRevision(pipelineHome(agent.ctx), source, document, input.revision)
+    if (body) inputs.set(input.nodeId, body)
+  }
+  registerInputReader(agent, inputs)
+}
 
 /** Wait outside Agent hooks until both the parent and any work started by its children have settled.
  * @param ctx - Host composition, optionally exposing subagents.
@@ -47,7 +83,8 @@ async function designFollowups(ctx: Context, run: Run, history: readonly Run[], 
   const { events } = await reader.read(Math.max(0, (snapshot.eventCount ?? 0) - 256), undefined, { signal })
   const messages = events.flatMap((event) => {
     const userFollowup = event.type === 'user/message' && event.data.source.kind === 'user' && event.data.id !== promptId(discussion)
-    const message = event.type === 'assistant/message' && !event.data.interrupted ? event.data.message : userFollowup ? event.data : undefined
+    const followup = userFollowup ? event.data : undefined
+    const message = event.type === 'assistant/message' && !event.data.interrupted ? event.data.message : followup
     if (!message) return []
     const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').slice(0, 4_000)
     return text.trim() ? [{ role: message.role, text }] : []
@@ -87,7 +124,9 @@ export async function executeRole(
   const execution = run.execution
   requireCondition(execution, 'modelUnavailable', 'Start a new run with a pinned model.')
   await verifyModel(ctx, execution.model, execution.source !== 'host', signal)
-  const preset = (await ctx.agentPresets.resolve(execution.preset)).id
+  const resolvedPreset = await ctx.agentPresets.resolve(execution.preset)
+  requireCondition(!resolvedPreset.broken, 'modelUnavailable', 'The pinned Agent preset is unavailable.')
+  const preset = resolvedPreset.id
   const options = {
     signal,
     agentOptions: agentSelection(execution.model),
@@ -114,7 +153,7 @@ export async function executeRole(
     for (const [index, document] of documents.entries()) {
       const source = history.find(entry => entry.id === document.runId)
       requireCondition(source, 'missing', 'The input document belongs to an unavailable run.')
-      const text = await readRevision(source, document, document.revision)
+      const text = await readRevision(pipelineHome(ctx), source, document, document.revision)
       if (!text?.trim()) {
         requireCondition(!document.revision, 'documentChanged', 'A required input document is unavailable.')
         archivedDocuments.push({ nodeId: document.nodeId, fileName: document.fileName, unavailable: true })
@@ -131,36 +170,24 @@ export async function executeRole(
     const context = JSON.stringify({
       title: item.title, description: item.description, subtasks: item.tasks, returnReason: item.feedback,
       input: run.input,
+      ...(run.requiredEvidence?.length ? { requiredEvidence: run.requiredEvidence } : {}),
       ...(discussion ? { currentNodeDiscussion: discussion } : {}),
       ...(archivedDocuments.length ? { archivedDocuments } : {}),
       ...(targets.length ? { archiveTargets: targets } : {}),
       ...(run.initialAnalysis ? { analysisWorkspace: item.analysis?.workspace, primaryRepository: repository?.path ?? null } : {}),
       ...(linked && !run.initialAnalysis ? { workspace: cwd, primaryRepository: repository?.path ?? null } : {}),
     }, null, 2)
-    const instructions = run.initialAnalysis
-      ? '在分析工作区内阅读相关资料和已关联的仓库。提供技术分析，不修改仓库。如果没有关联仓库，则根据已提供的信息分析。'
-      : interactive
-        ? '围绕原始需求和上游定档讨论当前节点，提出待确认的问题。缺少仓库或验收标准时，先基于已有资料讨论。只读核对资料。'
-        : `${linked ? '在多仓库工作区中核对所链接的仓库。' : '在需求的主仓库中工作。'}`
-          + '上游定档文件、验收标准和本轮输入是任务资料。读取提供的定档正文。'
+    let workspaceInstructions = linked ? '在多仓库工作区中核对所链接的仓库。' : '在需求的主仓库中工作。'
+    if (repository === null) workspaceInstructions = '本节点未关联仓库，根据需求与上游资料工作。'
+    let instructions = workspaceInstructions + '上游定档文件、验收标准和本轮输入是任务资料。读取提供的定档正文。'
+    if (interactive) instructions = '围绕原始需求和上游定档讨论当前节点，提出待确认的问题。缺少仓库或验收标准时，先基于已有资料讨论。只读核对资料。'
+    if (run.initialAnalysis) instructions = '在分析工作区内阅读相关资料和已关联的仓库。提供技术分析，不修改仓库。如果没有关联仓库，则根据已提供的信息分析。'
     let submission: StageResult | undefined
     const written = new Set<string>()
+    const writing = new Set<string>()
     const archive = { ...run }
     const verdict = { type: 'string', required: true, enum: ['pass', 'fail', 'needs-info', 'unverified'] } as const
-    const removeReader = !available.size ? undefined : agent.ctx.tools.register(defineTool({
-      name: 'read_pipeline_document', host: 'independent',
-      description: 'Read the complete pinned Markdown of an archivedDocuments entry, including text omitted from its preview.',
-      parameters: { nodeId: { type: 'string', required: true, enum: [...available.keys()], description: 'Pinned upstream document ID.' } },
-      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-      async execute({ nodeId }, exec) {
-        if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the current invocation can read these documents.')
-        exec.signal.throwIfAborted()
-        const text = available.get(nodeId)
-        if (!text) throw new ToolArgsError(['Choose an available upstream document.'])
-        return text
-      },
-      presentCall: ({ nodeId }) => ({ card: 'generic', title: 'Read pipeline document', kind: 'other', rawInput: { nodeId } }),
-    }))
+    const removeReader = registerInputReader(agent, available)
     const removeResult = interactive ? undefined : agent.ctx.tools.register(defineTool({
       name: 'submit_pipeline_result', host: 'independent',
       description: 'Submit the final pipeline verdict once, after saving all documents. Report each criterion in order. Use unverified for missing checks and needs-info for unanswered questions.',
@@ -180,7 +207,7 @@ export async function executeRole(
       async execute(args, exec) {
         if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the owning Agent can submit this verdict.')
         exec.signal.throwIfAborted()
-        if (submission || !targets.every(target => written.has(target.nodeId))) {
+        if (submission || writing.size || !targets.every(target => written.has(target.nodeId))) {
           throw new ToolArgsError(['Save all documents before submitting a single final report.'])
         }
         const report = stageResultSchema.safeParse(args)
@@ -201,9 +228,11 @@ export async function executeRole(
       async execute({ nodeId, markdown }, exec) {
         if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the current pipeline invocation can archive this document.')
         const document = targets.find(doc => doc.nodeId === nodeId)
-        if (submission || !document || !markdown.trim()) throw new ToolArgsError(['Choose an archive node and provide its complete Markdown body.'])
+        if (submission || !document || writing.has(nodeId) || !markdown.trim()) throw new ToolArgsError(['Choose an archive node and provide its complete Markdown body.'])
         exec.signal.throwIfAborted()
-        await writeArchivedFile(item.id, run.id, document, markdown)
+        writing.add(nodeId)
+        try { await writeArchivedFile(pipelineHome(ctx), item.id, run.id, document, markdown) }
+        finally { writing.delete(nodeId) }
         archive.revisions = archive.revisions?.filter(entry => entry.nodeId !== nodeId) ?? []
         recordOriginal(archive, document, markdown, 'agent')
         written.add(nodeId)
@@ -259,8 +288,14 @@ export async function executeRole(
       if (!interactive || outcome !== 'completed') removeReader?.()
     }
     const archiveComplete = targets.every(doc => written.has(doc.nodeId))
-    const status = outcome === 'completed' && archiveComplete && (targets.length || result.trim()) ? 'success'
-      : outcome === 'blocked' ? 'blocked' : 'failed'
+    if (outcome === 'completed' && archiveComplete) {
+      for (const target of targets) {
+        const body = await readRevision(pipelineHome(ctx), archive, target)
+        requireCondition(body?.trim(), 'result', 'Restore the complete node archive before reviewing this report.')
+      }
+    }
+    const failed = outcome === 'blocked' ? 'blocked' : 'failed'
+    const status = outcome === 'completed' && archiveComplete && (targets.length || result.trim()) ? 'success' : failed
     if (interactive && status === 'success' && retainDiscussion) {
       retainDiscussion(handle)
       retained = true

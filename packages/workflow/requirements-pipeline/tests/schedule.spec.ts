@@ -16,6 +16,7 @@ import { archivedDocuments } from '../src/workflow-documents.ts'
 import { initialState, nextAutomatic, queueInitialAnalysisRetry, reserve } from '../src/workflow.ts'
 
 vi.mock(import('../src/models.ts'), async original => ({ ...await original(), pinExecution: vi.fn(async () => {}) }))
+vi.mock('../src/delivery.ts', () => ({ collectDelivery: vi.fn(async () => []) }))
 vi.mock('../src/execute.ts', () => ({ executeRole: vi.fn() }))
 vi.mock(import('../src/git.ts'), async original => ({ ...await original(), checkoutCommit: vi.fn(async () => null), checkoutIdentities: vi.fn(async () => []) }))
 
@@ -48,6 +49,7 @@ afterEach(async () => {
 
 async function mount(pool = new MemoryMediaPool()) {
   const ctx = new Context()
+  ctx.provide('dshHomePath', () => process.env.DSH_HOME ?? tmpdir())
   cleanup.push(() => ctx.fiber.dispose())
   await ctx.plugin(Storage)
   const backend = new MemoryStorageBackend(pool)
@@ -467,4 +469,24 @@ it('leaves version one intact when its backup cannot be written', async () => {
   expect(pool.versions.get(unitName)).toBe(1)
   expect(pool.media.get(unitName)?.global).toEqual(legacy)
   expect(executeRole).not.toHaveBeenCalled()
+})
+
+it('restores upstream files from a profile with invocation records but no old transition list', async () => {
+  const state = initialState()
+  state.version = 1
+  delete state.workflows
+  delete state.defaultWorkflow
+  const item = addRequirement(state, { stage: 'design', visit: 2 })
+  state.runs.push({ id: randomUUID() as RunId, sessionId: 'before-versions', item: item.id, repo: item.repo,
+    visit: 1, stage: 'analysis', trigger: 'run', template: 'technical-analysis', version: 1,
+    status: 'success', outcome: 'completed', started: 0, ended: 1, input: '', result: 'Summary', retryOf: null,
+    documents: [{ nodeId: 'analysis', name: 'Legacy report', fileName: 'analysis.md' }] })
+  const { service } = await mount(await poolWithState(state))
+  const updated = await service.snapshot()
+  const restored = updated.requirements[0]!
+  expect(archivedDocuments(restored, updated.runs, undefined, true)).toMatchObject([{ fileName: 'analysis.md' }])
+  expect(restored.workflow?.nodes[0]?.status).toBe('historical')
+  expect(updated.runs[0]?.decisions).toBeUndefined()
+  expect(updated.runs[0]?.stageResult?.verdict).toBe('unverified')
+  expect((await service.previewRollback(restored.id)).to).toBe('analysis')
 })

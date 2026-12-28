@@ -74,7 +74,8 @@ export function DocumentEditor({ document, active, item, commands, readOnly, lab
         <DocumentHistory item={item} file={document} current={body} commands={commands} t={t} />
       </div>}
       {!readOnly && <div className={css.documentActions}>
-        {draft === undefined ? <Button size="sm" variant="outline" disabled={body === undefined} onClick={edit}>{t('boardEditDocument')}</Button> : <>
+        {draft === undefined && <Button size="sm" variant="outline" disabled={body === undefined} onClick={edit}>{t('boardEditDocument')}</Button>}
+        {draft !== undefined && <>
           <Button size="sm" variant="outline" disabled={busy} onClick={togglePreview}>
             {t(preview ? 'boardEditDocument' : 'boardPreviewDocument')}
           </Button>
@@ -85,11 +86,12 @@ export function DocumentEditor({ document, active, item, commands, readOnly, lab
         </>}
       </div>}
     </header>
-    {editing ? <label className={css.documentSource}>
+    {editing && <label className={css.documentSource}>
       {t('boardDocumentSource')}
       <textarea ref={textarea} rows={8} maxLength={workflowDocumentLimit} value={draft.markdown} disabled={busy}
         onChange={(event) => { setDraft({ ...draft, markdown: event.currentTarget.value }) }} />
-    </label> : <div className={css.documentMarkdown}>
+    </label>}
+    {!editing && <div className={css.documentMarkdown}>
       {readFailed && <div className={css.documentActions}>
         <p role="alert">{t('boardDocumentReadFailed')}</p><Button size="sm" variant="outline" onClick={retryRead}>{t('retry')}</Button>
       </div>}

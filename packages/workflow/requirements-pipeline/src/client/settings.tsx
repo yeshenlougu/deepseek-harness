@@ -81,8 +81,10 @@ function DefaultsCard({ state, t, commands, readOnly }: FormProps) {
         <Switch label={t('settingsDefaultAudit')} checked={value.audit} disabled={disabled} onChange={(audit) => { update({ audit }) }} />
       </div>
       <div className={css.actions}>
-        {failure ? <p className={css.error} role="alert">{failure}</p> : <p className={css.status} role="status">
-          {saved ? t('settingsDefaultsSaved') : dirty && !busy ? t('settingsUnsaved') : null}
+        {failure && <p className={css.error} role="alert">{failure}</p>}
+        {!failure && <p className={css.status} role="status">
+          {saved ? t('settingsDefaultsSaved') : null}
+          {!saved && dirty && !busy && t('settingsUnsaved')}
         </p>}
         <Button type="submit" variant="primary" disabled={disabled || !dirty}>{t(busy ? 'settingsSaving' : 'settingsSaveDefaults')}</Button>
       </div>
@@ -108,7 +110,8 @@ function LimitStepper({ id, label, name, value, disabled, invalid, describedBy, 
     const locked = disabled || (amount !== undefined && (decrement ? amount <= 1 : amount >= maxPipelineConcurrency))
     return <Tooltip label={actionLabel} side="top" disabled={locked}>
       <Button className={css.step} size="sm" disabled={locked} aria-label={actionLabel} onClick={() => {
-        const next = amount === undefined ? 1 : (decrement ? Math.ceil(amount) : Math.floor(amount)) + direction
+        const round = decrement ? Math.ceil : Math.floor
+        const next = amount === undefined ? 1 : round(amount) + direction
         onChange(String(Math.min(maxPipelineConcurrency, Math.max(1, next))))
       }}>
         {decrement ? <span className={css.minus} aria-hidden="true" /> : <IconPlusOutlineRegular size={14} />}
@@ -178,7 +181,8 @@ function ConcurrencyCard({ state, t, commands, readOnly }: FormProps) {
         })}
       </div>
       <p id={`${id}-validation`} className={css.error} aria-live="polite">
-        {badField ? t('settingsQuotaInteger', { max: maxPipelineConcurrency }) : exceed ? t('settingsQuotaExceeded') : null}
+        {badField && t('settingsQuotaInteger', { max: maxPipelineConcurrency })}
+        {!badField && exceed && t('settingsQuotaExceeded')}
       </p>
       <footer className={css.quotaFooter}>
         <div className={css.actions}>
@@ -191,8 +195,10 @@ function ConcurrencyCard({ state, t, commands, readOnly }: FormProps) {
             <Button type="submit" variant="primary" disabled={disabled || !dirty || !valid}>{t(busy ? 'settingsSaving' : 'settingsSaveConcurrency')}</Button>
           </div>
         </div>
-        {failure ? <p className={css.error} role="alert">{failure}</p> : <p className={css.status} role="status">
-          {saved ? t('settingsConcurrencySaved') : dirty && !busy ? t('settingsUnsaved') : null}
+        {failure && <p className={css.error} role="alert">{failure}</p>}
+        {!failure && <p className={css.status} role="status">
+          {saved ? t('settingsConcurrencySaved') : null}
+          {!saved && dirty && !busy && t('settingsUnsaved')}
         </p>}
       </footer>
     </div>

@@ -50,7 +50,8 @@ export function missingEvidence(run: Run, required: readonly EvidenceKind[]): Ev
     return !repos.length || repos.some((repo) => {
       const evidence = run.delivery?.find(entry => entry.repo === repo)
       if (!evidence || evidence.stale || !evidence.after) return true
-      if (kind === 'commit') return evidence.before === evidence.after || !!evidence.changes.length
+      if (evidence.changes.length) return true
+      if (kind === 'commit') return evidence.before === evidence.after
       const request = evidence.forge
       if (!request || request.head !== evidence.after || request.draft || (request.state !== 'merged' && request.state !== 'open')) return true
       if (kind === 'pull-request') return false

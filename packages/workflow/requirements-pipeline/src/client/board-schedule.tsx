@@ -102,7 +102,7 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
         {stages.map(entry => <option key={entry} value={entry}>{t(entry)}</option>)}
       </select>
       <div className={css.rules}>
-        {shown.length ? <ul className={css.list}>
+        {shown.length > 0 && <ul className={css.list}>
           {shown.map(rule => <ScheduleRule key={rule.id} rule={rule} disabled={locked} t={t} remove={(button) => {
             setStatus(undefined)
             action(() => commands.removeSchedule(rule.id), () => {
@@ -112,7 +112,8 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
               setStatus('boardScheduleRemoved')
             })
           }} />)}
-        </ul> : <div className={css.empty}>
+        </ul>}
+        {!shown.length && <div className={css.empty}>
           <strong>{t(filter === 'all' ? 'boardScheduleEmpty' : 'boardScheduleStageEmpty')}</strong>
           <p>{t('boardScheduleEmptyHelp')}</p>
         </div>}

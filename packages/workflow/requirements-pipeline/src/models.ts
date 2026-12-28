@@ -66,6 +66,8 @@ export function storeRoleProfile(state: PipelineState, request: RoleProfile): vo
   const parsed = roleSettingsSchema.safeParse(request)
   requireCondition(parsed.success, 'invalid', 'Select a stage and configure each required prompt.')
   const profile = parsed.data
+  requireCondition(!profile.deniedTools.some(name => ['submit_pipeline_result', 'save_pipeline_document'].includes(name)),
+    'invalid', 'Keep the required pipeline result and document tools available.')
   const profiles = state.roleProfiles ??= []
   const existing = profiles.find(value => value.id === profile.id)
   requireCondition((existing?.revision ?? 0) === profile.revision && (!existing || existing.stage === profile.stage),

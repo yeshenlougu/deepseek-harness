@@ -102,12 +102,15 @@ function nodeIssue(node: WorkflowNode, roles: readonly string[]): WorkflowIssue[
   if (node.kind === 'discussion' && node.stage !== 'design' && node.stage !== 'acceptance') return 'binding'
   if (node.kind === 'agent' && (node.stage === 'design' || node.stage === 'acceptance')) return 'binding'
   if (node.role !== undefined && !roles.includes(node.role)) return 'binding'
+  if (!workNode(node) && (node.stage || node.role || node.automatic || node.autoRework || node.documents?.length
+    || node.model || node.evidence?.length)) return 'binding'
   if (node.kind === 'human' && (node.model || node.deniedTools?.length || node.automatic || node.approval === 'automatic' || node.autoRework || node.role
     || node.documents?.length || node.evidence?.length)) return 'binding'
   if (node.kind === 'condition' && !node.condition) return 'routing'
   if (node.workspace === 'related' && (!Number.isInteger(node.relatedIndex) || (node.relatedIndex ?? -1) < 0)) return 'workspace'
   if (node.workspace === 'none' && node.evidence?.some(kind => kind !== 'tests')) return 'workspace'
   if (node.kind === 'agent' || node.kind === 'discussion') {
+    if (node.deniedTools?.some(name => ['submit_pipeline_result', 'save_pipeline_document'].includes(name))) return 'binding'
     const documents = node.documents ?? []
     if (!documents.length || documents.some(name => !isWorkflowDocumentName(name))
       || new Set(documents.map(name => name.toLowerCase())).size !== documents.length) return 'document'

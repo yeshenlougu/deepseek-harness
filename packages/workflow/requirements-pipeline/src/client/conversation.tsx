@@ -6,8 +6,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { Button, MarkdownText, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { closedSession, discussionStage, isDiscussion, openDiscussion } from '../discussions.ts'
+import { nodeFor, publishedWorkflow } from '../graph.ts'
 import { advanceMilestones, primaryMilestones } from '../milestones.ts'
 import type { PipelineState, Requirement, Run, Stage } from '../types.ts'
 import { workflowDocumentLimit } from '../workflow-documents.ts'
@@ -100,10 +101,11 @@ function PreviewTab({ t, useTabInfo, useResource, api }: PropsRuntime<'sidebar.r
   if (!run || !item || !id) return <p className={css.empty}>{t(snapshot.value ? 'missingRecord' : 'loading')}</p>
   const previous = snapshot.value?.runs.findLast(entry => entry.item === run.item && entry.stage === run.stage && entry.visit === run.visit
     && entry.id !== run.id && !openDiscussion(entry) && entry.drafts?.length)
-  return <Preview previous={previous} key={id} id={id} run={run} item={item} api={api} readOnly={snapshot.status === 'failed'} t={t} />
+  return <Preview state={snapshot.value} previous={previous} key={id} id={id} run={run} item={item} api={api} readOnly={snapshot.status === 'failed'} t={t} />
 }
 
-function Preview({ id, run, item, api, readOnly, t, previous }: {
+function Preview({ state, id, run, item, api, readOnly, t, previous }: {
+  state: PipelineState | undefined
   id: SessionId
   run: Run
   item: Requirement
@@ -128,8 +130,16 @@ function Preview({ id, run, item, api, readOnly, t, previous }: {
   const activeVisit = item.workflow?.nodes.some(node => node.visit === run.visit && node.status === 'active')
   const ready = openDiscussion(run) && run.status === 'success' && (activeVisit || (item.stage === run.stage && item.visit === run.visit))
   const allowed = ready && !readOnly && !item.block && !run.turnActive
-  const canFinalize = allowed && item.repo !== null && item.tasks.length > 0
-  const markdown = archived ? (body?.nodeId === nodeId ? body?.markdown : undefined) : saved
+  const visit = { ...item, stage: run.stage, visit: run.visit }
+  const node = state && nodeFor(state, visit)
+  const graph = state && item.workflow && publishedWorkflow(state, item.workflow)?.definition
+  const routes = graph?.routes.filter(route => route.source === node?.id)
+  const returning = routes?.find(route => route.port === 'return')
+  const next = graph?.nodes.find(value => value.id === routes?.find(route => route.port === 'pass')?.target)
+  const workspaceFree = node?.workspace === 'none'
+  const canFinalize = allowed && (workspaceFree || (item.repo !== null && item.tasks.length > 0))
+  const archivedBody = body?.nodeId === nodeId ? body?.markdown : undefined
+  const markdown = archived ? archivedBody : saved
   useEffect(() => {
     if (!archived || !nodeId) return
     let active = true
@@ -140,8 +150,18 @@ function Preview({ id, run, item, api, readOnly, t, previous }: {
   }, [api, archived, id, nodeId, run.revisions?.at(-1)?.id])
   const editing = allowed && edit?.nodeId === nodeId && edit !== undefined
   const allSaved = targets.length > 0 && targets.every(doc => run.drafts?.some(draft => draft.nodeId === doc.nodeId))
-  const nextStage = discussionStage(run.stage) ? advanceMilestones[run.stage] : item.stage
+  const fallback = discussionStage(run.stage) ? advanceMilestones[run.stage] : item.stage
+  const nextStage = next?.stage ?? (next?.kind === 'end' ? 'done' : fallback)
+  const destination = next && !next.stage && next.kind !== 'end' ? next.name : t(nextStage)
+  const nextLabel = run.requiredEvidence?.length ? t('activityPending') : destination
+  const returnStage = graph?.nodes.find(value => value.id === returning?.target)?.stage ?? 'rework'
   const labels = { code: { copyLabel: t('boardDocumentCopyCode'), copiedLabel: t('boardDocumentCopiedCode') }, footnotes: t('boardDocumentFootnotes') }
+  const turnIssues = { changed: 'pipelineChanged', busy: 'repositoryBusy', interrupted: 'pipelineInterrupted' } as const
+  const missing = archived ? 'boardDocumentMissing' : 'pipelineNoDraft'
+  const emptyKey = markdown === undefined ? 'boardDocumentLoading' : missing
+  let footer = t(allSaved ? 'pipelineFinalizeNext' : 'pipelineFinalizeIncomplete', { stage: nextLabel })
+  if (!workspaceFree && !item.tasks.length) footer = t('needsCriterion')
+  if (!workspaceFree && item.repo === null) footer = t('repositoryRequired')
   if (!target) return <p className={css.empty}>{t('boardDocumentMissing')}</p>
   return <section className={css.preview} aria-label={previewLabel(t, run.stage)}>
     <header className={css.previewHeader}>
@@ -153,18 +173,18 @@ function Preview({ id, run, item, api, readOnly, t, previous }: {
       {allowed && !editing && <Button size="sm" onClick={() => { setEdit({ nodeId: target.nodeId, expected: saved, value: saved ?? '' }) }}>{t('boardEditDocument')}</Button>}
     </header>
     {failure && !confirmation && <p className={css.error} role="alert">{failure}</p>}
-    {run.turnIssue && <p className={css.error} role="alert">{t(run.turnIssue === 'changed' ? 'pipelineChanged'
-      : run.turnIssue === 'busy' ? 'repositoryBusy' : 'pipelineInterrupted')}</p>}
-    {editing ? <div className={css.document}>
+    {run.turnIssue && <p className={css.error} role="alert">{t(turnIssues[run.turnIssue])}</p>}
+    {editing && <div className={css.document}>
       <textarea aria-label={t('boardDocumentSource')} rows={10} maxLength={workflowDocumentLimit} value={edit.value}
         onChange={(event) => { setEdit({ ...edit, value: event.currentTarget.value }) }} />
       <div className={css.controls}><Button size="sm" variant="outline" disabled={busy} onClick={() => { setEdit(undefined) }}>{t('cancel')}</Button>
         <Button size="sm" variant="primary" disabled={busy || !edit.value.trim()} onClick={() => {
           action(() => api.saveDiscussionDraft(id, target.nodeId, edit.expected, edit.value), () => { setEdit(undefined) })
         }}>{t('pipelineSaveDraft')}</Button></div>
-    </div> : <div className={css.document}>
+    </div>}
+    {!editing && <div className={css.document}>
       {markdown ? <MarkdownText text={markdown} labels={labels} omitHtml />
-        : <p>{t(markdown === undefined ? 'boardDocumentLoading' : archived ? 'boardDocumentMissing' : 'pipelineNoDraft')}</p>}
+        : <p>{t(emptyKey)}</p>}
       {allowed && !run.drafts?.length && previous && <details>
         <summary onClick={() => {
           if (previousId && previousBody?.id !== previousId) action(() => api.runDetail(previousId), setPreviousBody)
@@ -179,13 +199,13 @@ function Preview({ id, run, item, api, readOnly, t, previous }: {
       </Button>}
     </div>}
     {ready && <footer className={css.previewFooter}>
-      <span>{t(item.repo === null ? 'repositoryRequired' : !item.tasks.length ? 'needsCriterion' : allSaved ? 'pipelineFinalizeNext' : 'pipelineFinalizeIncomplete', { stage: t(nextStage) })}</span>
+      <span>{footer}</span>
       <Button variant="primary" size="sm" disabled={!canFinalize || busy || editing || !allSaved} onClick={() => { setConfirmation({ drafts: run.drafts ?? [], criteria: item.tasks }) }}>{t('pipelineFinalize')}</Button>
-      {run.stage === 'acceptance' && <Button variant="outline" size="sm" disabled={!canFinalize || busy || editing || !allSaved}
+      {(returning || (!graph && run.stage === 'acceptance')) && <Button variant="outline" size="sm" disabled={!canFinalize || busy || editing || !allSaved}
         onClick={() => { setReason(''); setConfirmation({ drafts: run.drafts ?? [], criteria: item.tasks }) }}>{t('pipelineFinalizeReturn')}</Button>}
     </footer>}
     {confirmation && ready && <Modal open title={t('pipelineFinalizeTitle')} closeLabel={t('close')}
-      description={t('pipelineFinalizeDescription', { stage: t(reason === undefined ? nextStage : 'rework') })}
+      description={t('pipelineFinalizeDescription', { stage: reason === undefined ? nextLabel : t(returnStage) })}
       onClose={() => { if (!busy) { setConfirmation(undefined); setReason(undefined) } }} footer={<>
         <Button variant="outline" disabled={busy} onClick={() => { setConfirmation(undefined); setReason(undefined) }}>{t('cancel')}</Button>
         <Button variant="primary" disabled={!canFinalize || !allSaved || busy || (reason !== undefined && !reason.trim())}

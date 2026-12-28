@@ -4,7 +4,6 @@ import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { KvUnit } from '@deepseek-ai/dsh-storage'
@@ -13,20 +12,21 @@ import { z } from 'zod'
 import {
   isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, prepareRoleWorkspace, previewAnalysisWorkspace,
 } from './analysis-workspace.ts'
+import { missingEvidence } from './results.ts'
 import { activityPage, compactBoard, recordOperation, runPage } from './history.ts'
 import type { InvocationHistory, PipelineHistory } from './types.ts'
 import { canonicalChangeRequest, collectDelivery } from './delivery.ts'
 import { changeCheckout, checkoutIdentities, checkoutRoot, createRecoveryBranch, fetchUpstream, scan, status } from './git.ts'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { closedSession, discussionStage, holdsCheckout, isDiscussion, openDiscussion } from './discussions.ts'
-import { executeRole, waitForPipelineIdle } from './execute.ts'
-import { appendRevision, readRevision, recordOriginal, writeArchivedFile } from './archive-files.ts'
+import { executeRole, restoreInputReader, waitForPipelineIdle } from './execute.ts'
+import { appendRevision, pipelineHome, readRevision, recordOriginal, writeArchivedFile } from './archive-files.ts'
 import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, rollbackDestination } from './milestones.ts'
 import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { atVisit, migrateProfile, migrateRequirement, pinWorkflow, predecessors, reopenVisit, saveWorkflow, selectedWorkflow, selectActive } from './workflows.ts'
-import { nodeFor, simulateWorkflow, standardWorkflow } from './graph.ts'
+import { nodeFor, publishedWorkflow, simulateWorkflow, standardWorkflow } from './graph.ts'
 import { validWorkflowReferences } from './graph-storage.ts'
 import { agentSelection, discoverModels, pinExecution, storeRoleProfile, verifyModel } from './models.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
@@ -109,7 +109,13 @@ async function reserveInvocation(
   await pinExecution(ctx, state, item, reserved.run)
   const repo = reserved.run.repo
   const history = state.runs.filter(run => run.item === item.id)
+  const original = retryOf && history.find(run => run.id === retryOf)
   const documents = archivedDocuments(item, history, state.workflowDiagram, true)
+  if (original && original.inputs) {
+    requireCondition(original.inputs.length === documents.length && original.inputs.every(input => documents.some(document =>
+      document.nodeId === input.nodeId && document.runId === input.runId && document.revision === input.revision)),
+    'documentChanged', 'The reviewed inputs changed. Start a new invocation instead of retrying the earlier one.')
+  }
   reserved.run.inputs = documents.map(({ runId, nodeId, revision }) => ({ runId, nodeId, ...(revision ? { revision } : {}) }))
   const repository = repo === null ? null : repositoryAt(state, repo)
   const repositories = reserved.run.repositories?.map(id => repositoryAt(state, id)) ?? (repository === null ? [] : [repository])
@@ -163,7 +169,7 @@ function selectedRepositories(state: PipelineState, association: Pick<Requiremen
 
 /** Persists workflow mutations before publishing state or dispatching agent work. */
 export default class RequirementsPipeline extends TypertRemoteService {
-  static inject = ['typert', 'llm', 'storage', 'storage.backend.json', 'agents', 'agentDefaultModel', 'agentPresets']
+  static inject = ['typert', 'llm', 'storage', 'storageDomain', 'agents', 'agentDefaultModel', 'agentPresets']
   static Config = configSchema
 
   private readonly profileDirectory: string | undefined
@@ -579,12 +585,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
   private async analysisDirectories(count: number): Promise<{ defaultWorkspace: string; analysisRoot: string }> {
     const { defaultWorkspace, analysisRoot } = this.config
-    const needed = count === 0 && defaultWorkspace === undefined ? 'workspace'
-      : count > 1 && analysisRoot === undefined ? 'analysis' : undefined
+    let needed: 'workspace' | 'analysis' | undefined
+    if (count === 0 && defaultWorkspace === undefined) needed = 'workspace'
+    if (count > 1 && analysisRoot === undefined) needed = 'analysis'
     if (needed === undefined) return { defaultWorkspace: defaultWorkspace ?? '', analysisRoot: analysisRoot ?? '' }
     try {
       if (needed === 'analysis') {
-        const root = await realpath(resolveDshHome())
+        const root = await realpath(pipelineHome(this.ctx))
         const sessions = await privateDirectory(root, 'sessions')
         const pipeline = await privateDirectory(sessions, '.requirements-pipeline')
         return { defaultWorkspace: defaultWorkspace ?? '', analysisRoot: await privateDirectory(pipeline, 'workspaces') }
@@ -911,6 +918,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async addCriterion(id: RequirementId, title: string, criteria: string): Promise<void> {
     await this.edit('addCriterion', (state) => {
       const item = editable(state, id)
+      requireCondition(!item.workflow?.groups.some(group => !group.closed),
+        'blocked', 'Finish or roll back active parallel branches before changing shared criteria.')
       requireCondition(item.tasks.length < MAX_SUBTASKS, 'invalid', 'A requirement can have up to 50 subtasks.')
       item.tasks.push({ title: text(title, 200), criteria: text(criteria, 2_000) })
       if (item.analysis?.status === 'queued') {
@@ -978,7 +987,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
             'documentChanged', 'Delivery evidence changed. Refresh and review the current report.')
         }
         for (const target of run.archiveTargets ?? []) {
-          const markdown = await readRevision(run, target)
+          const markdown = await readRevision(pipelineHome(this.ctx), run, target)
           requireCondition(markdown?.trim(), 'result', 'Save the missing node archive or run the node again.')
         }
       }
@@ -994,7 +1003,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
     const item = state.requirements.find(entry => entry.id === id)
     requireCondition(item, 'missing', 'The requirement could not be found.')
     const inputs = predecessors(state, item)
-    const to = inputs[0]?.stage ?? rollbackDestination(item)
+    const legacy = !item.workflow || (item.workflow.template === standardWorkflow && item.workflow.version === 1)
+    const to = inputs[0]?.stage ?? (legacy ? rollbackDestination(item) : undefined)
     requireCondition(to, 'invalid', 'Technical analysis is the first stage.')
     const entryVisit = item.transitions?.findLast(entry => entry.stage === item.stage)?.visit ?? item.visit
     const runs = state.runs.filter(run => run.item === id && run.stage === item.stage && run.visit >= entryVisit && run.visit <= item.visit)
@@ -1076,6 +1086,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
           const predecessor = target ?? plan.predecessors?.[0]?.visit
           if (item.workflow && predecessor !== undefined) reopenVisit(state, item, predecessor, explanation)
           else {
+            requireCondition(!item.workflow || item.workflow.template === standardWorkflow,
+              'invalid', 'No earlier visit exists in the current workflow.')
             enterStage(item, plan.to, 'owner')
             if (item.workflow) {
               for (const node of item.workflow.nodes) if (node.status === 'active') node.status = 'invalidated'
@@ -1178,7 +1190,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const run = this.state.runs.find(value => value.id === runId && value.item === id)
       const document = run?.documents?.find(value => value.nodeId === nodeId)
       requireCondition(run && document, 'missing', 'The archived file could not be found.')
-      const body = await readRevision(run, document, revision)
+      const body = await readRevision(pipelineHome(this.ctx), run, document, revision)
       requireCondition(body !== null, 'missing', 'The selected revision is unavailable.')
       return body
     })
@@ -1227,7 +1239,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
       requireCondition(!repositories.some(value => repositoryBusy(state, value.id)), 'running', 'Wait until the checkout is idle.')
       run.delivery = await this.observeEvidence(item, run, repositories, AbortSignal.any([signal, this.lifetime.signal]))
       run.reviewId = randomUUID() as ReviewId
-      if (canAutoApprove(state, item, run)) advance(state, item, true)
+      if (canAutoApprove(state, item, run)) {
+        for (const document of run.archiveTargets ?? []) {
+          const markdown = await readRevision(pipelineHome(this.ctx), run, document)
+          requireCondition(markdown?.trim(), 'result', 'Restore the missing report before refreshing evidence.')
+        }
+        decide(state, item, decisionFor(run, 'approve'), 'automatic')
+      }
     })
   }
 
@@ -1252,7 +1270,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const document = this.resolveDocument(this.state, id, nodeId, runId)
       const run = this.state.runs.find(entry => entry.id === runId)
       requireCondition(run, 'missing', 'The document invocation was removed.')
-      return readRevision(run, document)
+      return readRevision(pipelineHome(this.ctx), run, document)
     })
   }
 
@@ -1278,7 +1296,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
           candidate.approval = 'invalidated'
         }
       }
-      await appendRevision(run, document, expected, markdown)
+      await appendRevision(pipelineHome(this.ctx), run, document, expected, markdown)
       if (run.reviewId) {
         run.reviewId = randomUUID() as ReviewId
         run.approval = 'invalidated'
@@ -1422,8 +1440,15 @@ export default class RequirementsPipeline extends TypertRemoteService {
         agentOptions: run.execution ? agentSelection(run.execution.model) : this.ctx.agentDefaultModel.currentSelection(),
         setup: async (agentContext) => { await this.ctx.agentPresets.mount(agentContext, preset) },
       })
-      this.discussionHandles.set(id, handle)
-      return handle
+      try {
+        await restoreInputReader(handle.agent, run, this.state)
+        this.currentDiscussion(this.state, id)
+        this.discussionHandles.set(id, handle)
+        return handle
+      } catch (cause) {
+        await handle.dispose()
+        throw cause
+      }
     })()
     this.discussionResumes.set(id, resume)
     try { return await resume }
@@ -1476,7 +1501,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const run = this.state.runs.findLast(entry => entry.sessionId === sessionId)
       const document = run?.documents?.find(value => value.nodeId === nodeId)
       requireCondition(run && document, 'missing', 'The archived document was not found in this Session.')
-      return readRevision(run, document)
+      return readRevision(pipelineHome(this.ctx), run, document)
     })
   }
 
@@ -1598,8 +1623,11 @@ export default class RequirementsPipeline extends TypertRemoteService {
         requireCondition(discussionStage(stage) && !item.block, 'blocked', 'Unblock the requirement before finalizing.')
         requireCondition(run.status === 'success' && !run.turnActive && !this.generatingDrafts.has(sessionId) &&
           (this.discussionHandles.get(sessionId)?.agent.status ?? 'idle') === 'idle', 'running', 'Wait for the current reply before finalizing.')
-        requireCondition(item.repo !== null, 'repositoryRequired', 'Choose the primary repository before finalizing.')
-        requireCondition(item.tasks.length > 0, 'criteria', 'Save an acceptance criterion before finalizing.')
+        const definition = nodeFor(state, item)
+        if (definition?.workspace !== 'none') {
+          requireCondition(item.repo !== null && run.repo !== null, 'repositoryRequired', 'Choose the primary repository before finalizing.')
+          requireCondition(item.tasks.length > 0, 'criteria', 'Save an acceptance criterion before finalizing.')
+        }
         requireCondition(criteria.length === item.tasks.length && criteria.every((task, index) =>
           task.title === item.tasks[index]?.title && task.criteria === item.tasks[index]?.criteria),
         'documentChanged', 'Review the updated acceptance criteria before finalizing.')
@@ -1617,7 +1645,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
           return { target, markdown: draft.markdown }
         })
         const reason = returnReason === null ? null : text(returnReason, 4_000)
-        requireCondition(reason === null || stage === 'acceptance', 'invalid', 'Only acceptance can return for rework.')
+        const graph = item.workflow && publishedWorkflow(state, item.workflow)?.definition
+        const returnRoute = graph?.routes.some(route => route.source === definition?.id && route.port === 'return')
+        requireCondition(reason === null || (returnRoute ?? stage === 'acceptance'), 'invalid', 'Configure a return route for this node.')
         for (const [index, { target, markdown }] of drafts.entries()) {
           const body = reason !== null && index === 0 ? `${markdown}
 
@@ -1625,7 +1655,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
 ${reason}
 ` : markdown
-          await writeArchivedFile(item.id, run.id, target, body)
+          await writeArchivedFile(pipelineHome(this.ctx), item.id, run.id, target, body)
           recordOriginal(run, target, body, 'owner')
         }
         run.criteria = structuredClone(item.tasks)
@@ -1637,6 +1667,7 @@ ${reason}
         run.ended = Date.now()
         run.outcome = reason === null ? 'finalized' : 'returned'
         delete run.drafts
+        if (reason === null && missingEvidence(run, definition?.evidence ?? []).length) return
         decide(state, item, decisionFor(run, reason === null ? 'approve' : 'return', reason ?? ''), 'owner')
       })
       await this.releaseDiscussion(sessionId)
@@ -1661,8 +1692,15 @@ ${reason}
         const root = state.requirements.find(value => value.id === id)
         requireCondition(root, 'missing', 'The requirement was removed.')
         const item = visit === undefined ? invocable(state, id) : atVisit(state, root, visit)
-        if (item.stage === 'analysis' && nodeFor(state, item)?.workspace !== 'none' && item.manualResume && !item.analysis && trigger === 'run' && retryOf === null) {
+        const standard = !item.workflow || (item.workflow.template === standardWorkflow && item.workflow.version === 1)
+        if (item.stage === 'analysis' && standard && item.manualResume && !item.analysis && trigger === 'run' && retryOf === null) {
           item.analysis = await this.planAnalysis(state, item, undefined, this.lifetime.signal)
+        }
+        if (item.stage === 'analysis' && item.analysis && retryOf === null && trigger === 'run'
+          && state.runs.some(run => run.item === item.id && run.visit === item.visit && run.initialAnalysis && run.status !== 'running')) {
+          requireCondition(item.analysis.status !== 'queued', 'running', 'Wait for the queued retry.')
+          item.analysis = { workspace: item.analysis.workspace, status: 'queued' }
+          item.manualResume = true
         }
         if (retryOf !== null && state.runs.some(run => run.id === retryOf && run.initialAnalysis)) {
           queueInitialAnalysisRetry(state, item, trigger, retryOf)
@@ -1697,7 +1735,7 @@ ${reason}
       const legacyRoot = workspace.kind === 'symlink' && this.config.analysisRoot === undefined && this.profileDirectory
         ? join(await realpath(this.profileDirectory), '.requirements-pipeline', 'analysis') : undefined
       const roots = expected === legacyRoot ? undefined : await this.analysisDirectories(workspace.repositories.length)
-      const configured = roots === undefined ? expected : workspace.kind === 'default' ? roots.defaultWorkspace : roots.analysisRoot
+      const configured = (workspace.kind === 'default' ? roots?.defaultWorkspace : roots?.analysisRoot) ?? expected
       requireCondition(await realpath(configured) === expected, 'workspace', message)
     } catch (cause) {
       if (cause instanceof PipelineError) throw cause

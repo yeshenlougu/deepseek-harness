@@ -15,6 +15,9 @@ class FixtureAdapter extends LlmAdapter {
   releaseHolder = Promise.withResolvers()
   milestoneStarted = Promise.withResolvers()
   releaseMilestone = Promise.withResolvers()
+  parallelStarted = Promise.withResolvers()
+  releaseParallel = Promise.withResolvers()
+  parallelNodes = new Set()
   replyStarted = Promise.withResolvers()
   releaseReply = Promise.withResolvers()
   rollbackStarted = Promise.withResolvers()
@@ -52,6 +55,11 @@ class FixtureAdapter extends LlmAdapter {
     if (prompt === 'Continue checking the design') {
       this.replyStarted.resolve()
       await this.releaseReply.promise
+    }
+    if (prompt.includes('Parallel checkout exercise') && ['development', 'related'].includes(targets[0]?.nodeId)) {
+      this.parallelNodes.add(targets[0].nodeId)
+      if (this.parallelNodes.size === 2) this.parallelStarted.resolve()
+      await this.releaseParallel.promise
     }
     if (prompt.includes('Queue holder')) {
       this.holderStarted.resolve()
@@ -395,8 +403,8 @@ try {
 
     for (const { id: template, versions: [{ prompt }] } of factory.templates) {
       if (template === 'design-finalize' || template === 'acceptance-finalize') continue
-      const instruction = template.endsWith('-chat') ? '围绕原始需求和上游定档讨论当前节点'
-        : template === 'technical-analysis' ? '在多仓库工作区中核对所链接的仓库。' : '在需求的主仓库中工作。'
+      const execution = template === 'technical-analysis' ? '在多仓库工作区中核对所链接的仓库。' : '在需求的主仓库中工作。'
+      const instruction = template.endsWith('-chat') ? '围绕原始需求和上游定档讨论当前节点' : execution
       assert.ok(adapter.prompts.some(message => message.startsWith(`${prompt}\n\n${instruction}`)
         && message.includes('"title": "Prepared requirement"') && message.includes('Local changes remain untouched.')), template)
     }
@@ -456,6 +464,38 @@ try {
     assert.equal(advanced.requirements.find(item => item.id === excluded).autoExcluded, true)
 
     await setAutomatic('analysis', false)
+    const parallel = await rpc('createWithAnalysis', { request: {
+      title: 'Parallel checkout exercise', description: '', repo, relatedRepos: [related], tasks: [criterion], priority: 'normal',
+      workflow: { template: 'multi-repo', version: 1 },
+    } })
+    await invoke(parallel, 'finalize')
+    const designReport = (await waitForRun('design', 1, parallel)).record
+    await rpc('setConcurrency', { concurrency: { ...factory.concurrency, development: 2 } })
+    await setAutomatic('development', true)
+    await review(designReport, 'approve')
+    await adapter.parallelStarted.promise
+    const parallelBoard = await rpc('board')
+    const simultaneous = parallelBoard.runs.filter(run => run.item === parallel && run.status === 'running')
+    assert.deepEqual(simultaneous.map(run => run.repo), [repo, related])
+    assert.equal(parallelBoard.requirements.find(item => item.id === parallel).branches.length, 2)
+    assert.notEqual(simultaneous[0].sessionId, simultaneous[1].sessionId)
+    await assert.rejects(rpc('addCriterion', { id: parallel, ...criterion }),
+      { code: 'requirementsPipeline/refused', details: { reason: 'running' } })
+    await setAutomatic('development', false)
+    adapter.releaseParallel.resolve()
+    let joined
+    while (!joined) {
+      const { value } = await iterator.next()
+      joined = value.requirements.find(item => item.id === parallel && item.stage === 'audit')
+    }
+    assert.equal(joined.workflow.groups[0].closed, true)
+    assert.deepEqual(joined.workflow.nodes.at(-1).parents, [2, 3])
+    await invoke(parallel, 'run')
+    const jointAudit = await waitForRun('audit', 4, parallel)
+    assert.deepEqual(jointAudit.record.inputs.map(entry => entry.nodeId), ['design', 'development', 'related'])
+    await rpc('removeRequirement', { id: parallel })
+    await rpc('setConcurrency', { concurrency: factory.concurrency })
+
     const models = await rpc('modelCatalog')
     assert.equal(models.options.find(entry => entry.model === 'reviewer').efforts[0].id, 'careful')
     const profile = {

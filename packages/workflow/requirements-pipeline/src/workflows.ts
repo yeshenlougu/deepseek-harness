@@ -4,11 +4,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-storage'
 import { beginWorkflow, nodeFor, publishedWorkflow, routeInputs, standardWorkflow, starterWorkflows, validateGraph, workNode } from './graph.ts'
 import { definitionSchema, workflowReferenceSchema } from './graph-storage.ts'
+import { activeStagePath } from './milestones.ts'
 import { openDiscussion, holdsCheckout } from './discussions.ts'
 import { requireCondition } from './errors.ts'
 import type {
   NodeInstance, PipelineState, Requirement, WorkflowEdit, WorkflowId, WorkflowInstance, WorkflowMigration, WorkflowReference,
-  WorkflowTemplate, ReviewId,
+  WorkflowTemplate, ReviewId, Stage, WorkflowDefinition,
 } from './types.ts'
 
 /** Persist a draft or publish an immutable graph under optimistic concurrency.
@@ -48,7 +49,9 @@ export function saveWorkflow(state: PipelineState, edit: WorkflowEdit): Workflow
  * @param reference - Explicit selection or the current default.
  * @returns Published version and validated reference.
  */
-export function selectedWorkflow(state: PipelineState, reference = state.defaultWorkflow) {
+export function selectedWorkflow(
+  state: PipelineState, reference = state.defaultWorkflow,
+): { reference: WorkflowReference; graph: WorkflowDefinition } {
   const parsed = workflowReferenceSchema.safeParse(reference)
   requireCondition(parsed.success, 'invalid', 'Select a published workflow version.')
   const ref = parsed.data
@@ -96,6 +99,9 @@ export function selectActive(state: PipelineState, item: Requirement, cursor: Wo
  */
 export function pinWorkflow(state: PipelineState, item: Requirement, selected?: WorkflowReference): void {
   const { reference, graph } = selectedWorkflow(state, selected)
+  if (reference.template === 'multi-repo' && reference.version === 1) {
+    requireCondition(item.repo && item.relatedRepos?.length, 'repositoryRequired', 'Choose a primary repository and a related checkout.')
+  }
   const skip = reference.template === standardWorkflow && reference.version === 1 && item.flow?.analysis === false
   item.workflow = beginWorkflow(graph, reference, routeInputs(item), skip ? 'design' : undefined)
   selectActive(state, item, item.workflow)
@@ -128,6 +134,10 @@ export function migrateRequirement(state: PipelineState, request: WorkflowMigrat
     for (const id of scope) branchNodes.add(id)
   }
   requireCondition(!branchNodes.has(request.nodeId), 'invalid', 'Migration cannot enter an open parallel branch.')
+  if (item.stage === 'acceptance' && graph.purpose === 'code') {
+    const signed = state.runs.some(run => run.item === item.id && run.stage === 'audit' && run.approval === 'approved')
+    requireCondition(signed, 'result', 'Recheck the audit before entering acceptance in another delivery workflow.')
+  }
   const last = item.workflow?.lastVisit ?? item.visit
   item.workflow = beginWorkflow(graph, reference, routeInputs(item), node.id, last)
   selectActive(state, item, item.workflow)
@@ -159,7 +169,11 @@ export async function migrateProfile(ctx: Context, raw: unknown, state: Pipeline
   state.migration = { at: Date.now(), backup }
   for (const item of state.requirements) {
     const nodes: NodeInstance[] = []
-    const history = item.transitions ?? []
+    const path = activeStagePath(item)
+    const before = path[0]?.visit ?? item.visit
+    const earlier = item.transitions?.some(value => value.rollback) ? [] : state.runs.filter(run =>
+      run.item === item.id && run.visit < before && run.status === 'success')
+    const history = [...new Map([...earlier, ...path].map(value => [value.visit, value])).values()].sort((a, b) => a.visit - b.visit)
     for (const entry of history) {
       if (entry.visit >= item.visit) continue
       const previous = nodes.at(-1)
@@ -168,7 +182,7 @@ export async function migrateProfile(ctx: Context, raw: unknown, state: Pipeline
     const previous = nodes.at(-1)
     nodes.push({ visit: item.visit, nodeId: item.stage, status: 'active', parents: previous ? [previous.visit] : [], path: [] })
     item.workflow = { ...state.defaultWorkflow, lastVisit: item.visit, nodes, groups: [], reworks: [] }
-    if (item.stage !== 'done') item.manualResume = true
+    item.manualResume = true
     if (item.analysis) delete item.analysis.retryOf
     for (const run of state.runs.filter(run => run.item === item.id)) {
       run.nodeId = run.stage
@@ -178,6 +192,7 @@ export async function migrateProfile(ctx: Context, raw: unknown, state: Pipeline
         run.approval = 'pending'
         run.reviewId = randomUUID() as ReviewId
         run.criteria = structuredClone(item.tasks)
+        if (!run.archiveTargets?.length && run.documents?.length) run.archiveTargets = run.documents
         if (!run.documents?.length && run.archiveTargets) run.documents = run.archiveTargets
       }
     }
@@ -190,7 +205,7 @@ export async function migrateProfile(ctx: Context, raw: unknown, state: Pipeline
  * @param item - Current requirement and its dependency history.
  * @returns Visits the owner may reopen without guessing from stage names.
  */
-export function predecessors(state: PipelineState, item: Requirement) {
+export function predecessors(state: PipelineState, item: Requirement): { visit: number; nodeId: string; stage: Stage }[] {
   const cursor = item.workflow
   if (!cursor) return []
   const graph = publishedWorkflow(state, cursor)?.definition

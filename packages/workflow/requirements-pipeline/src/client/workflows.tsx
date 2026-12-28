@@ -76,15 +76,15 @@ export function WorkflowPicker({ state, t, selected, change }: {
   </label>
 }
 
-function Choice<Value extends string>({ label, options, value, change, t }: {
-  label: Key
+function Choice<Value extends string>({ caption, options, value, change, t }: {
+  caption: Key
   options: Readonly<Record<Value, Key>>
   value: Value
   change: (value: Value) => void
   t: T
 }) {
   const keys = Object.keys(options) as Value[]
-  return <label className={css.field}>{t(label)}
+  return <label className={css.field}>{t(caption)}
     <select value={value} onChange={(event) => {
       const selected = keys.find(key => key === event.currentTarget.value)
       if (selected) change(selected)
@@ -122,7 +122,7 @@ function NodeFields({ node, graph, update, t, state, commands }: {
       <label className={css.field}>{t('flowNodeName')}
         <input value={node.name} maxLength={100} onChange={(event) => { update({ name: event.currentTarget.value }) }} />
       </label>
-      <Choice label="flowKind" options={kinds} value={node.kind} change={changeKind} t={t} />
+      <Choice caption="flowKind" options={kinds} value={node.kind} change={changeKind} t={t} />
       {workNode(node) && <label className={css.field}>{t('flowRole')}
         <select value={node.stage} onChange={(event) => {
           update({ stage: roles.find(value => value === event.currentTarget.value), role: undefined })
@@ -131,7 +131,7 @@ function NodeFields({ node, graph, update, t, state, commands }: {
             .map(role => <option value={role} key={role}>{t(role)}</option>)}
         </select>
       </label>}
-      {node.kind === 'condition' && <Choice label="flowPredicate" options={conditions} value={node.condition ?? 'has-repository'}
+      {node.kind === 'condition' && <Choice caption="flowPredicate" options={conditions} value={node.condition ?? 'has-repository'}
         change={(condition) => { update({ condition }) }} t={t} />}
       {(node.kind === 'split' || node.kind === 'join') && <label className={css.field}>{t('flowPair')}
         <select value={node.pair ?? ''} onChange={(event) => { update({ pair: event.currentTarget.value || undefined }) }}>
@@ -140,7 +140,7 @@ function NodeFields({ node, graph, update, t, state, commands }: {
             <option key={value.id} value={value.id}>{nodeTitle(value, t)}</option>)}
         </select>
       </label>}
-      {executable && <Choice label="flowWorkspace" options={workspaces} value={node.workspace ?? 'primary'} t={t}
+      {executable && <Choice caption="flowWorkspace" options={workspaces} value={node.workspace ?? 'primary'} t={t}
         change={(workspace) => { update({ workspace, relatedIndex: workspace === 'related' ? 0 : undefined }) }} />}
       {executable && node.workspace === 'related' && <label className={css.field}>{t('flowIndex')}
         <input type="number" min={1} max={50} value={(node.relatedIndex ?? 0) + 1}
@@ -250,6 +250,7 @@ export function Workflows({ state, commands, t, readOnly }: Pick<View, 'state' |
   const selectedVersion = version ?? current.versions.at(-1)?.version
   const isDefault = selectedVersion === state.defaultWorkflow?.version && current.id === state.defaultWorkflow?.template
   const change = (value: Partial<WorkflowEdit>) => {
+    if (disabled || (current.disabled && value.template !== null && edit.template !== null)) return
     setDraft({ ...edit, ...value })
     setSaved(false)
     clearFailure()
@@ -310,7 +311,7 @@ export function Workflows({ state, commands, t, readOnly }: Pick<View, 'state' |
           setFocus('')
         }}>
           {current.draft && <option value={0}>{t('pipelineDraft')}</option>}
-          {current.versions.toReversed().map(entry => <option key={entry.version} value={entry.version}>v{entry.version}</option>)}
+          {current.versions.toReversed().map(entry => <option key={entry.version} value={entry.version}>{t('roleVersion', { version: entry.version })}</option>)}
         </select>
       </label>
       <Button variant="outline" disabled={disabled || !!draft || isDefault || !selectedVersion || current.disabled || (!!current.draft && !version)}
@@ -328,7 +329,7 @@ export function Workflows({ state, commands, t, readOnly }: Pick<View, 'state' |
       <label className={css.field}>{t('flowName')}
         <input value={edit.name} maxLength={100} onChange={(event) => { change({ name: event.currentTarget.value }) }} />
       </label>
-      <Choice value={graph.purpose} options={{ code: 'flowCode', research: 'flowDocs' }} label="flowPurpose" t={t}
+      <Choice value={graph.purpose} options={{ code: 'flowCode', research: 'flowDocs' }} caption="flowPurpose" t={t}
         change={(purpose) => { changeGraph({ purpose }) }} />
       {draft && <Button variant="outline" disabled={busy} onClick={() => { open(current.id) }}>{t('flowDiscard')}</Button>}
       <Button variant="outline" disabled={disabled || !edit.name.trim() || !draft} onClick={() => { save(false) }}>{t('flowSave')}</Button>

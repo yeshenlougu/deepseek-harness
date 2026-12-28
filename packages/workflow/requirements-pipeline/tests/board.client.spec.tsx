@@ -4,7 +4,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Board } from '../src/client/board.tsx'
 import { en } from '../src/client/locale.ts'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { Commands, T } from '../src/client/view.ts'
 import type { InitialAnalysis, PipelineScheduleRule, PipelineState, RequirementId, RepositoryId, Run, RunId } from '../src/types.ts'
 

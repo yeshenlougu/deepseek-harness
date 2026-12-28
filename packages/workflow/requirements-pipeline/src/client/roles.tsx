@@ -106,10 +106,11 @@ function CreateDialog({ state, t, commands, busy: unavailable, close, created }:
         if (busy || unavailable) return
         const id = field(data, 'template').trim()
         const prompt = field(data, 'prompt').trim()
-        const invalid = !/^[a-z][a-z0-9-]{0,79}$/u.test(id) ? 'roleIdInvalid'
-          : state.templates.some(entry => entry.id === id) ? 'roleIdInUse'
-            : !prompt ? 'rolePromptRequired'
-              : prompt.length > 16_000 ? 'rolePromptLimit' : undefined
+        let invalid: Key | undefined
+        if (!/^[a-z][a-z0-9-]{0,79}$/u.test(id)) invalid = 'roleIdInvalid'
+        else if (state.templates.some(entry => entry.id === id)) invalid = 'roleIdInUse'
+        else if (!prompt) invalid = 'rolePromptRequired'
+        else if (prompt.length > 16_000) invalid = 'rolePromptLimit'
         if (invalid) {
           setValidation(invalid)
           return
@@ -246,10 +247,11 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
           const bindings = stageBindings(state, stage)
           const automatic = allowsStageAutomation(state.workflowDiagram, stage)
           const enabled = automatic && state.stageAutomation?.includes(stage) && !state.drainedStages?.includes(stage)
+          const manual = automatic ? 'roleAutoOptional' : 'roleManual'
           return <li className={css.node} key={stage}>
             <div className={css.identity}><span>{t(nodeNames[stage])}</span><code>{stage}</code></div>
             <div className={css.chips}>
-              <Tag tone={enabled ? 'success' : 'neutral'}>{t(enabled ? 'roleAutoEnabled' : automatic ? 'roleAutoOptional' : 'roleManual')}</Tag>
+              <Tag tone={enabled ? 'success' : 'neutral'}>{t(enabled ? 'roleAutoEnabled' : manual)}</Tag>
             </div>
             <div className={css.chips}><span className={css.meta}>{t('roleNodeBindingLabel')}</span>
               {bindings.length ? bindings.map(({ trigger, binding }) => <Tag key={trigger} tone="neutral">

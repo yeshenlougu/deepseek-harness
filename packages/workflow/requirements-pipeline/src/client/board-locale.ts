@@ -1,6 +1,6 @@
 /** Chinese labels for the board and its requirement dialogs. */
 export const boardZh = {
-  activityTitle: '操作记录', activityMore: '加载更早记录', activityEmpty: '暂无操作记录', activityHost: '宿主', activityAuto: '自动策略',
+  relatedRequired: '多仓库并行需要主仓库和至少一个关联仓库。', newAttempt: '使用当前配置重新执行', activityTitle: '操作记录', activityMore: '加载更早记录', activityEmpty: '暂无操作记录', activityHost: '宿主', activityAuto: '自动策略',
   activityRun: '运行详情', activityStatus: '执行与审批', activityPending: '待审批', activityReturned: '退回次数', activityWaived: '豁免次数',
   activityDuration: '平均耗时（秒）', activityCalls: '调用总数', activityAll: '全部状态', activityFilter: '状态筛选',
   activityBranches: '并行分支 {count}', activityFailure: '上次检查未通过', activityReopen: '重新打开',
@@ -101,7 +101,7 @@ export const boardZh = {
 
 /** English labels for the same board controls and states as the Chinese dictionary. */
 export const boardEn: Record<keyof typeof boardZh, string> = {
-  activityTitle: 'Activity', activityMore: 'Load earlier entries', activityEmpty: 'No activity yet', activityHost: 'Host',
+  relatedRequired: 'Select a primary and at least one related repository.', newAttempt: 'Run with current settings', activityTitle: 'Activity', activityMore: 'Load earlier entries', activityEmpty: 'No activity yet', activityHost: 'Host',
   activityAuto: 'Automatic policy', activityRun: 'Run details', activityStatus: 'Execution and approvals', activityPending: 'Awaiting approval',
   activityReturned: 'Returns', activityWaived: 'Exceptions', activityDuration: 'Mean duration (s)', activityCalls: 'Invocations',
   activityAll: 'All statuses', activityFilter: 'Status filter', activityBranches: '{count} parallel branches',

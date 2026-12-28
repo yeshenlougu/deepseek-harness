@@ -210,3 +210,22 @@ it('joins nested branches from the inside out exactly once', () => {
   expect(validateGraph(flow)).toBeUndefined()
   expect(simulateWorkflow(flow, input).steps).toEqual(['design', 'development', 'related', 'third', 'audit', 'acceptance', 'done'])
 })
+
+it('rejects damaged active nodes, missing checkout references and incomplete joins on reload', () => {
+  const { state, item } = parallelItem()
+  expect(stateSchema.safeParse(state).success).toBe(true)
+  const missing = structuredClone(state)
+  missing.repositories.pop()
+  expect(stateSchema.safeParse(missing).success).toBe(false)
+  const wrong = structuredClone(state)
+  wrong.requirements[0]!.stage = 'acceptance'
+  expect(stateSchema.safeParse(wrong).success).toBe(false)
+  item.workflow!.groups[0]!.closed = true
+  expect(stateSchema.safeParse(state).success).toBe(false)
+})
+
+it('holds invalid workflow references rather than selecting a fallback version', () => {
+  const { state, item } = parallelItem()
+  item.workflow!.version = 400
+  expect(stateSchema.safeParse(state).success).toBe(false)
+})

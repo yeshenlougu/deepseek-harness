@@ -193,3 +193,14 @@ export async function collectGitEvidence(
     files: files.slice(0, 500), changes: changes.slice(0, 500), truncated: files.length > 500 || changes.length > 500,
     stale: before.branch !== after.branch }
 }
+
+/** Resolve the fetch URL for Forge identity matching. The caller never persists the URL.
+ * @param path - Registered working tree.
+ * @param signal - Evidence request cancellation.
+ * @returns The current checkout's origin URL, or null for a local-only repository.
+ */
+export async function checkoutRemote(path: string, signal: AbortSignal): Promise<string | null> {
+  const remotes = await git(path, ['remote'], signal)
+  if (!remotes.split(/\r?\n/u).includes('origin')) return null
+  return git(path, ['remote', 'get-url', 'origin'], signal)
+}

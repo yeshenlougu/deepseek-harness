@@ -147,3 +147,18 @@ export function validateWorkflowDiagram(diagram: WorkflowDiagram): WorkflowDiagr
     if (returned !== undefined) reachable.add(returned)
   }
 }
+
+/** Determine whether any enabled or currently pinned version uses automatic starts in this lane.
+ * @param state - Board, templates and running requirements.
+ * @param stage - Role lane controlled by a switch.
+ * @returns Whether the switch can affect the current profile.
+ */
+export function configurableStage(state: PipelineState, stage: Stage): boolean {
+  if (allowsStageAutomation(state.workflowDiagram, stage)) return true
+  return state.workflows?.some(template => template.versions.some((version) => {
+    if (template.id === 'standard' && version.version === 1) return false
+    if (template.disabled && !state.requirements.some(item =>
+      item.workflow?.template === template.id && item.workflow.version === version.version)) return false
+    return version.definition.nodes.some(node => node.stage === stage && node.automatic)
+  })) === true
+}

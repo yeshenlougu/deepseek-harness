@@ -86,6 +86,18 @@ const documentList = z.array(z.object({
   nodeId, name: z.string().max(workflowDiagramLimits.maxNameLength), fileName: z.string().refine(isWorkflowDocumentName),
 })).max(workflowDiagramLimits.maxNodes)
 
+function savedAnalysis(initial: z.infer<typeof analysis>) {
+  return {
+    workspace: initial.workspace, status: initial.status,
+    ...(initial.directoryName === undefined ? {} : { directoryName: initial.directoryName }),
+    ...(initial.sessionId === undefined ? {} : { sessionId: initial.sessionId }),
+    ...(initial.sessionAvailable === undefined ? {} : { sessionAvailable: initial.sessionAvailable }),
+    ...(initial.retryOf === undefined ? {} : { retryOf: initial.retryOf }),
+    ...(initial.failure === undefined ? {} : { failure: initial.failure }),
+    ...(initial.error === undefined ? {} : { error: initial.error }),
+  }
+}
+
 /** Versioned profile data, with legacy field normalization before migration. */
 export const stateSchema: z.ZodType<PipelineState> = z.object({
   version: z.union([z.literal(1), z.literal(2)]), workflows: workflowsSchema.optional(),
@@ -196,15 +208,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
         ...entry, ...(actor === undefined ? {} : { actor }), ...(rollback === undefined ? {} : { rollback }),
         ...(reason === undefined ? {} : { reason }),
       })) }),
-      ...(initial === undefined ? {} : { analysis: {
-        workspace: initial.workspace, status: initial.status,
-        ...(initial.directoryName === undefined ? {} : { directoryName: initial.directoryName }),
-        ...(initial.sessionId === undefined ? {} : { sessionId: initial.sessionId }),
-        ...(initial.sessionAvailable === undefined ? {} : { sessionAvailable: initial.sessionAvailable }),
-        ...(initial.retryOf === undefined ? {} : { retryOf: initial.retryOf }),
-        ...(initial.failure === undefined ? {} : { failure: initial.failure }),
-        ...(initial.error === undefined ? {} : { error: initial.error }),
-      } }),
+      ...(initial === undefined ? {} : { analysis: savedAnalysis(initial) }),
       automaticMilestones: milestones ?? [...inherited],
     })),
     roles: {
