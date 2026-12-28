@@ -22,8 +22,8 @@ import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPip
 import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
-import { atVisit, migrateProfile, migrateRequirement, pinWorkflow, saveWorkflow, selectedWorkflow, selectActive } from './workflows.ts'
-import { nodeFor, publishedWorkflow, simulateWorkflow, standardWorkflow } from './graph.ts'
+import { atVisit, migrateProfile, migrateRequirement, pinWorkflow, predecessors, reopenVisit, saveWorkflow, selectedWorkflow, selectActive } from './workflows.ts'
+import { nodeFor, simulateWorkflow, standardWorkflow } from './graph.ts'
 import { validWorkflowReferences } from './graph-storage.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
@@ -104,9 +104,12 @@ function reserveInvocation(
   const repo = reserved.run.repo
   const history = state.runs.filter(run => run.item === item.id)
   const documents = archivedDocuments(item, history, state.workflowDiagram, true)
+  reserved.run.inputs = documents.map(({ runId, nodeId, revision }) => ({ runId, nodeId, ...(revision ? { revision } : {}) }))
   const repository = repo === null ? null : repositoryAt(state, repo)
   const repositories = reserved.run.repositories?.map(id => repositoryAt(state, id)) ?? (repository === null ? [] : [repository])
-  return { item, ...reserved, repository, repositories, history, documents }
+  const visit = item.workflow?.nodes.find(node => node.visit === item.visit)
+  const feedback = visit ? visit.feedback ?? '' : item.feedback
+  return { item: { ...item, feedback }, ...reserved, repository, repositories, history, documents }
 }
 
 const absoluteDirectory = z.string().max(4_096).refine(isAbsolute, 'Enter an absolute Host directory.')
@@ -880,7 +883,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
   private planRollback(state: PipelineState, id: RequirementId): RollbackPlan {
     const item = state.requirements.find(entry => entry.id === id)
     requireCondition(item, 'missing', 'The requirement could not be found.')
-    const to = rollbackDestination(item)
+    const inputs = predecessors(state, item)
+    const to = inputs[0]?.stage ?? rollbackDestination(item)
     requireCondition(to, 'invalid', 'Technical analysis is the first stage.')
     const entryVisit = item.transitions?.findLast(entry => entry.stage === item.stage)?.visit ?? item.visit
     const runs = state.runs.filter(run => run.item === id && run.stage === item.stage && run.visit >= entryVisit && run.visit <= item.visit)
@@ -890,7 +894,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     }
     const branch = `dsh-recovery/${id}-${item.visit}`
     const branches = [...checkpoints].map(([repo, commit]) => ({ repo, commit, branch, path: repositoryAt(state, repo).path }))
-    return { from: item.stage, to, visit: item.visit, branches,
+    return { from: item.stage, to, visit: item.visit, branches, ...(inputs.length ? { predecessors: inputs } : {}),
       running: runs.some(run => run.status === 'running' || openDiscussion(run)) }
   }
 
@@ -920,13 +924,16 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param id - Requirement to move back.
    * @param visit - Current visit shown in the rollback preview.
    * @param reason - Optional reason shown in the stage history.
+   * @param target - One of the predecessor visits shown in the preview.
    */
-  @Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void> {
+  @Remote async rollbackStage(id: RequirementId, visit: number, reason: string, target?: number): Promise<void> {
     await this.owner(async () => {
       const explanation = text(reason, 4_000, true)
       await this.transact((state) => {
         this.requireNoRollback(id)
-        requireCondition(this.planRollback(state, id).visit === visit, 'invalid', 'Refresh the rollback preview because the requirement changed stages.')
+        const plan = this.planRollback(state, id)
+        requireCondition(plan.visit === visit && (target === undefined || plan.predecessors?.some(value => value.visit === target)),
+          'invalid', 'Refresh the rollback preview because the requirement changed stages.')
         this.rollingBack.add(id)
       }, () => false)
       try {
@@ -934,6 +941,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
         const stopping = records.flatMap(run => this.invocationControllers.get(run.id) ?? [])
         for (const active of stopping) active.controller.abort()
         await Promise.all(stopping.map(active => active.task))
+        for (const run of records.filter(record => record.turnActive)) {
+          const agent = this.discussionHandles.get(run.sessionId as SessionId)?.agent
+          if (agent) {
+            agent.cancel({ kind: 'user' })
+            await this.releaseTurn(agent)
+          }
+        }
         const closed = await this.transact((state) => {
           const plan = this.planRollback(state, id)
           requireCondition(plan.visit === visit, 'invalid', 'Refresh the rollback preview because the requirement changed stages.')
@@ -949,25 +963,16 @@ export default class RequirementsPipeline extends TypertRemoteService {
             const { workspace, directoryName } = item.analysis
             item.analysis = { workspace, status: 'queued', ...(directoryName === undefined ? {} : { directoryName }) }
           }
-          if (item.workflow) {
-            const cursor = item.workflow
-            const graph = publishedWorkflow(state, cursor)?.definition
-            const prior = cursor.nodes.findLast(node => node.visit < item.visit
-              && graph?.nodes.some(value => value.id === node.nodeId && value.stage === plan.to))
-            requireCondition(prior || cursor.template === standardWorkflow, 'invalid', 'Choose a completed workflow visit.')
-            const from = prior?.visit ?? item.visit
-            for (const node of cursor.nodes) {
-              if (node.visit >= from) node.status = 'invalidated'
+          const predecessor = target ?? plan.predecessors?.[0]?.visit
+          if (item.workflow && predecessor !== undefined) reopenVisit(state, item, predecessor, explanation)
+          else {
+            enterStage(item, plan.to, 'owner')
+            if (item.workflow) {
+              for (const node of item.workflow.nodes) if (node.status === 'active') node.status = 'invalidated'
+              item.workflow.lastVisit = item.visit
+              item.workflow.nodes.push({ nodeId: plan.to, visit: item.visit, parents: [], path: [], status: 'active', held: true })
             }
-            for (const run of state.runs) {
-              if (run.item === id && run.visit >= from && run.reviewId) run.approval = 'invalidated'
-            }
-            const nodeId = prior?.nodeId ?? plan.to
-            cursor.nodes.push({ nodeId, visit: ++cursor.lastVisit, parents: prior?.parents ?? [], path: prior?.path ?? [], status: 'active' })
-            selectActive(state, item, cursor)
-            item.transitions ??= []
-            item.transitions.push({ stage: item.stage, visit: item.visit, actor: 'owner' })
-          } else enterStage(item, plan.to, 'owner')
+          }
           const transition = item.transitions?.at(-1)
           if (transition) {
             transition.rollback = true

@@ -155,11 +155,14 @@ export async function migrateProfile(ctx: Context, raw: unknown, state: Pipeline
   state.migration = { at: Date.now(), backup }
   for (const item of state.requirements) {
     const nodes: NodeInstance[] = []
-    for (const entry of item.transitions ?? []) {
+    const history = item.transitions ?? []
+    for (const entry of history) {
       if (entry.visit >= item.visit) continue
-      nodes.push({ visit: entry.visit, nodeId: entry.stage, status: 'invalidated', parents: [], path: [] })
+      const previous = nodes.at(-1)
+      nodes.push({ visit: entry.visit, nodeId: entry.stage, status: 'historical', parents: previous ? [previous.visit] : [], path: [] })
     }
-    nodes.push({ visit: item.visit, nodeId: item.stage, status: 'active', parents: [], path: [] })
+    const previous = nodes.at(-1)
+    nodes.push({ visit: item.visit, nodeId: item.stage, status: 'active', parents: previous ? [previous.visit] : [], path: [] })
     item.workflow = { ...state.defaultWorkflow, lastVisit: item.visit, nodes, groups: [], reworks: [] }
     if (item.stage !== 'done') item.manualResume = true
     if (item.analysis) delete item.analysis.retryOf
@@ -176,4 +179,62 @@ export async function migrateProfile(ctx: Context, raw: unknown, state: Pipeline
     }
   }
   return true
+}
+
+/** Return the actual input visits of a workflow step, including the inputs of a completed join.
+ * @param state - Published definition.
+ * @param item - Current requirement and its dependency history.
+ * @returns Visits the owner may reopen without guessing from stage names.
+ */
+export function predecessors(state: PipelineState, item: Requirement) {
+  const cursor = item.workflow
+  if (!cursor) return []
+  const graph = publishedWorkflow(state, cursor)?.definition
+  const current = cursor.nodes.find(node => node.visit === item.visit)
+  return (current?.parents ?? []).flatMap((visit) => {
+    const entry = cursor.nodes.find(node => node.visit === visit)
+    const node = graph?.nodes.find(value => value.id === entry?.nodeId)
+    return node?.stage ? [{ visit, stage: node.stage, nodeId: node.id }] : []
+  })
+}
+
+/** Invalidate one visit and its dependent results. Other branches retain their approvals and arrivals.
+ * @param state - Transaction draft.
+ * @param item - Requirement owning the workflow.
+ * @param target - Actual visit to repeat.
+ * @param reason - Explanation visible to the next invocation.
+ * @returns New active visit number.
+ */
+export function reopenVisit(state: PipelineState, item: Requirement, target: number, reason: string): number {
+  const cursor = item.workflow
+  const prior = cursor?.nodes.find(node => node.visit === target)
+  requireCondition(cursor && prior && prior.status !== 'invalidated', 'invalid', 'Choose a valid previous visit.')
+  const invalid = new Set([target])
+  for (const node of cursor.nodes) {
+    if (node.parents.some(visit => invalid.has(visit))) invalid.add(node.visit)
+    if (invalid.has(node.visit)) node.status = 'invalidated'
+  }
+  const reopened = new Set(prior.path.map(slot => slot.group))
+  for (const group of cursor.groups) {
+    const slot = prior.path.find(slot => slot.group === group.id)
+    const affected = group.arrivals.some(value => value.parents.some(visit => invalid.has(visit)))
+    const abandoned = cursor.nodes.some(node => invalid.has(node.visit) && node.path.some(value => value.group === group.id))
+    if (reopened.has(group.id)) {
+      group.closed = false
+      group.arrivals = group.arrivals.filter(value => value.branch !== slot?.branch && !value.parents.some(visit => invalid.has(visit)))
+    } else if (affected || abandoned) {
+      group.closed = true
+      group.arrivals = []
+    }
+  }
+  for (const run of state.runs) {
+    if (run.item === item.id && invalid.has(run.visit) && run.reviewId) run.approval = 'invalidated'
+  }
+  const visit = ++cursor.lastVisit
+  cursor.nodes.push({ nodeId: prior.nodeId, visit, parents: [...prior.parents], path: structuredClone(prior.path),
+    status: 'active', held: true, ...(reason ? { feedback: reason } : {}) })
+  selectActive(state, item, cursor)
+  item.transitions ??= []
+  item.transitions.push({ stage: atVisit(state, item, visit).stage, visit, actor: 'owner', rollback: true, ...(reason ? { reason } : {}) })
+  return visit
 }

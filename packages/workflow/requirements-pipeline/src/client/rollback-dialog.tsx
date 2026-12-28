@@ -18,6 +18,7 @@ export function RollbackDialog({ item, visit, commands, t, onClose }: {
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [prepared, setPrepared] = useState(false)
+  const [target, setTarget] = useState<number>()
   const [reason, setReason] = useState('')
   const { action, busy, failure } = usePipelineAction(t)
   useEffect(() => {
@@ -36,7 +37,7 @@ export function RollbackDialog({ item, visit, commands, t, onClose }: {
     description={item.title} className={css.reasonDialog ?? ''} contentClassName={css.reasonContent ?? ''} footer={<>
       <Button variant="outline" onClick={close} disabled={busy}>{t('cancel')}</Button>
       <Button variant="primary" disabled={!plan || stale || busy} onClick={() => {
-        action(() => commands.rollbackStage(item.id, visit, reason), onClose)
+        action(() => commands.rollbackStage(item.id, visit, reason, target), onClose)
       }}>{t('boardRollback')}</Button>
     </>}>
     {stale && <p role="alert">{t('requestBlocked')}</p>}
@@ -44,6 +45,11 @@ export function RollbackDialog({ item, visit, commands, t, onClose }: {
     {!plan && !loadFailed && <p role="status">{t('loading')}</p>}
     {plan && <div className={css.rollbackBody}>
       <p>{t('boardRollbackFlow', { from: t(plan.from), to: t(plan.to) })}</p>
+      {(plan.predecessors?.length ?? 0) > 1 && <label className={css.operationField}>{t('flowMapped')}
+        <select value={target ?? plan.predecessors?.[0]?.visit} onChange={(event) => { setTarget(Number(event.currentTarget.value)) }}>
+          {plan.predecessors?.map(entry => <option key={entry.visit} value={entry.visit}>{entry.nodeId} · {t(entry.stage)}</option>)}
+        </select>
+      </label>}
       {plan.running && <p>{t('boardRollbackStopsWork')}</p>}
       <label className={css.operationField}>{t('boardRollbackReason')}
         <textarea rows={3} maxLength={4000} disabled={busy} value={reason} onChange={(event) => { setReason(event.currentTarget.value) }} />

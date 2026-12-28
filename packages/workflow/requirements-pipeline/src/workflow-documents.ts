@@ -1,7 +1,7 @@
 /** Resolve node filenames and select committed archive references for the detail view. */
 import { nodeFor, standardWorkflow } from './graph.ts'
 import { activeStagePath, automaticMilestones } from './milestones.ts'
-import type { PipelineState, Requirement, Run, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDocument } from './types.ts'
+import type { PipelineState, Requirement, RevisionId, Run, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDocument } from './types.ts'
 
 /** Maximum length of a saved, editable document. */
 export const workflowDocumentLimit = 64_000
@@ -10,6 +10,7 @@ export const workflowDocumentLimit = 64_000
 export interface ArchivedDocument extends WorkflowDocument {
   stage: Stage
   runId: Run['id']
+  revision?: RevisionId | undefined
 }
 
 const defaultNames: Record<Stage, string> = {
@@ -53,7 +54,16 @@ export function documentsForStage(diagram: WorkflowDiagram | undefined, stage: S
 export function archivedDocuments(
   item: Requirement, runs: readonly Run[], diagram: WorkflowDiagram | undefined, activeOnly = false,
 ): ArchivedDocument[] {
-  const path = activeOnly && item.transitions?.some(transition => transition.rollback) ? activeStagePath(item) : undefined
+  const cursor = item.workflow
+  const parents = new Set<number>()
+  const visits = new Map(cursor?.nodes.map(node => [node.visit, node]))
+  if (cursor && activeOnly) {
+    for (const parent of visits.get(item.visit)?.parents ?? []) parents.add(parent)
+    for (const visit of parents) {
+      for (const parent of visits.get(visit)?.parents ?? []) parents.add(parent)
+    }
+  }
+  const path = !cursor && activeOnly && item.transitions?.some(transition => transition.rollback) ? activeStagePath(item) : undefined
   const pastVisits = new Set<string>()
   let nextStage = item.stage
   let nextVisit = item.visit
@@ -66,10 +76,17 @@ export function archivedDocuments(
   const documents = new Map<string, ArchivedDocument>()
   for (const run of runs) {
     if (run.status !== 'success') continue
+    if (cursor && activeOnly) {
+      const node = visits.get(run.visit)
+      if (!parents.has(run.visit) || node?.status === 'invalidated' || (node?.runId && node.runId !== run.id)) continue
+    }
     if (path && !path.some(entry => entry.stage === run.stage && run.visit >= entry.visit
       && run.visit < (item.transitions?.find(next => next.visit > entry.visit)?.visit ?? item.visit))) continue
     const archived = run.documents ?? (pastVisits.has(run.id) && run.trigger !== 'chat' ? documentsForStage(diagram, run.stage) : [])
-    for (const document of archived) documents.set(document.nodeId, { ...document, stage: run.stage, runId: run.id })
+    for (const document of archived) {
+      const revision = run.revisions?.findLast(value => value.nodeId === document.nodeId)?.id
+      documents.set(document.nodeId, { ...document, stage: run.stage, runId: run.id, ...(revision ? { revision } : {}) })
+    }
   }
   return [...documents.values()]
 }

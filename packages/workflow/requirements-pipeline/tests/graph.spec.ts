@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
 import { beginWorkflow, routeDecision, simulateWorkflow, starterWorkflows, validateGraph } from '../src/graph.ts'
+import { archivedDocuments } from '../src/workflow-documents.ts'
+import { stateSchema } from '../src/storage.ts'
 import { definitionSchema } from '../src/graph-storage.ts'
-import { advance, canAutoReturn, decide, decisionFor, initialState, openReview, reserve, reviewHuman } from '../src/workflow.ts'
-import { pinWorkflow, saveWorkflow, selectedWorkflow } from '../src/workflows.ts'
+import { advance, canAutoReturn, nextAutomatic, decide, decisionFor, initialState, openReview, reserve, reviewHuman } from '../src/workflow.ts'
+import { atVisit, pinWorkflow, predecessors, reopenVisit, saveWorkflow, selectedWorkflow } from '../src/workflows.ts'
 import type { RepositoryId, Requirement, RequirementId, SimulationInput } from '../src/types.ts'
 
 const input: SimulationInput = { repository: true, related: true, criteria: true, priority: 'normal', fail: [] }
@@ -119,4 +121,92 @@ it('limits automatic returns to two explicit failures per node across new visits
   expect(item.stage).toBe('audit')
   expect(item.workflow?.reworks).toEqual([{ nodeId: 'audit', count: 2 }])
   expect(state.runs.at(-1)?.approval).toBe('pending')
+})
+
+function parallelItem(same = false) {
+  const state = initialState()
+  const item = sampleItem()
+  const primary = item.repo!
+  const secondary = randomUUID() as RepositoryId
+  item.relatedRepos = [secondary]
+  state.repositories = [{ id: primary, path: '/checkout/one' }, { id: secondary, path: same ? '/checkout/one' : '/checkout/two' }]
+  state.requirements.push(item)
+  state.concurrency = { ...state.concurrency!, development: 2 }
+  state.stageAutomation = ['development', 'audit']
+  pinWorkflow(state, item, { template: template('multi-repo').id, version: 1 })
+  const design = reserve(state, item, 'finalize', '', null).run
+  design.status = 'success'
+  design.stageResult = { verdict: 'pass', summary: 'Approved design', tests: [], criteria: [{ index: 1, verdict: 'pass', evidence: 'Design' }] }
+  openReview(design)
+  advance(state, item)
+  return { state, item, design, primary, secondary }
+}
+
+it('holds the complete checkout set and dispatches different workspaces independently', () => {
+  for (const same of [true, false]) {
+    const { state, item, primary, secondary } = parallelItem(same)
+    const first = nextAutomatic(state)!
+    const work = reserve(state, first, 'run', '', null).run
+    expect(work.repo).toBe(primary)
+    const second = atVisit(state, item, 3)
+    if (same) {
+      expect(nextAutomatic(state)).toBeUndefined()
+      expect(() => reserve(state, second, 'run', '', null)).toThrow('repository has an active invocation')
+    } else {
+      expect(nextAutomatic(state)?.visit).toBe(second.visit)
+      const other = reserve(state, second, 'run', '', null).run
+      expect(other.repo).toBe(secondary)
+      expect(other.sessionId).not.toBe(work.sessionId)
+    }
+    expect(nextAutomatic(state)).toBeUndefined()
+  }
+})
+
+it('retains a successful sibling through restart, retry and a later rollback through the all-join', () => {
+  const { state, item, design } = parallelItem()
+  const left = reserve(state, item, 'run', '', null).run
+  const rightItem = atVisit(state, item, 3)
+  const right = reserve(state, rightItem, 'run', '', null).run
+  left.status = 'success'
+  left.stageResult = design.stageResult
+  openReview(left)
+  advance(state, item, true)
+  expect(item.visit).toBe(3)
+  expect(archivedDocuments(item, state.runs, undefined, true).map(doc => doc.nodeId)).toEqual(['design'])
+  right.status = 'failed'
+  const resumed = stateSchema.parse(JSON.parse(JSON.stringify(state)))
+  const restored = resumed.requirements[0]!
+  expect(nextAutomatic(resumed)).toBeUndefined()
+  const retry = reserve(resumed, restored, 'run', '', right.id).run
+  retry.status = 'success'
+  retry.stageResult = design.stageResult
+  openReview(retry)
+  advance(resumed, restored, true)
+  expect(restored.stage).toBe('audit')
+  expect(predecessors(resumed, restored).map(node => node.visit)).toEqual([2, 3])
+  expect(archivedDocuments(restored, resumed.runs, undefined, true).map(doc => doc.nodeId)).toEqual(['design', 'development', 'related'])
+  const reopened = reopenVisit(resumed, restored, 3, 'Revise related repository')
+  expect(restored.workflow?.groups[0]?.arrivals).toEqual([{ branch: 0, parents: [2] }])
+  expect(nextAutomatic(resumed)).toBeUndefined()
+  const revised = reserve(resumed, restored, 'run', '', null).run
+  revised.status = 'success'
+  revised.stageResult = design.stageResult
+  openReview(revised)
+  advance(resumed, restored, true)
+  expect(restored.workflow?.nodes.at(-1)?.parents).toEqual([2, reopened])
+  expect(restored.workflow?.nodes.filter(value => value.status === 'active')).toHaveLength(1)
+  expect(stateSchema.parse(resumed)).toEqual(resumed)
+})
+
+it('joins nested branches from the inside out exactly once', () => {
+  const flow = graph('multi-repo')
+  flow.nodes.push({ id: 'inner', name: 'Inner', kind: 'split', pair: 'finish' },
+    { id: 'finish', name: 'Finish', kind: 'join', pair: 'inner' },
+    { id: 'third', name: 'Third', kind: 'human', stage: 'development' })
+  flow.routes.find(value => value.source === 'split' && value.target === 'related')!.target = 'inner'
+  flow.routes.find(value => value.source === 'related')!.target = 'finish'
+  flow.routes.push({ source: 'inner', target: 'related', port: 'branch' }, { source: 'inner', target: 'third', port: 'branch' },
+    { source: 'third', target: 'finish', port: 'pass' }, { source: 'finish', target: 'join', port: 'pass' })
+  expect(validateGraph(flow)).toBeUndefined()
+  expect(simulateWorkflow(flow, input).steps).toEqual(['design', 'development', 'related', 'third', 'audit', 'acceptance', 'done'])
 })

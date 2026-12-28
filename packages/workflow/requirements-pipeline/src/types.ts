@@ -78,6 +78,8 @@ export interface CheckoutIdentity { repo: RepositoryId; branch: string; commit: 
 export interface RollbackPlan {
   from: Stage
   to: Stage
+  /** All actual predecessor visits when a joined review has several inputs. */
+  predecessors?: { visit: number; nodeId: string; stage: Stage }[] | undefined
   visit: number
   running: boolean
   branches: { repo: RepositoryId; path: string; commit: string; branch: string }[]
@@ -219,6 +221,8 @@ export interface Run extends Binding {
   retryOf: RunId | null
   /** Exact node of the pinned workflow. Absent for pre-versioning invocations. */
   nodeId?: string | undefined
+  /** Ordered upstream versions read by this invocation, including any returned report. */
+  inputs?: { runId: RunId; nodeId: string; revision?: RevisionId | undefined }[] | undefined
   /** The follow-up turn holds the same repositories until all child work settles. */
   turnActive?: true | undefined
   turnIssue?: 'busy' | 'changed' | 'interrupted' | undefined
@@ -359,8 +363,11 @@ export interface WorkflowTemplate {
 export interface NodeInstance {
   nodeId: string
   visit: number
-  status: 'active' | 'approved' | 'returned' | 'invalidated'
+  status: 'active' | 'approved' | 'returned' | 'invalidated' | 'historical'
   parents: number[]
+  /** Only this reopened branch waits for a manual start. */
+  held?: true | undefined
+  feedback?: string | undefined
   path: { group: number; branch: number }[]
   actor?: 'automatic' | 'owner' | undefined
   reason?: string | undefined

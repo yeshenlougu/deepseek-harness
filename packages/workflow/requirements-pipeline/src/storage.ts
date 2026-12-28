@@ -105,6 +105,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     repositories: z.array(repositoryId).optional(), initialAnalysis: z.literal(true).optional(),
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
+    inputs: z.array(z.object({ runId, nodeId, revision: revisionId.optional() })).optional(),
     nodeId: nodeId.optional(), turnActive: z.literal(true).optional(), turnIssue: z.enum(['busy', 'changed', 'interrupted']).optional(),
     baseline: z.array(z.object({
       repo: repositoryId, branch: z.string(), commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u).nullable(),

@@ -36,7 +36,8 @@ export const workflowsSchema = z.array(z.object({
 export const instanceSchema = workflowReferenceSchema.extend({
   lastVisit: positive,
   nodes: z.array(z.object({
-    nodeId: id, visit: positive, status: z.enum(['active', 'approved', 'returned', 'invalidated']),
+    nodeId: id, visit: positive, status: z.enum(['active', 'approved', 'returned', 'invalidated', 'historical']),
+    held: z.literal(true).optional(), feedback: z.string().max(4_000).optional(),
     parents: z.array(positive), path: z.array(z.object({ group: positive, branch: z.int().nonnegative() })),
     actor: z.enum(['automatic', 'owner']).optional(), reason: z.string().max(4_000).optional(), at: z.number().optional(),
     runId: z.uuid().transform(value => value as RunId).optional(),

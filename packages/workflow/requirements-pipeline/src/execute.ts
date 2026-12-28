@@ -107,7 +107,7 @@ export async function executeRole(
     for (const document of documents.slice(-12)) {
       const source = history.find(entry => entry.id === document.runId)
       requireCondition(source, 'missing', 'The input document belongs to an unavailable run.')
-      const text = await readRevision(source, document)
+      const text = await readRevision(source, document, document.revision)
       if (text !== null) archivedDocuments.push({ fileName: document.fileName, markdown: text.slice(0, 4_000) })
     }
     const linked = run.repositories !== undefined && cwd !== repository?.path

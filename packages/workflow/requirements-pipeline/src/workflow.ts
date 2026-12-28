@@ -203,7 +203,7 @@ function reasonFor(state: PipelineState, item: Requirement, index: DispatchIndex
   if (node?.kind === 'human') return 'review'
   if (!automaticTrigger(state, item.stage, item)) return item.stage === 'done' ? 'complete' : 'node'
   if (!initial?.retryOf) {
-    if (item.registered || item.manualResume) return 'manual'
+    if (item.registered || item.manualResume || item.workflow?.nodes.find(node => node.visit === item.visit)?.held) return 'manual'
     if (state.paused) return 'paused'
     if (item.autoExcluded) return 'excluded'
     if (state.drainedStages?.includes(item.stage)) return 'drained'
@@ -416,7 +416,7 @@ function routeReviewedNode(
   if (returning) {
     original.feedback = request.reason
     port = request.action === 'request-info' ? 'retry' : 'return'
-    if (port === 'retry' || !graph.routes.some(edge => edge.source === visit.nodeId && edge.port === 'return')) original.manualResume = true
+    if (!graph.routes.some(edge => edge.source === visit.nodeId && edge.port === 'return')) port = 'retry'
   }
   visit.actor = actor
   visit.at = Date.now()
@@ -426,6 +426,8 @@ function routeReviewedNode(
   const activated = routeDecision(graph, cursor, visit, routeInputs(original), port)
   selectActive(state, original, cursor)
   for (const next of activated) {
+    if (returning) next.feedback = request.reason
+    if (port === 'retry') next.held = true
     const stage = atVisit(state, original, next.visit).stage
     if (stage === 'analysis' && original.analysis) original.analysis = { workspace: original.analysis.workspace, status: 'queued' }
     original.transitions ??= []
@@ -519,6 +521,8 @@ export function reserve(
   const original = state.requirements.find(value => value.id === item.id) ?? item
   delete original.manualResume
   delete original.registered
+  const activeNode = original.workflow?.nodes.find(node => node.visit === item.visit)
+  if (activeNode) delete activeNode.held
   state.runs.push(run)
   return { run, prompt: version.prompt }
 }
