@@ -9,7 +9,7 @@ import { Workflows } from './workflows.tsx'
 import { Board } from './board.tsx'
 import { Repositories } from './repositories.tsx'
 import { Roles } from './roles.tsx'
-import { RunHistory } from './run-history.tsx'
+import { Activity, FullHistory } from './activity.tsx'
 import { Settings } from './settings.tsx'
 import { stages, usePipelineAction } from './view.ts'
 import type { Commands, View } from './view.ts'
@@ -37,9 +37,12 @@ function Dashboard({ state, t, commands, onBoard }: View & { onBoard: () => void
   const counts = new Map(stages.map(stage => [stage, 0]))
   for (const item of state.requirements) counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1)
   const titles = new Map<string, string>(state.requirements.map(item => [item.id, item.title]))
-  const availableAnalysisSessions = new Set(state.requirements.flatMap(({ analysis }) =>
-    analysis?.sessionAvailable && analysis.sessionId ? [analysis.sessionId] : [],
-  ))
+  const stats = state.statistics
+  const counters = stats && [
+    ['running', stats.active], ['activityPending', stats.pending], ['blocked', stats.blocked], ['runFailed', stats.failed],
+    ['activityReturned', stats.returned], ['activityWaived', stats.waived], ['activityCalls', stats.totalRuns],
+    ['activityDuration', Math.round(stats.averageMs / 100) / 10],
+  ] as const
   return <div className={css.dashboard}>
     <header className={css.dashboardHeading}>
       <div>
@@ -48,6 +51,13 @@ function Dashboard({ state, t, commands, onBoard }: View & { onBoard: () => void
       </div>
       <Button variant="primary" size="sm" onClick={onBoard}>{t('dashboardOpenBoard')}</Button>
     </header>
+    {counters && <section className={css.dashboardPanel} aria-labelledby={`${id}-activity`}>
+      <header className={css.dashboardSection}><h3 id={`${id}-activity`}>{t('activityStatus')}</h3></header>
+      <dl className={css.stageTotals}>
+        {counters.map(([label, count]) => <div key={label} className={css.stageTotal}><dt>{t(label)}</dt><dd>{count}</dd></div>)}
+      </dl>
+    </section>}
+    <Activity id={null} t={t} commands={commands} />
     <section className={css.dashboardPanel} aria-labelledby={`${id}-stages`}>
       <header className={css.dashboardSection}>
         <h3 id={`${id}-stages`}>{t('dashboardStages')}</h3>
@@ -64,13 +74,12 @@ function Dashboard({ state, t, commands, onBoard }: View & { onBoard: () => void
         <h3 id={`${id}-calls`}>{t('dashboardRecentCalls')}</h3>
         <p>{t('dashboardRecentOrder')}</p>
       </header>
-      <RunHistory runs={state.runs} t={t} openSession={commands.openSession} titles={titles}
-        canOpenSession={run => !run.initialAnalysis || availableAnalysisSessions.has(run.sessionId)} />
+      <FullHistory id={null} t={t} commands={commands} titles={titles} revision={state.revision} />
     </section>
   </div>
 }
 
-/** Render the pipeline's five views with one authoritative profile resource.
+/** Render the pipeline views with one authoritative profile resource.
  * @param props - injected resource hook, pipeline commands, and panel navigation.
  * @returns the pipeline page, retaining its tab views while open.
  */
@@ -136,7 +145,7 @@ export function PipelinePage({ t, useResource, renderFactorySlot, commands, refr
       key={name} hidden={tab !== name} id={`${id}-${name}-view`}
       aria-labelledby={`${id}-${name}`} role="tabpanel" tabIndex={0}>
       {view && name === 'board' && <Board state={view.state} t={t} commands={commands} readOnly={stale} onRefresh={refresh} />}
-      {view && name === 'dashboard' && <Dashboard {...view} onBoard={() => { focusTab('board') }} />}
+      {view && tab === 'dashboard' && name === 'dashboard' && <Dashboard {...view} onBoard={() => { focusTab('board') }} />}
       {view && name === 'repositories' && <Repositories {...view} renderFactorySlot={renderFactorySlot} />}
       {view && name === 'workflows' && <Workflows {...view} readOnly={stale} />}
       {view && name === 'roles' && <Roles {...view} active={tab === name} />}

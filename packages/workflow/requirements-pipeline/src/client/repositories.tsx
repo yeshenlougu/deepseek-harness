@@ -143,7 +143,9 @@ function RepositoryDetail({ t, repo, status, occupied, busy, check, fetch }: {
     </div>
     {occupied && <p className={styles.muted}>{t('repoActive')}</p>}
     {!!status?.changes.length && <p className={styles.muted}>{t('repoUnsupported')}</p>}
-    <section className={styles.detailSection}><h3>{t('repoLastCommit')}</h3><p className={styles.muted}>{t('repoUnavailable')}</p></section>
+    <section className={styles.detailSection}><h3>{t('repoLastCommit')}</h3>
+      <code>{status?.commit ?? t('activityClean')}</code>
+    </section>
     <section className={styles.detailSection}>
       <h3>{t('repoChanges')}</h3>
       {status?.changes.length ? <ul className={styles.files}>{status.changes.map(line => <li key={line}><code>{line}</code></li>)}</ul>
@@ -386,7 +388,7 @@ export function Repositories({ state, t, commands, busy, renderFactorySlot }: Vi
           {repos.map((repo) => {
             const current = statuses.get(repo.id)
             const latest = state.runs.findLast(run => run.baseline?.some(entry => entry.repo === repo.id))
-            const commit = latest?.delivery?.find(entry => entry.repo === repo.id)?.after
+            const commit = current?.commit ?? latest?.delivery?.find(entry => entry.repo === repo.id)?.after
               ?? latest?.baseline?.find(entry => entry.repo === repo.id)?.commit
             const holder = state.runs.find(run => holdsCheckout(run) && (run.repo === repo.id || run.repositories?.includes(repo.id)))
             const owner = state.requirements.find(item => item.id === holder?.item)

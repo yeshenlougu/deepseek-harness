@@ -20,7 +20,7 @@ const profile = 'dsh-resource://requirements-pipeline/profile'
 const previewKind = 'requirements-pipeline-document'
 const previewPrefix = `dsh-resource://${previewKind}/session/`
 
-type Api = Pick<Context['remote']['requirementsPipeline'], 'resumeDiscussion' | 'endDiscussion' | 'generateDiscussionDraft'
+type Api = Pick<Context['remote']['requirementsPipeline'], 'runDetail' | 'resumeDiscussion' | 'endDiscussion' | 'generateDiscussionDraft'
   | 'saveDiscussionDraft' | 'adoptDiscussionDrafts' | 'finalizeDiscussion' | 'readSessionArchive'>
 
 function selectRun(state: PipelineState | undefined, sessionId: SessionId): Run | undefined {
@@ -114,6 +114,8 @@ function Preview({ id, run, item, api, readOnly, t, previous }: {
 }) {
   const targets = run.archiveTargets ?? run.documents ?? []
   const [selected, setSelected] = useState('')
+  const [previousBody, setPreviousBody] = useState<Run>()
+  const previousId = previous?.id
   const target = targets.find(value => value.nodeId === selected) ?? targets[0]
   const nodeId = target?.nodeId
   const saved = run.drafts?.find(value => value.nodeId === nodeId)?.markdown ?? null
@@ -123,7 +125,8 @@ function Preview({ id, run, item, api, readOnly, t, previous }: {
   const [confirmation, setConfirmation] = useState<{ drafts: NonNullable<Run['drafts']>; criteria: Requirement['tasks'] }>()
   const [reason, setReason] = useState<string>()
   const { action, busy, failure } = usePipelineAction(t)
-  const ready = openDiscussion(run) && run.status === 'success' && item.stage === run.stage && item.visit === run.visit
+  const activeVisit = item.workflow?.nodes.some(node => node.visit === run.visit && node.status === 'active')
+  const ready = openDiscussion(run) && run.status === 'success' && (activeVisit || (item.stage === run.stage && item.visit === run.visit))
   const allowed = ready && !readOnly && !item.block && !run.turnActive
   const canFinalize = allowed && item.repo !== null && item.tasks.length > 0
   const markdown = archived ? (body?.nodeId === nodeId ? body?.markdown : undefined) : saved
@@ -163,9 +166,11 @@ function Preview({ id, run, item, api, readOnly, t, previous }: {
       {markdown ? <MarkdownText text={markdown} labels={labels} omitHtml />
         : <p>{t(markdown === undefined ? 'boardDocumentLoading' : archived ? 'boardDocumentMissing' : 'pipelineNoDraft')}</p>}
       {allowed && !run.drafts?.length && previous && <details>
-        <summary>{t('pipelineDraftSource')}</summary>
-        {previous.drafts?.map(entry => <MarkdownText key={entry.nodeId} text={entry.markdown} labels={labels} omitHtml />)}
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => { action(() => api.adoptDiscussionDrafts(id, previous.id)) }}>
+        <summary onClick={() => {
+          if (previousId && previousBody?.id !== previousId) action(() => api.runDetail(previousId), setPreviousBody)
+        }}>{t('pipelineDraftSource')}</summary>
+        {previousBody?.drafts?.map(entry => <MarkdownText key={entry.nodeId} text={entry.markdown} labels={labels} omitHtml />)}
+        <Button size="sm" variant="outline" disabled={busy || previousBody?.id !== previousId} onClick={() => { action(() => api.adoptDiscussionDrafts(id, previous.id)) }}>
           {t('pipelineAdopt')}
         </Button>
       </details>}

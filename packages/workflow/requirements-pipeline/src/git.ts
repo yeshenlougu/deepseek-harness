@@ -90,11 +90,12 @@ export async function status(path: string, signal: AbortSignal): Promise<Reposit
   const porcelain = await git(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=normal'], signal)
   const lines = porcelain.split('\n')
   const branch = lines.find(line => line.startsWith('# branch.head '))?.slice(14) ?? ''
+  const commit = /^# branch\.oid ([a-f0-9]{40}|[a-f0-9]{64})$/mu.exec(porcelain)?.[1]
   const upstream = lines.find(line => line.startsWith('# branch.upstream '))?.slice(18) ?? ''
   const divergence = /^# branch\.ab \+(\d+) -(\d+)$/mu.exec(porcelain)
   const branches = await git(root, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], signal)
   return {
-    branch: branch === '(detached)' ? '' : branch, branches: branches.split(/\r?\n/u).filter(Boolean), upstream,
+    ...(commit ? { commit } : {}), branch: branch === '(detached)' ? '' : branch, branches: branches.split(/\r?\n/u).filter(Boolean), upstream,
     changes: lines.filter(line => !line.startsWith('# ') && line !== ''), ahead: Number(divergence?.[1] ?? 0), behind: Number(divergence?.[2] ?? 0),
   }
 }

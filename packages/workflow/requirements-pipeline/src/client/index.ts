@@ -47,7 +47,7 @@ function register(ctx: Context): void {
         const active = AbortSignal.any([signal, restart.signal])
         refreshers.add(refreshStream)
         try {
-          for await (const value of api.follow(active)) {
+          for await (const value of api.followBoard(active)) {
             if (active.aborted) break
             yield { ok: true, value }
           }
@@ -74,6 +74,7 @@ function register(ctx: Context): void {
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: id, locale: NS,
     inject: () => ({ refresh, onExit: () => { ctx.layout.selectPanel(null) }, commands: {
+      activity: api.activity, history: api.history, runDetail: api.runDetail,
       documentHistory: api.documentHistory, documentRevision: api.documentRevision, linkChangeRequest: api.linkChangeRequest,
       refreshEvidence: api.refreshEvidence,
       modelCatalog: api.modelCatalog, saveRole: api.saveRole,

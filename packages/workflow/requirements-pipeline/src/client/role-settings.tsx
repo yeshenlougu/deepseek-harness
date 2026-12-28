@@ -2,7 +2,7 @@
 /** Profile-owned role settings and provider-advertised model options. */
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ActiveStage, ModelCatalog, PipelineModel, RoleProfile } from '../types.ts'
+import type { ActiveStage, PipelineModelCatalog, PipelineModel, RoleProfile } from '../types.ts'
 import { stages, triggers, usePipelineAction } from './view.ts'
 import type { Commands, T, View } from './view.ts'
 import css from './workflows.module.css'
@@ -18,7 +18,7 @@ export function ModelPicker({ commands, t, value, change, node = false }: {
   change: (value: PipelineModel | undefined) => void
   node?: boolean
 }) {
-  const [catalog, setCatalog] = useState<ModelCatalog>()
+  const [catalog, setCatalog] = useState<PipelineModelCatalog>()
   const { action, busy, failure } = usePipelineAction(t)
   const request = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => { request.current?.abort() }, [])

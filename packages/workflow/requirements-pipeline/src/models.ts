@@ -7,14 +7,14 @@ import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { PipelineError, requireCondition } from './errors.ts'
 import { nodeFor } from './graph.ts'
 import { roleSettingsSchema } from './storage.ts'
-import type { ModelCatalog, PipelineModel, PipelineModelOption, PipelineState, Requirement, RoleProfile, Run } from './types.ts'
+import type { PipelineModelCatalog, PipelineModel, PipelineModelOption, PipelineState, Requirement, RoleProfile, Run } from './types.ts'
 
 /** Discover configured providers and isolate providers whose catalogs fail.
  * @param ctx - Host owning the provider registry.
  * @param signal - Owner request lifetime.
  * @returns Advertised model and reasoning choices without credentials.
  */
-export async function discoverModels(ctx: Context, signal: AbortSignal): Promise<ModelCatalog> {
+export async function discoverModels(ctx: Context, signal: AbortSignal): Promise<PipelineModelCatalog> {
   const options: PipelineModelOption[] = []
   const unavailable: string[] = []
   const current = ctx.agentDefaultModel.currentSelection()

@@ -16,7 +16,32 @@ const verdictLabel = { pass: 'reviewPass', fail: 'reviewFail', 'needs-info': 're
  * @param props - Selected visit, current result and commands.
  * @returns A modal with the exact evidence underlying an owner decision.
  */
-export function ReviewDialog({ item, run, runs, disabled, commands, t, onClose }: {
+export function ReviewDialog(props: {
+  item: Requirement
+  run: Run
+  runs: readonly Run[]
+  disabled: boolean
+  commands: Commands
+  t: T
+  onClose: () => void
+}) {
+  const { commands, run, t, onClose } = props
+  const [detail, setDetail] = useState<Run | null>()
+  useEffect(() => {
+    if (!run.compact) return
+    let closed = false
+    void commands.runDetail(run.id).then((reply) => {
+      if (!closed) setDetail(reply.ok && reply.value.reviewId === run.reviewId ? reply.value : null)
+    }, () => { if (!closed) setDetail(null) })
+    return () => { closed = true }
+  }, [commands, run])
+  if (run.compact && !detail) return <Modal open title={t('reviewResult')} onClose={onClose} closeLabel={t('close')}>
+    <p role="status">{t(detail === null ? 'reviewStale' : 'loading')}</p>
+  </Modal>
+  return <Report {...props} run={detail ?? run} />
+}
+
+function Report({ item, run, runs, disabled, commands, t, onClose }: {
   item: Requirement
   run: Run
   runs: readonly Run[]

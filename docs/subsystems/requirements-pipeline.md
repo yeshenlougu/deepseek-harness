@@ -2,7 +2,7 @@
 
 English | [中文](requirements-pipeline.zh.md)
 
-The [requirements pipeline plugin](../../packages/workflow/requirements-pipeline/README.md) exposes `ctx.requirementsPipeline` to the Web profile owner. Use `snapshot()` for a point-in-time read and `follow()` for the initial snapshot followed by committed revisions. Abort the subscription when the consumer is disposed.
+The [requirements pipeline plugin](../../packages/workflow/requirements-pipeline/README.md) exposes `ctx.requirementsPipeline` to the Web profile owner. Use `snapshot()` for a point-in-time read and `follow()` for the initial snapshot followed by committed revisions. Abort the subscription when the consumer is disposed. The Web board uses `followBoard()` for lightweight summaries and `runDetail()`, `history()` and `activity()` for complete records and paged history.
 
 ## Records and identifiers
 
@@ -40,6 +40,34 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @returns A point-in-time view for the current owner.
  */
 @Remote async board(): Promise<PipelineState>
+
+/** Read complete operation history in bounded pages.
+ * @param id - Requirement ID, or null for all operations.
+ * @param before - Continuation from the previous page, or null.
+ * @param limit - Page size from one through one hundred.
+ * @returns Activity in reverse commit order.
+ */
+@Remote async activity(id: RequirementId | null, before: number | null, limit: number): Promise<PipelineHistory>
+
+/** Read complete invocation results outside the board stream.
+ * @param id - Requirement ID, or null for every requirement.
+ * @param before - Last invocation of the previous page, or null.
+ * @param limit - Page size from one through fifty.
+ * @returns Newest runs first with their complete evidence and decisions.
+ */
+@Remote async history(id: RequirementId | null, before: RunId | null, limit: number): Promise<InvocationHistory>
+
+/** Read one complete invocation including its exact reviewed inputs and evidence.
+ * @param id - Run selected in the board or conversation.
+ * @returns Detached invocation details.
+ */
+@Remote async runDetail(id: RunId): Promise<Run>
+
+/** Follow the compact board, omitting settled result bodies and event history.
+ * @param signal - Subscription cancellation.
+ * @returns Lightweight board revisions.
+ */
+@Remote({ mode: 'stream' }) async *followBoard(signal: AbortSignal): AsyncIterable<PipelineState>
 
 /** Follow committed changes to the owner's pipeline.
  * @param signal - Subscription cancellation.
@@ -172,7 +200,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param signal - Cancel catalog discovery.
  * @returns Model routes, reasoning efforts and unavailable provider IDs.
  */
-@Remote async modelCatalog(signal: AbortSignal): Promise<ModelCatalog>
+@Remote async modelCatalog(signal: AbortSignal): Promise<PipelineModelCatalog>
 
 /** Save a named role and its prompt bindings, model override and additional tool restrictions.
  * @param profile - Complete profile at its current revision, or revision zero for a new role.
@@ -437,7 +465,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 @Remote async invoke( id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null, visit?: number, ): Promise<void>
 ```
 
-Types: [ModelCatalog](settings.md) · [SessionId](core.md)
+Types: [SessionId](core.md)
 
 Source: [`packages/workflow/requirements-pipeline/src/index.ts`](../../packages/workflow/requirements-pipeline/src/index.ts)
 <!-- END GENERATED cordis-surface -->

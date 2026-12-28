@@ -152,7 +152,7 @@ it('reopens future rules, records missed one-time actions, and drops elapsed dai
   const restarted = await mount(pool)
   const resumed = await restarted.service.snapshot()
   expect(resumed).toEqual({
-    ...before, revision: before.revision + 1,
+    ...before, revision: before.revision + 1, events: [...before.events ?? [], expect.objectContaining({ operation: 'recovery' })],
     schedules: [
       { ...before.schedules?.[0], nextAt: null, status: 'missed' },
       { ...before.schedules?.[1], nextAt: Date.parse('2026-12-05T06:00:00Z') },

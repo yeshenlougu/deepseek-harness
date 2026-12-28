@@ -1,5 +1,10 @@
 /** Chinese labels for the board and its requirement dialogs. */
 export const boardZh = {
+  activityTitle: '操作记录', activityMore: '加载更早记录', activityEmpty: '暂无操作记录', activityHost: '宿主', activityAuto: '自动策略',
+  activityRun: '运行详情', activityStatus: '执行与审批', activityPending: '待审批', activityReturned: '退回次数', activityWaived: '豁免次数',
+  activityDuration: '平均耗时（秒）', activityCalls: '调用总数', activityAll: '全部状态', activityFilter: '状态筛选',
+  activityBranches: '并行分支 {count}', activityFailure: '上次检查未通过', activityReopen: '重新打开',
+  activityRefresh: '刷新记录', activityCommit: '提交', activityClean: '无可用提交',
   docVersions: '版本记录', docCompare: '与当前版本对比', docDownload: '下载 Markdown', docEarlier: '早期版本',
   docDiffLimit: '改动过多，请下载两个版本核对。', docAuthorAgent: 'Agent', docAuthorOwner: '所有者',
   deliveryTitle: '交付证据', deliveryMissing: '未满足要求', deliveryRefresh: '刷新证据', deliveryLink: '关联 PR 或 MR',
@@ -96,6 +101,12 @@ export const boardZh = {
 
 /** English labels for the same board controls and states as the Chinese dictionary. */
 export const boardEn: Record<keyof typeof boardZh, string> = {
+  activityTitle: 'Activity', activityMore: 'Load earlier entries', activityEmpty: 'No activity yet', activityHost: 'Host',
+  activityAuto: 'Automatic policy', activityRun: 'Run details', activityStatus: 'Execution and approvals', activityPending: 'Awaiting approval',
+  activityReturned: 'Returns', activityWaived: 'Exceptions', activityDuration: 'Mean duration (s)', activityCalls: 'Invocations',
+  activityAll: 'All statuses', activityFilter: 'Status filter', activityBranches: '{count} parallel branches',
+  activityFailure: 'Last check failed', activityReopen: 'Reopen', activityRefresh: 'Refresh history', activityCommit: 'Commit',
+  activityClean: 'No recorded commit',
   docVersions: 'Revision history', docCompare: 'Compare with current', docDownload: 'Download Markdown', docEarlier: 'Earlier revision',
   docDiffLimit: 'Too many changes to compare here. Download both versions for review.', docAuthorAgent: 'Agent', docAuthorOwner: 'Owner',
   deliveryTitle: 'Delivery evidence', deliveryMissing: 'Missing evidence', deliveryRefresh: 'Refresh evidence',

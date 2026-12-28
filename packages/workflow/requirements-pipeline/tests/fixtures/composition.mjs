@@ -184,7 +184,8 @@ try {
     await rpc('setWorkflowDiagram', { diagram })
     const diagramRevision = (await iterator.next()).value
     const savedDiagram = { ...diagram, nodes: [{ ...diagram.nodes[0], name: 'Alternate review' }, ...diagram.nodes.slice(1)] }
-    assert.deepEqual(diagramRevision, { ...edited, revision: edited.revision + 1, workflowDiagram: savedDiagram })
+    assert.equal(diagramRevision.events.at(-1).operation, 'setWorkflowDiagram')
+    assert.deepEqual(diagramRevision, { ...edited, events: diagramRevision.events, revision: edited.revision + 1, workflowDiagram: savedDiagram })
 
     await rpc('register', { path: checkout })
     const beforeCreate = (await iterator.next()).value
@@ -625,7 +626,7 @@ try {
     committed = await rpc('snapshot')
     assert.deepEqual(committed, {
       ...beforeCompletedRemoval,
-      revision: beforeCompletedRemoval.revision + 1,
+      revision: beforeCompletedRemoval.revision + 1, events: committed.events,
       requirements: beforeCompletedRemoval.requirements.filter(item => item.id !== id),
       runs: beforeCompletedRemoval.runs.filter(run => run.item !== id),
       closedSessions: [...new Set([...beforeCompletedRemoval.closedSessions ?? [], ...beforeCompletedRemoval.runs.filter(run => run.item === id).map(run => run.sessionId)])],
@@ -696,6 +697,8 @@ try {
     upgradedProfile = await upgradedHost.requirementsPipeline.snapshot()
     const expected = structuredClone(legacy)
     expected.revision++
+    assert.equal(upgradedProfile.events.at(-1).operation, 'recovery')
+    expected.events = upgradedProfile.events
     expected.roles.analysis.calls.run.version = 2
     expected.templates.find(template => template.id === 'technical-analysis').versions.push({ version: 2, prompt: updatedAnalysis })
     assert.deepEqual(upgradedProfile, expected)

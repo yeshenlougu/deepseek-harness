@@ -85,7 +85,15 @@ export interface RollbackPlan {
   branches: { repo: RepositoryId; path: string; commit: string; branch: string }[]
 }
 /** Current checkout and its relationship to the locally known upstream. */
-export interface RepositoryStatus { branch: string; branches: string[]; upstream: string; changes: string[]; ahead: number; behind: number }
+export interface RepositoryStatus {
+  commit?: string | undefined
+  branch: string
+  branches: string[]
+  upstream: string
+  changes: string[]
+  ahead: number
+  behind: number
+}
 /** A pinned role function and immutable version. */
 export interface Binding { template: string; version: number }
 /** A role's trigger bindings. */
@@ -225,6 +233,8 @@ export interface Run extends Binding {
   execution?: ExecutionProfile | undefined
   /** Exact node of the pinned workflow. Absent for pre-versioning invocations. */
   nodeId?: string | undefined
+  /** Large bodies omitted from a board summary can be read with the run detail command. */
+  compact?: true | undefined
   /** Read-only Git and Forge observations at settlement or owner refresh. */
   delivery?: DeliveryEvidence[] | undefined
   requiredEvidence?: EvidenceKind[] | undefined
@@ -298,6 +308,9 @@ export interface PipelineScheduleRule extends PipelineScheduleRequest {
 export interface PipelineState {
   version: 1 | 2
   revision: number
+  events?: PipelineEvent[] | undefined
+  /** Aggregate information computed for the lightweight board stream. */
+  statistics?: PipelineStatistics | undefined
   workflows?: WorkflowTemplate[] | undefined
   defaultWorkflow?: WorkflowReference | undefined
   migration?: { at: number; backup: string } | undefined
@@ -437,7 +450,7 @@ export interface PipelineModel { provider: string; model: string; reasoningEffor
 /** Catalog entry with supported reasoning choices. */
 export interface PipelineModelOption { provider: string; model: string; name: string; efforts: { id: string; name: string }[] }
 /** Discovery errors are separate from an empty provider catalog. */
-export interface ModelCatalog { current: PipelineModel; options: PipelineModelOption[]; unavailable: string[] }
+export interface PipelineModelCatalog { current: PipelineModel; options: PipelineModelOption[]; unavailable: string[] }
 /** Owner-defined role with a single stage family and versioned prompts. */
 export interface RoleProfile extends Role {
   id: string
@@ -480,3 +493,32 @@ export interface DeliveryEvidence {
   stale: boolean
   forge?: ForgeEvidence | undefined
 }
+
+/** Committed operation, optionally bound to a specific requirement and run. */
+export interface PipelineEvent {
+  revision: number
+  at: number
+  actor: 'owner' | 'host' | 'automatic'
+  operation: string
+  item?: RequirementId | undefined
+  visit?: number | undefined
+  runId?: RunId | undefined
+  reason?: string | undefined
+  result?: string | undefined
+}
+/** Profile counts computed from reservations, outcomes and approval decisions. */
+export interface PipelineStatistics {
+  active: number
+  pending: number
+  blocked: number
+  failed: number
+  returned: number
+  waived: number
+  completed: number
+  totalRuns: number
+  averageMs: number
+}
+/** Newest first with a stable exclusive cursor. */
+export interface PipelineHistory { events: PipelineEvent[]; next: number | null }
+/** A page of complete invocation results in descending reservation order. */
+export interface InvocationHistory { runs: Run[]; next: RunId | null }

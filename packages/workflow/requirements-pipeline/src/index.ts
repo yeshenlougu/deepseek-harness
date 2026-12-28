@@ -13,6 +13,8 @@ import { z } from 'zod'
 import {
   isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, prepareRoleWorkspace, previewAnalysisWorkspace,
 } from './analysis-workspace.ts'
+import { activityPage, compactBoard, recordOperation, runPage } from './history.ts'
+import type { InvocationHistory, PipelineHistory } from './types.ts'
 import { canonicalChangeRequest, collectDelivery } from './delivery.ts'
 import { changeCheckout, checkoutIdentities, checkoutRoot, createRecoveryBranch, fetchUpstream, scan, status } from './git.ts'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
@@ -32,7 +34,7 @@ import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowD
 import { advance, automaticTrigger, boardState, canAutoApprove, canAutoReturn, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve, reviewHuman } from './workflow.ts'
 import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, CreationPreview, CreationRow, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
-import type { DeliveryEvidence, DocumentVersion, ModelCatalog, RevisionId, RoleProfile } from './types.ts'
+import type { DeliveryEvidence, DocumentVersion, PipelineModelCatalog, RevisionId, RoleProfile } from './types.ts'
 import type { SimulationInput, SimulationResult, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowMigration, WorkflowReference } from './types.ts'
 export type * from './types.ts'
 
@@ -262,7 +264,10 @@ export default class RequirementsPipeline extends TypertRemoteService {
       }
       const rescheduled = skipMissedSchedules(state, Date.now())
       if (migrated || upgraded || interrupted.length || abandoned.length || rescheduled) {
-        await unit.setGlobal({ ...state, revision: ++state.revision })
+        state.revision++
+        state.events ??= []
+        state.events.push({ revision: state.revision, actor: 'host', at: Date.now(), operation: migrated ? 'migration' : 'recovery' })
+        await unit.setGlobal(state)
       }
       this.state = state
     } catch (cause) {
@@ -278,7 +283,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
   }
 
   private transact<T>(
-    change: (draft: PipelineState) => T | Promise<T>, shouldCommit: (value: T) => boolean = () => true, settling = false,
+    operationName: string, change: (draft: PipelineState) => T | Promise<T>,
+    shouldCommit: (value: T) => boolean = () => true, settling = false,
   ): Promise<T> {
     const operation = this.pending.then(async () => {
       await this.available(settling)
@@ -286,6 +292,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const value = await change(draft)
       if (!shouldCommit(value)) return value
       draft.revision++
+      recordOperation(this.state, draft, operationName)
       try {
         await (await this.opened).setGlobal(draft)
       } catch (cause) {
@@ -314,9 +321,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
     }
   }
 
-  private edit<T>(operation: (state: PipelineState) => T | Promise<T>): Promise<T> {
+  private edit<T>(operationName: string, operation: (state: PipelineState) => T | Promise<T>): Promise<T> {
     return this.owner(async () => {
-      const value = await this.transact(operation)
+      const value = await this.transact(operationName, operation)
       this.pump()
       return value
     })
@@ -339,16 +346,64 @@ export default class RequirementsPipeline extends TypertRemoteService {
     return this.owner(async () => { await this.available(); return structuredClone(boardState(this.state)) })
   }
 
+  /** Read complete operation history in bounded pages.
+   * @param id - Requirement ID, or null for all operations.
+   * @param before - Continuation from the previous page, or null.
+   * @param limit - Page size from one through one hundred.
+   * @returns Activity in reverse commit order.
+   */
+  @Remote async activity(id: RequirementId | null, before: number | null, limit: number): Promise<PipelineHistory> {
+    return this.owner(async () => { await this.available(); return activityPage(this.state, id, before, limit) })
+  }
+
+  /** Read complete invocation results outside the board stream.
+   * @param id - Requirement ID, or null for every requirement.
+   * @param before - Last invocation of the previous page, or null.
+   * @param limit - Page size from one through fifty.
+   * @returns Newest runs first with their complete evidence and decisions.
+   */
+  @Remote async history(id: RequirementId | null, before: RunId | null, limit: number): Promise<InvocationHistory> {
+    return this.owner(async () => { await this.available(); return runPage(this.state, id, before, limit) })
+  }
+
+  /** Read one complete invocation including its exact reviewed inputs and evidence.
+   * @param id - Run selected in the board or conversation.
+   * @returns Detached invocation details.
+   */
+  @Remote async runDetail(id: RunId): Promise<Run> {
+    return this.owner(async () => {
+      await this.available()
+      const run = this.state.runs.find(value => value.id === id)
+      requireCondition(run, 'missing', 'Refresh the invocation history.')
+      return structuredClone(run)
+    })
+  }
+
+  /** Follow the compact board, omitting settled result bodies and event history.
+   * @param signal - Subscription cancellation.
+   * @returns Lightweight board revisions.
+   */
+  @Remote({ mode: 'stream' }) async *followBoard(signal: AbortSignal): AsyncIterable<PipelineState> {
+    yield* this.watchBoard(signal, true)
+  }
+
   /** Follow committed changes to the owner's pipeline.
    * @param signal - Subscription cancellation.
    * @returns Initial snapshot followed by committed revisions.
    */
   @Remote({ mode: 'stream' }) async *follow(signal: AbortSignal): AsyncIterable<PipelineState> {
+    yield* this.watchBoard(signal, false)
+  }
+
+  private async *watchBoard(signal: AbortSignal, compact: boolean): AsyncIterable<PipelineState> {
     const active = AbortSignal.any([signal, this.lifetime.signal])
     let revision = -1
     const aborted = () => active.aborted
     while (!aborted()) {
-      const snapshot = await this.board()
+      const snapshot = await this.owner(async () => {
+        await this.available()
+        return compact ? compactBoard(this.state) : structuredClone(boardState(this.state))
+      })
       if (snapshot.revision !== revision) {
         revision = snapshot.revision
         yield snapshot
@@ -387,7 +442,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async register(path: string, signal: AbortSignal): Promise<void> {
     await this.owner(async () => {
       const root = await checkoutRoot(text(path, 4_096), AbortSignal.any([signal, this.lifetime.signal]))
-      await this.transact((state) => {
+      await this.transact('register', (state) => {
         if (!state.repositories.some(repo => checkoutKey(repo.path) === checkoutKey(root))) {
           state.repositories.push({ id: randomUUID() as RepositoryId, path: root })
         }
@@ -433,7 +488,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   ): Promise<RepositoryStatus> {
     return this.owner(async () => {
       const active = AbortSignal.any([signal, this.lifetime.signal])
-      const result = await this.transact(async (state) => {
+      const result = await this.transact('repositoryAction', async (state) => {
         requireCondition(!repositoryBusy(state, id), 'running', 'Wait for the active invocation before changing the checkout.')
         const path = repositoryAt(state, id).path
         await action(path, active)
@@ -450,7 +505,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param repo - Primary checkout.
    */
   @Remote async create(title: string, description: string, repo: RepositoryId): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('create', (state) => {
       this.prepareCreation(state, { title, description, repo, relatedRepos: [], tasks: [], priority: 'normal' }, true)
     })
   }
@@ -464,7 +519,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @throws If any input is invalid, no requirement is committed.
    */
   @Remote async createPrepared(title: string, description: string, repo: RepositoryId, tasks: Criterion[]): Promise<RequirementId> {
-    return this.edit((state) => {
+    return this.edit('createPrepared', (state) => {
       return this.prepareCreation(state, { title, description, repo, relatedRepos: [], tasks, priority: 'normal' }, true).id
     })
   }
@@ -481,7 +536,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async createWithRepositories(
     title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[],
   ): Promise<RequirementId> {
-    return this.edit((state) => {
+    return this.edit('createWithRepositories', (state) => {
       return this.prepareCreation(state, { title, description, repo, relatedRepos, tasks, priority: 'normal' }, true).id
     })
   }
@@ -499,7 +554,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async createMilestone(
     title: string, description: string, repo: RepositoryId | null, relatedRepos: RepositoryId[], tasks: Criterion[], priority: Priority,
   ): Promise<RequirementId> {
-    return this.edit((state) => {
+    return this.edit('createMilestone', (state) => {
       return this.prepareCreation(state, { title, description, repo, relatedRepos, tasks, priority }).id
     })
   }
@@ -509,7 +564,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @throws Refuses a missing requirement or one with active preparation or execution without committing a revision.
    */
   @Remote async removeRequirement(id: RequirementId): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('removeRequirement', (state) => {
       const item = state.requirements.find(entry => entry.id === id)
       requireCondition(item, 'missing', 'The requirement could not be found.')
       const analysis = item.analysis?.status
@@ -585,7 +640,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @returns ID of the committed requirement.
    */
   @Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId> {
-    return this.edit(async (state) => {
+    return this.edit('createWithAnalysis', async (state) => {
       const active = AbortSignal.any([signal, this.lifetime.signal])
       const item = this.prepareCreation(state, request)
       await this.prepareFirstNode(state, item, request, active)
@@ -652,7 +707,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @returns Per-row results and the revision used for validation.
    */
   @Remote async previewCreation(requests: CreateWithAnalysisRequest[]): Promise<CreationPreview> {
-    return this.owner(() => this.transact(async state => ({
+    return this.owner(() => this.transact('previewCreation', async state => ({
       revision: state.revision, rows: await this.prepareRows(state, requests, false),
     }), () => false))
   }
@@ -663,7 +718,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @returns Created IDs and individual reasons for skipped rows.
    */
   @Remote async importRequirements(requests: CreateWithAnalysisRequest[], revision: number): Promise<CreationRow[]> {
-    return this.edit((state) => {
+    return this.edit('importRequirements', (state) => {
       requireCondition(state.revision === revision, 'documentChanged', 'The board changed. Preview the import again.')
       return this.prepareRows(state, requests, true)
     })
@@ -673,21 +728,21 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param paused - Whether to hold automatic work, including scheduled stages.
    */
   @Remote async pauseAutomation(paused: boolean): Promise<void> {
-    await this.edit((state) => { state.paused = paused })
+    await this.edit('pauseAutomation', (state) => { state.paused = paused })
   }
 
   /** Release a registered requirement to the normal board policy.
    * @param id - Requirement held after import.
    */
   @Remote async startRegistered(id: RequirementId): Promise<void> {
-    await this.edit((state) => { delete editable(state, id).registered })
+    await this.edit('startRegistered', (state) => { delete editable(state, id).registered })
   }
 
   /** List the current Host's advertised model and reasoning options.
    * @param signal - Cancel catalog discovery.
    * @returns Model routes, reasoning efforts and unavailable provider IDs.
    */
-  @Remote async modelCatalog(signal: AbortSignal): Promise<ModelCatalog> {
+  @Remote async modelCatalog(signal: AbortSignal): Promise<PipelineModelCatalog> {
     return this.owner(() => discoverModels(this.ctx, AbortSignal.any([signal, this.lifetime.signal])))
   }
 
@@ -695,7 +750,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param profile - Complete profile at its current revision, or revision zero for a new role.
    */
   @Remote async saveRole(profile: RoleProfile): Promise<void> {
-    await this.edit(async (state) => {
+    await this.edit('saveRole', async (state) => {
       storeRoleProfile(state, profile)
       if (profile.model) await verifyModel(this.ctx, profile.model, true, this.lifetime.signal)
     })
@@ -706,7 +761,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @returns The template identity.
    */
   @Remote async saveWorkflow(edit: WorkflowEdit): Promise<WorkflowId> {
-    return this.edit(async (state) => {
+    return this.edit('saveWorkflow', async (state) => {
       const id = saveWorkflow(state, edit)
       if (edit.publish) {
         for (const node of edit.definition.nodes) {
@@ -722,7 +777,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param disabled - Whether to remove it from new requirements.
    */
   @Remote async disableWorkflow(id: WorkflowId, disabled: boolean): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('disableWorkflow', (state) => {
       const template = state.workflows?.find(value => value.id === id)
       requireCondition(template && (!disabled || id !== state.defaultWorkflow?.template), 'invalid', 'Choose a different default first.')
       template.disabled = disabled
@@ -734,7 +789,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param reference - Enabled template and version.
    */
   @Remote async setDefaultWorkflow(reference: WorkflowReference): Promise<void> {
-    await this.edit((state) => { state.defaultWorkflow = selectedWorkflow(state, reference).reference })
+    await this.edit('setDefaultWorkflow', (state) => { state.defaultWorkflow = selectedWorkflow(state, reference).reference })
   }
 
   /** Simulate a workflow without creating Agents or reserving repositories.
@@ -750,14 +805,14 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param request - Source visit, destination and owner explanation.
    */
   @Remote async migrateWorkflow(request: WorkflowMigration): Promise<void> {
-    await this.edit((state) => { migrateRequirement(state, request) })
+    await this.edit('migrateWorkflow', (state) => { migrateRequirement(state, request) })
   }
 
   /** Save defaults for newly created requirements.
    * @param defaults - Default analysis, design and audit choices.
    */
   @Remote async setDefaults(defaults: PipelineDefaults): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('setDefaults', (state) => {
       const parsed = defaultsSchema.safeParse(defaults)
       requireCondition(parsed.success, 'invalid', 'Select valid workflow defaults.')
       state.defaults = parsed.data
@@ -768,7 +823,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param concurrency - Global and stage limits.
    */
   @Remote async setConcurrency(concurrency: PipelineConcurrency): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('setConcurrency', (state) => {
       const parsed = concurrencySchema.safeParse(concurrency)
       requireCondition(parsed.success, 'invalid', 'Set whole-number limits within capacity and keep development and rework at one slot.')
       state.concurrency = parsed.data
@@ -780,7 +835,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @throws Invalid, duplicate or out-of-range schedules are refused without a write.
    */
   @Remote async addSchedule(request: PipelineScheduleRequest): Promise<void> {
-    await this.edit((state) => { addScheduleRule(state, request, Date.now()) })
+    await this.edit('addSchedule', (state) => { addScheduleRule(state, request, Date.now()) })
   }
 
   /** Remove a schedule for the profile owner without changing the stage's live setting.
@@ -788,7 +843,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @throws An already consumed one-time rule or a removed rule is reported as missing.
    */
   @Remote async removeSchedule(id: string): Promise<void> {
-    await this.edit((state) => { removeScheduleRule(state, id) })
+    await this.edit('removeSchedule', (state) => { removeScheduleRule(state, id) })
   }
 
   /** Save the Settings diagram and apply node automation policy to dispatch. Routes are used by simulation.
@@ -796,7 +851,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @returns Resolves after the revision is committed. An invalid diagram is refused without a write.
    */
   @Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('setWorkflowDiagram', (state) => {
       const parsed = workflowDiagramSchema.safeParse(diagram)
       requireCondition(parsed.success, 'invalid', 'Review milestone names, endpoints and connections before saving the workflow diagram.')
       state.workflowDiagram = parsed.data
@@ -808,7 +863,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param priority - Relative priority to use at the next reservation.
    */
   @Remote async setPriority(id: RequirementId, priority: Priority): Promise<void> {
-    await this.edit((state) => { requirementAt(state, id).priority = priority })
+    await this.edit('setPriority', (state) => { requirementAt(state, id).priority = priority })
   }
 
   /** Exclude a requirement from automatic starts while letting the current invocation finish.
@@ -816,7 +871,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param excluded - True to start new runs manually, false to restore the stage's start policy.
    */
   @Remote async setAutoExcluded(id: RequirementId, excluded: boolean): Promise<void> {
-    await this.edit((state) => { requirementAt(state, id).autoExcluded = excluded })
+    await this.edit('setAutoExcluded', (state) => { requirementAt(state, id).autoExcluded = excluded })
   }
 
   /** Replace repository associations before the first claim, or bind a checkout after a repository-free analysis.
@@ -828,7 +883,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async setRepositories(
     id: RequirementId, repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string,
   ): Promise<void> {
-    const closed = await this.edit(async (state) => {
+    const closed = await this.edit('setRepositories', async (state) => {
       const { item, hasHistory } = repositoryEditable(state, id)
       const analysis = item.analysis
       const association = repositoryAssociation(state, repo, relatedRepos)
@@ -854,7 +909,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param criteria - Observable acceptance criterion.
    */
   @Remote async addCriterion(id: RequirementId, title: string, criteria: string): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('addCriterion', (state) => {
       const item = editable(state, id)
       requireCondition(item.tasks.length < MAX_SUBTASKS, 'invalid', 'A requirement can have up to 50 subtasks.')
       item.tasks.push({ title: text(title, 200), criteria: text(criteria, 2_000) })
@@ -883,7 +938,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param reason - Blocking reason, or null to unblock.
    */
   @Remote async block(id: RequirementId, reason: string | null): Promise<void> {
-    await this.edit((state) => { editable(state, id).block = reason === null ? '' : text(reason, 1_000) })
+    await this.edit('block', (state) => { editable(state, id).block = reason === null ? '' : text(reason, 1_000) })
   }
 
   /** Resolve a human approval node against the exact board revision shown to its owner.
@@ -894,7 +949,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param reason - Evidence reviewed and owner's conclusion.
    */
   @Remote async decideHuman(id: RequirementId, visit: number, revision: number, accepted: boolean, reason: string): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('decideHuman', (state) => {
       this.requireNoRollback(id)
       requireCondition(revision === state.revision, 'documentChanged', 'Reopen the review to see the updated inputs.')
       reviewHuman(state, atVisit(state, requirementAt(state, id), visit), accepted, reason)
@@ -905,7 +960,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param request - Current visit, report token, disposition and explanation.
    */
   @Remote async review(request: ReviewRequest): Promise<void> {
-    await this.edit(async (state) => {
+    await this.edit('review', async (state) => {
       const parsed = reviewSchema.safeParse(request)
       requireCondition(parsed.success, 'invalid', 'Choose a result and a review action.')
       const { id, runId, action } = parsed.data
@@ -966,7 +1021,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param visit - Visit captured by the preview.
    */
   @Remote async prepareRollbackGit(id: RequirementId, visit: number): Promise<void> {
-    await this.owner(() => this.transact(async (state) => {
+    await this.owner(() => this.transact('prepareRollbackGit', async (state) => {
       this.requireNoRollback(id)
       const plan = this.planRollback(state, id)
       requireCondition(plan.visit === visit && plan.branches.length, 'invalid', 'Refresh the rollback preview for Git checkpoints.')
@@ -984,7 +1039,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   @Remote async rollbackStage(id: RequirementId, visit: number, reason: string, target?: number): Promise<void> {
     await this.owner(async () => {
       const explanation = text(reason, 4_000, true)
-      await this.transact((state) => {
+      await this.transact('rollbackStage', (state) => {
         this.requireNoRollback(id)
         const plan = this.planRollback(state, id)
         requireCondition(plan.visit === visit && (target === undefined || plan.predecessors?.some(value => value.visit === target)),
@@ -1003,7 +1058,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
             await this.releaseTurn(agent)
           }
         }
-        const closed = await this.transact((state) => {
+        const closed = await this.transact('rollbackStage', (state) => {
           const plan = this.planRollback(state, id)
           requireCondition(plan.visit === visit, 'invalid', 'Refresh the rollback preview because the requirement changed stages.')
           const item = invocable(state, id)
@@ -1052,7 +1107,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param prompt - New prompt text.
    */
   @Remote async saveTemplate(template: string, prompt: string): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('saveTemplate', (state) => {
       requireCondition(/^[a-z][a-z0-9-]{0,79}$/u.test(template), 'invalid', 'Use a role-function ID such as technical-analysis.')
       const existing = state.templates.find(entry => entry.id === template)
       const content = text(prompt, 16_000)
@@ -1066,7 +1121,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param enabled - Enabling resumes a drained lane.
    */
   @Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('setStageAutomatic', (state) => {
       requireCondition(automaticMilestones.includes(stage), 'invalid', 'Select a pipeline milestone.')
       if (enabled) startAutomaticStage(state, stage)
       else state.stageAutomation = (state.stageAutomation ?? []).filter(entry => entry !== stage)
@@ -1079,7 +1134,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param binding - Existing role-function version.
    */
   @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('bindRole', (state) => {
       const role = Object.hasOwn(state.roles, stage) ? state.roles[stage] : undefined
       requireCondition(role && Object.hasOwn(role.calls, trigger), 'invalid', 'This role trigger is unavailable.')
       requireCondition(state.templates.some(entry => entry.id === binding.template && entry.versions.some(version => version.version === binding.version)), 'invalid', 'Select an existing prompt version.')
@@ -1135,7 +1190,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param url - Credential-free change request URL or null to unlink.
    */
   @Remote async linkChangeRequest(id: RequirementId, repo: RepositoryId, url: string | null): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('linkChangeRequest', (state) => {
       const item = editable(state, id)
       requireCondition(item.repo === repo || item.relatedRepos?.includes(repo), 'invalid', 'Select a linked checkout.')
       item.changeRequests = (item.changeRequests ?? []).filter(entry => entry.repo !== repo)
@@ -1164,7 +1219,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param signal - Cancel a slow Forge provider.
    */
   @Remote async refreshEvidence(id: RequirementId, runId: RunId, signal: AbortSignal): Promise<void> {
-    await this.edit(async (state) => {
+    await this.edit('refreshEvidence', async (state) => {
       const run = state.runs.find(value => value.item === id && value.id === runId)
       requireCondition(run?.approval === 'pending' && run.status === 'success', 'result', 'Select a pending report.')
       const item = atVisit(state, requirementAt(state, id), run.visit)
@@ -1209,7 +1264,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param markdown - Replacement Markdown, including its original whitespace.
    */
   @Remote async saveDocument(id: RequirementId, nodeId: string, runId: RunId, expected: string | null, markdown: string): Promise<void> {
-    await this.owner(() => this.transact(async (state) => {
+    await this.owner(() => this.transact('saveDocument', async (state) => {
       const document = this.resolveDocument(state, id, nodeId, runId)
       const run = state.runs.find(entry => entry.id === runId)
       requireCondition(run, 'missing', 'The document invocation was removed.')
@@ -1285,7 +1340,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   }
 
   private async claimTurn(id: SessionId): Promise<boolean> {
-    return this.transact(async (state) => {
+    return this.transact('claimTurn', async (state) => {
       const { item, run } = this.currentDiscussion(state, id)
       if (run.turnActive || run.status === 'running') return true
       const repositories = selectedRepositories(state, run.repo === null ? { repo: null } : {
@@ -1330,7 +1385,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
 
   private async releaseTurn(agent: Agent): Promise<void> {
     await waitForPipelineIdle(this.ctx, agent)
-    const released = await this.transact((state) => {
+    const released = await this.transact('releaseTurn', (state) => {
       const run = state.runs.findLast(entry => entry.sessionId === agent.id)
       if (!run?.turnActive || agent.status !== 'idle') return false
       delete run.turnActive
@@ -1384,7 +1439,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     return this.owner(async () => {
       const persistence = this.ctx.get('sessionPersistence')
       requireCondition(persistence, 'discussionUnavailable', 'Pipeline discussions need profile session storage.')
-      const selection = await this.transact(async (state) => {
+      const selection = await this.transact('openDesignDiscussion', async (state) => {
         this.requireNoRollback(id)
         const root = requirementAt(state, id)
         const item = atVisit(state, root, visit ?? root.visit)
@@ -1437,7 +1492,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    */
   @Remote async endDiscussion(sessionId: SessionId): Promise<void> {
     await this.owner(async () => {
-      await this.transact((state) => {
+      await this.transact('endDiscussion', (state) => {
         const { run } = this.currentDiscussion(state, sessionId)
         requireCondition(!holdsCheckout(run), 'running', 'Wait until the discussion is ready to close.')
         run.discussionOpen = false
@@ -1453,7 +1508,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @param source - Earlier discussion selected in the draft preview.
    */
   @Remote async adoptDiscussionDrafts(sessionId: SessionId, source: RunId): Promise<void> {
-    await this.edit((state) => {
+    await this.edit('adoptDiscussionDrafts', (state) => {
       const { run } = this.currentDiscussion(state, sessionId)
       const previous = state.runs.find(entry => entry.id === source)
       requireCondition(!holdsCheckout(run) && !run.drafts?.length && previous && !openDiscussion(previous)
@@ -1465,7 +1520,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   }
 
   private saveDraft(sessionId: SessionId, nodeId: string, markdown: string, expected?: string | null): Promise<void> {
-    return this.transact((state) => {
+    return this.transact('saveDraft', (state) => {
       const { run } = this.currentDiscussion(state, sessionId)
       requireCondition(run.archiveTargets?.some(target => target.nodeId === nodeId), 'missing', 'The discussion has no matching document.')
       requireCondition(markdown.trim() && markdown.length <= workflowDocumentLimit && markdown.isWellFormed(), 'invalid', 'Enter a complete Markdown draft.')
@@ -1537,7 +1592,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, criteria: Criterion[],
   ): Promise<void> {
     await this.owner(async () => {
-      await this.transact(async (state) => {
+      await this.transact('finalizeDiscussion', async (state) => {
         const { item, run } = this.currentDiscussion(state, sessionId)
         const stage = run.stage
         requireCondition(discussionStage(stage) && !item.block, 'blocked', 'Unblock the requirement before finalizing.')
@@ -1601,7 +1656,7 @@ ${reason}
   ): Promise<void> {
     await this.owner(async () => {
       const supplied = text(input, 16_000, true)
-      const invocation = await this.transact(async (state) => {
+      const invocation = await this.transact('invoke', async (state) => {
         this.requireNoRollback(id)
         const root = state.requirements.find(value => value.id === id)
         requireCondition(root, 'missing', 'The requirement was removed.')
@@ -1665,7 +1720,7 @@ ${reason}
         await this.verifyAnalysisRoot(analysis)
         const cwd = await prepareAnalysisWorkspace(analysis.workspace, item.id, signal)
         failure = 'execution'
-        prepared = { cwd, ready: () => this.transact((state) => {
+        prepared = { cwd, ready: () => this.transact('workspaceReady', (state) => {
           const current = requirementAt(state, item.id).analysis
           requireCondition(current, 'missing', 'The reserved technical analysis is missing.')
           current.status = 'running'
@@ -1684,7 +1739,7 @@ ${reason}
       }
       if (repositories.length) {
         const baseline = await checkoutIdentities(repositories, signal)
-        await this.transact((state) => {
+        await this.transact('checkoutBaseline', (state) => {
           const saved = state.runs.find(entry => entry.id === run.id)
           requireCondition(saved, 'missing', 'The reserved invocation is missing.')
           saved.baseline = baseline
@@ -1716,7 +1771,7 @@ ${reason}
         result = { status: 'failed', outcome: unavailable ? 'modelUnavailable' : outcome, result: diagnostic ?? '' }
       }
     }
-    await this.transact((state) => {
+    await this.transact('complete', (state) => {
       const saved = state.runs.find(entry => entry.id === run.id)
       requireCondition(saved, 'missing', 'The reserved invocation record is missing.')
       if (signal.aborted) {
@@ -1795,7 +1850,12 @@ ${reason}
 
   private async dispatchAutomatic(): Promise<void> {
     for (;;) {
-      const decision = await this.transact(async (state) => {
+      if (!this.state.schedules?.some(rule => rule.nextAt !== null && rule.nextAt <= Date.now())
+        && !nextAutomatic(this.state, item => !this.rollingBack.has(item.id))) {
+        this.armScheduleTimer()
+        return
+      }
+      const decision = await this.transact('dispatchAutomatic', async (state) => {
         if (applyDueSchedules(state, Date.now())) return { kind: 'scheduled' } as const
         const item = nextAutomatic(state, item => !this.rollingBack.has(item.id))
         if (item === undefined) return undefined

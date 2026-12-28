@@ -16,7 +16,7 @@ export const triggers: readonly Trigger[] = ['run', 'chat', 'finalize']
 
 /** Explicit Remote commands contributed by the pipeline Client. */
 export type Commands = Pick<Context['remote']['requirementsPipeline'],
-  'documentHistory' | 'documentRevision' | 'linkChangeRequest' | 'refreshEvidence'
+  'activity' | 'history' | 'runDetail' | 'documentHistory' | 'documentRevision' | 'linkChangeRequest' | 'refreshEvidence'
   | 'modelCatalog' | 'saveRole' | 'saveWorkflow' | 'setDefaultWorkflow' | 'disableWorkflow' | 'migrateWorkflow' | 'simulateWorkflow' | 'decideHuman'
   | 'pauseAutomation' | 'startRegistered' | 'previewCreation' | 'importRequirements'
   | 'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'removeRequirement' | 'setRepositories' | 'addCriterion' | 'block' | 'review'

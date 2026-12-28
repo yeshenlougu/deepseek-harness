@@ -19,6 +19,7 @@ import type {
 import { archivedDocuments } from '../workflow-documents.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from '../workflow-diagram.ts'
 import { BoardSchedule } from './board-schedule.tsx'
+import { Activity, FullHistory } from './activity.tsx'
 import { ChangeRequestLink } from './delivery.tsx'
 import { DocumentEditor } from './document-editor.tsx'
 import { nodeFor, standardWorkflow } from '../graph.ts'
@@ -644,6 +645,7 @@ function RequirementDetail({
           readOnly={readOnly} labels={markdownLabels} t={t} />
       </section>)}
       {item.workflow && <WorkflowProgress item={item} state={state} commands={commands} t={t} readOnly={readOnly} />}
+      {item.workflow && <Activity id={item.id} t={t} commands={commands} />}
       <TransitionHistory item={item} runs={runs} t={t} />
     </div>
     <footer className={boardCss.detailFooter}>
@@ -753,6 +755,8 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
       </span>
       <span className={boardCss.cardMeta}>
         <span className={css.status} data-tone={progress.tone}>{t(progress.statusKey)}</span>
+        {item.branches && <span className={boardCss.tag}>{t('activityBranches', { count: item.branches.length })}</span>}
+        {progress.latest?.stageResult?.verdict === 'fail' && <span className={boardCss.tag} data-tone="warn">{t('activityFailure')}</span>}
         {item.autoExcluded && <span className={boardCss.tag} data-tone="warn">{t('boardExcluded')}</span>}
         {!!item.feedback && <span className={boardCss.tag} data-tone="warn">{t('boardReworked')}</span>}
       </span>
@@ -827,6 +831,9 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
       onClose={() => { setRollbackVisit(undefined) }} />}
     {showHistory && <Modal open title={t('pipelineHistory')} closeLabel={t('close')} onClose={() => { setShowHistory(false) }}>
       {failure && <p className={css.notice} role="alert">{failure}</p>}
+      <details><summary>{t('activityRun')}</summary>
+        {showHistory && <FullHistory id={item.id} t={t} commands={commands} revision={item.visit} />}
+      </details>
       {currentHistory.length ? historyRows(currentHistory) : <p>{t('noRuns')}</p>}
       {earlierHistory.length > 0 && <details><summary>{t('pipelineHistoryEarlier')}</summary>{historyRows(earlierHistory)}</details>}
     </Modal>}
@@ -1025,6 +1032,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
   const [sort, setSort] = useState<'execution' | 'latest'>('execution')
   const [view, setView] = useState<'grid' | 'list'>('grid')
   const [onlyFailed, setOnlyFailed] = useState(false)
+  const [statusFilter, setStatusFilter] = useState('all')
   const [multi, setMulti] = useState(false)
   const [selected, setSelected] = useState<ReadonlySet<RequirementId>>(() => new Set())
   const [batchItem, setBatchItem] = useState<string>()
@@ -1070,14 +1078,17 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
     ],
   })), [state.requirements, repositories])
   const matches = useMemo(() => index.search(query).filter((item) => {
+    const statuses = item.branches?.map(branch => branch.waiting) ?? [item.waiting]
+    if (statusFilter !== 'all' && !statuses.some(status => status === statusFilter)) return false
     if (!onlyFailed) return true
-    return failedRun(runsByRequirement.get(item.id)?.findLast(run => run.visit === item.visit)) !== undefined
-  }), [index, onlyFailed, query, runsByRequirement])
+    const latest = runsByRequirement.get(item.id)?.findLast(run => run.visit === item.visit)
+    return statuses.includes('failed') || latest?.stageResult?.verdict === 'fail' || !!failedRun(latest)
+  }), [index, onlyFailed, query, runsByRequirement, statusFilter])
   const rank = (a: Requirement, b: Requirement) => sort === 'latest' ? (
     (runsByRequirement.get(b.id)?.at(-1)?.started ?? 0) - (runsByRequirement.get(a.id)?.at(-1)?.started ?? 0)
   ) : priorities.indexOf(priorityOf(b)) - priorities.indexOf(priorityOf(a))
   const shownStages = stageFilter === 'all' ? stages : [stageFilter]
-  const filtered = query.trim() !== '' || stageFilter !== 'all' || onlyFailed
+  const filtered = query.trim() !== '' || stageFilter !== 'all' || onlyFailed || statusFilter !== 'all'
   const lanes = stages.map(stage => ({ stage, items: matches.filter(item => item.stage === stage).sort(rank) }))
   const emptyFilters = filtered && !matches.some(item => stageFilter === 'all' || item.stage === stageFilter)
   const selectedRuns = liveSelection ? (runsByRequirement.get(liveSelection.id) ?? []) : (detail?.deletionSnapshot?.runs ?? [])
@@ -1100,11 +1111,20 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
     setDetail({ id, document })
   }
   const dismissDetail = () => { restore.current = true; setDetail(undefined) }
-  const clearFilters = () => { setQuery(''); setOnlyFailed(false); setStageFilter('all') }
+  const clearFilters = () => { setQuery(''); setOnlyFailed(false); setStageFilter('all'); setStatusFilter('all') }
   return <div className={boardCss.workspace}>
     <section className={boardCss.toolbar} aria-label={t('boardTools')}>
       <div className={boardCss.controls}>
-        <select className={boardCss.select} disabled aria-label={t('boardAuthor')} title={t('boardAuthorUnavailable')}><option>{t('boardAuthor')}</option></select>
+        <select className={boardCss.select} aria-label={t('activityFilter')} value={statusFilter}
+          onChange={(event) => { setStatusFilter(event.currentTarget.value) }}>
+          <option value="all">{t('activityAll')}</option>
+          <option value="review">{t('activityPending')}</option>
+          <option value="active">{t('running')}</option>
+          <option value="blocked">{t('blocked')}</option>
+          <option value="failed">{t('runFailed')}</option>
+          <option value="manual">{t('boardWaitManual')}</option>
+          <option value="checkout">{t('repositoryBusy')}</option>
+        </select>
         <select className={boardCss.select} aria-label={t('boardLimit')} value={limit} onChange={(event) => {
           setLimit(laneLimits.find(entry => entry === event.currentTarget.value) ?? '30')
         }}>

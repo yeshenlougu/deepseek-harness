@@ -54,12 +54,20 @@ export function Delivery({ run, commands, disabled, t, refreshed }: {
   refreshed?: () => void
 }) {
   const { action, failure, busy } = usePipelineAction(t)
-  const missing = missingEvidence(run, run.requiredEvidence ?? [])
+  const [expanded, setExpanded] = useState<Run>()
+  const detail = expanded?.id === run.id ? expanded : run
+  const missing = missingEvidence(detail, detail.requiredEvidence ?? [])
+  if (run.compact && detail.compact) return <>
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+      action(() => commands.runDetail(run.id), setExpanded)
+    }}>{t('activityRun')}</Button>
+    {failure && <p className={css.error}>{failure}</p>}
+  </>
   if (!run.delivery?.length && !missing.length) return null
   return <section className={css.summary}>
     <h3>{t('deliveryTitle')}</h3>
     {missing.length > 0 && <p className={css.error}>{t('deliveryMissing')} · {missing.map(kind => t(kinds[kind])).join(' / ')}</p>}
-    {run.delivery?.map(entry => <div key={entry.repo} className={css.summary}>
+    {detail.delivery?.map(entry => <div key={entry.repo} className={css.summary}>
       <strong>{t('deliveryBranch')} · {entry.branch}</strong>
       <code>{entry.before ?? '—'} → {entry.after ?? '—'}</code>
       <span className={css.subtle}>{new Date(entry.at).toLocaleString()} · {entry.repo}</span>

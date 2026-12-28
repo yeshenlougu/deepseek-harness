@@ -90,6 +90,11 @@ const documentList = z.array(z.object({
 export const stateSchema: z.ZodType<PipelineState> = z.object({
   version: z.union([z.literal(1), z.literal(2)]), workflows: workflowsSchema.optional(),
   defaultWorkflow: workflowReferenceSchema.optional(),
+  events: z.array(z.object({
+    revision: z.int().nonnegative(), at: z.number(), actor: z.enum(['owner', 'host', 'automatic']),
+    operation: z.string(), item: requirementId.optional(), visit: version.optional(), runId: runId.optional(),
+    reason: z.string().optional(), result: z.string().optional(),
+  })).optional(),
   roleProfiles: z.array(roleSettingsSchema).optional(),
   migration: z.object({ at: z.number(), backup: z.string() }).optional(),
   revision: z.int().nonnegative(),

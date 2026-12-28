@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/requirements-pipeline.md
 /requirements-pipeline:
-  en: e0847d0a195070c0
-  zh: c8a63405bc1badbe
+  en: e2262e9895f3bb13
+  zh: 24de580e41c1784c
 /requirements-pipeline/records-and-identifiers:
   en: a9c31ae3634f08d7
   zh: b6a5296da49812b3

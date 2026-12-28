@@ -4269,6 +4269,30 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'A point-in-time view for the current owner.',
       },
       {
+        signature: '@Remote async activity(id: RequirementId | null, before: number | null, limit: number): Promise<PipelineHistory>',
+        description: 'Read complete operation history in bounded pages.',
+        parameters: [{ name: 'id', description: 'Requirement ID, or null for all operations.' }, { name: 'before', description: 'Continuation from the previous page, or null.' }, { name: 'limit', description: 'Page size from one through one hundred.' }],
+        returns: 'Activity in reverse commit order.',
+      },
+      {
+        signature: '@Remote async history(id: RequirementId | null, before: RunId | null, limit: number): Promise<InvocationHistory>',
+        description: 'Read complete invocation results outside the board stream.',
+        parameters: [{ name: 'id', description: 'Requirement ID, or null for every requirement.' }, { name: 'before', description: 'Last invocation of the previous page, or null.' }, { name: 'limit', description: 'Page size from one through fifty.' }],
+        returns: 'Newest runs first with their complete evidence and decisions.',
+      },
+      {
+        signature: '@Remote async runDetail(id: RunId): Promise<Run>',
+        description: 'Read one complete invocation including its exact reviewed inputs and evidence.',
+        parameters: [{ name: 'id', description: 'Run selected in the board or conversation.' }],
+        returns: 'Detached invocation details.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *followBoard(signal: AbortSignal): AsyncIterable<PipelineState>',
+        description: 'Follow the compact board, omitting settled result bodies and event history.',
+        parameters: [{ name: 'signal', description: 'Subscription cancellation.' }],
+        returns: 'Lightweight board revisions.',
+      },
+      {
         signature: '@Remote({ mode: \'stream\' }) async *follow(signal: AbortSignal): AsyncIterable<PipelineState>',
         description: 'Follow committed changes to the owner\'s pipeline.',
         parameters: [{ name: 'signal', description: 'Subscription cancellation.' }],
@@ -4370,7 +4394,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'Requirement held after import.' }],
       },
       {
-        signature: '@Remote async modelCatalog(signal: AbortSignal): Promise<ModelCatalog>',
+        signature: '@Remote async modelCatalog(signal: AbortSignal): Promise<PipelineModelCatalog>',
         description: 'List the current Host\'s advertised model and reasoning options.',
         parameters: [{ name: 'signal', description: 'Cancel catalog discovery.' }],
         returns: 'Model routes, reasoning efforts and unavailable provider IDs.',
@@ -11080,6 +11104,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface InvocationDescriptor {\n    readonly id: string;\n    readonly service: string;\n    readonly namespace: string;\n    readonly method: string;\n    readonly implementation?: string;\n    readonly mode?: \'stream\';\n    readonly invocation: {\n        readonly kind: \'direct\';\n    } | {\n        readonly kind: \'context\';\n        readonly context: string;\n        readonly wire: string;\n        readonly codec: TypertCodec;\n    };\n    readonly scope?: {\n        readonly context: string;\n        readonly wire: string;\n    };\n    readonly parameters: readonly InvocationParameterDescriptor[];\n    readonly uplink?: {\n        readonly codec: TypertCodec;\n    };\n    readonly cancellation?: {\n        readonly parameter: \'signal\';\n    };\n    readonly result: TypertCodec;\n    readonly description?: string;\n    readonly sourceLocation?: InvocationSourceLocation;\n}',
   },
   {
+    name: 'InvocationHistory',
+    declaration: 'export interface InvocationHistory {\n    runs: Run[];\n    next: RunId | null;\n}',
+  },
+  {
     name: 'InvocationParameterDescriptor',
     declaration: 'export interface InvocationParameterDescriptor {\n    readonly name: string;\n    readonly description?: string;\n    readonly wire: string;\n    readonly source: \'json\' | \'lookup\';\n    readonly lookup?: string;\n    readonly codec: TypertCodec;\n    readonly acceptsUndefined?: true;\n}',
   },
@@ -11688,6 +11716,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface Model {\n    current(): Readonly<ModelSelection> | undefined;\n    select(selection: Readonly<ModelSelection>): void;\n}',
   },
   {
+    name: 'ModelCatalog',
+    declaration: 'export interface ModelCatalog {\n    readonly default: ModelCatalogSelection;\n    readonly auxiliarySlots?: readonly AuxiliarySlotDescriptor[];\n    readonly auxiliaryAutomatic?: ModelCatalogSelection | \'primary\' | null;\n    readonly routableProviders: readonly string[];\n    readonly groups: readonly ModelProviderGroup[];\n    readonly failures: readonly ModelCatalogFailure[];\n}',
+  },
+  {
+    name: 'ModelCatalogFailure',
+    declaration: 'export interface ModelCatalogFailure {\n    readonly id: string;\n    readonly name: string;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'ModelCatalogModel',
+    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
+  },
+  {
+    name: 'ModelCatalogSelection',
+    declaration: 'export interface ModelCatalogSelection {\n    readonly provider: string;\n    readonly model: string;\n    readonly reasoningEffort?: string;\n}',
+  },
+  {
     name: 'ModelMessageSource',
     declaration: 'export interface ModelMessageSource extends AssistantProviderMetadata {\n    kind: \'model\';\n}',
   },
@@ -11698,6 +11742,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelModalityMap',
     declaration: 'export interface ModelModalityMap {\n    text: \'text\';\n    image: \'image\';\n}',
+  },
+  {
+    name: 'ModelProviderGroup',
+    declaration: 'export interface ModelProviderGroup {\n    readonly id: string;\n    readonly name: string;\n    readonly models: readonly ModelCatalogModel[];\n}',
+  },
+  {
+    name: 'ModelReasoning',
+    declaration: 'export interface ModelReasoning {\n    readonly efforts: readonly ModelReasoningEffort[];\n    readonly defaultEffort?: string;\n}',
+  },
+  {
+    name: 'ModelReasoningEffort',
+    declaration: 'export interface ModelReasoningEffort {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
   },
   {
     name: 'ModEvents',
@@ -12012,8 +12068,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PipelineDefaults {\n    analysis: boolean;\n    design: \'interactive\' | \'automatic\';\n    audit: boolean;\n}',
   },
   {
+    name: 'PipelineEvent',
+    declaration: 'export interface PipelineEvent {\n    revision: number;\n    at: number;\n    actor: \'owner\' | \'host\' | \'automatic\';\n    operation: string;\n    item?: RequirementId | undefined;\n    visit?: number | undefined;\n    runId?: RunId | undefined;\n    reason?: string | undefined;\n    result?: string | undefined;\n}',
+  },
+  {
+    name: 'PipelineHistory',
+    declaration: 'export interface PipelineHistory {\n    events: PipelineEvent[];\n    next: number | null;\n}',
+  },
+  {
     name: 'PipelineModel',
     declaration: 'export interface PipelineModel {\n    provider: string;\n    model: string;\n    reasoningEffort?: string | undefined;\n}',
+  },
+  {
+    name: 'PipelineModelCatalog',
+    declaration: 'export interface PipelineModelCatalog {\n    current: PipelineModel;\n    options: PipelineModelOption[];\n    unavailable: string[];\n}',
+  },
+  {
+    name: 'PipelineModelOption',
+    declaration: 'export interface PipelineModelOption {\n    provider: string;\n    model: string;\n    name: string;\n    efforts: {\n        id: string;\n        name: string;\n    }[];\n}',
   },
   {
     name: 'PipelineScheduleRequest',
@@ -12025,7 +12097,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PipelineState',
-    declaration: 'export interface PipelineState {\n    version: 1 | 2;\n    revision: number;\n    workflows?: WorkflowTemplate[] | undefined;\n    defaultWorkflow?: WorkflowReference | undefined;\n    migration?: {\n        at: number;\n        backup: string;\n    } | undefined;\n    paused?: boolean | undefined;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    roleProfiles?: RoleProfile[] | undefined;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
+    declaration: 'export interface PipelineState {\n    version: 1 | 2;\n    revision: number;\n    events?: PipelineEvent[] | undefined;\n    statistics?: PipelineStatistics | undefined;\n    workflows?: WorkflowTemplate[] | undefined;\n    defaultWorkflow?: WorkflowReference | undefined;\n    migration?: {\n        at: number;\n        backup: string;\n    } | undefined;\n    paused?: boolean | undefined;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    roleProfiles?: RoleProfile[] | undefined;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
+  },
+  {
+    name: 'PipelineStatistics',
+    declaration: 'export interface PipelineStatistics {\n    active: number;\n    pending: number;\n    blocked: number;\n    failed: number;\n    returned: number;\n    waived: number;\n    completed: number;\n    totalRuns: number;\n    averageMs: number;\n}',
   },
   {
     name: 'PlatformSession',
@@ -12581,7 +12657,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RepositoryStatus',
-    declaration: 'export interface RepositoryStatus {\n    branch: string;\n    branches: string[];\n    upstream: string;\n    changes: string[];\n    ahead: number;\n    behind: number;\n}',
+    declaration: 'export interface RepositoryStatus {\n    commit?: string | undefined;\n    branch: string;\n    branches: string[];\n    upstream: string;\n    changes: string[];\n    ahead: number;\n    behind: number;\n}',
   },
   {
     name: 'RequestContext',
@@ -12717,7 +12793,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Run',
-    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    execution?: ExecutionProfile | undefined;\n    nodeId?: string | undefined;\n    delivery?: DeliveryEvidence[] | undefined;\n    requiredEvidence?: EvidenceKind[] | undefined;\n    inputs?: {\n        runId: RunId;\n        nodeId: string;\n        revision?: RevisionId | undefined;\n    }[] | undefined;\n    turnActive?: true | undefined;\n    turnIssue?: \'busy\' | \'changed\' | \'interrupted\' | undefined;\n    baseline?: CheckoutIdentity[] | undefined;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n   /* …truncated — full shape in source */',
+    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    execution?: ExecutionProfile | undefined;\n    nodeId?: string | undefined;\n    compact?: true | undefined;\n    delivery?: DeliveryEvidence[] | undefined;\n    requiredEvidence?: EvidenceKind[] | undefined;\n    inputs?: {\n        runId: RunId;\n        nodeId: string;\n        revision?: RevisionId | undefined;\n    }[] | undefined;\n    turnActive?: true | undefined;\n    turnIssue?: \'busy\' | \'changed\' | \'interrupted\' | undefined;\n    baseline?: CheckoutIdentity[] | undefined;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: stri /* …truncated — full shape in source */',
   },
   {
     name: 'RunId',
