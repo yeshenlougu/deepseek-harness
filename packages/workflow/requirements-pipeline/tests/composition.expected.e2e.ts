@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +12,7 @@ const fixture = fileURLToPath(new URL('./fixtures/composition.mjs', import.meta.
 it('persists requirement settings and dispatches eligible milestones by priority with human audit review', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'dsh-pipeline-e2e-'))
   try {
-    const { stdout } = await run(process.execPath, [fixture, workspace], { timeout: 100_000, killSignal: 'SIGKILL' })
+    const { stdout } = await run(process.execPath, [fixture, await realpath(workspace)], { timeout: 100_000, killSignal: 'SIGKILL' })
     expect(stdout).toContain('Requirements pipeline revisions survive Loader restart.')
   } finally {
     await rm(workspace, { recursive: true, force: true })

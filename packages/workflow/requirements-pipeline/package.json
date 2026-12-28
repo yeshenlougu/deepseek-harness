@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-requirements-pipeline",
   "description": "Requirements board with versioned roles, Git checkout management, and invocation history",
-  "version": "0.3.0-rc.2",
+  "version": "0.4.0-rc.1",
   "icon": "./icon.svg",
   "type": "module",
   "license": "MIT",

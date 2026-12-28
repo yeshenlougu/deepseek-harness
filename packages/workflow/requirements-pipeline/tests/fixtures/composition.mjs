@@ -239,7 +239,7 @@ try {
     const designSession = await rpc('openDesignDiscussion', { id })
     const discussion = await waitForRun('design', 2, id, 'success', null, 'chat')
     assert.equal(discussion.record.sessionId, designSession)
-    const expectedWorkspace = join(process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT, `requirement-${id}`)
+    const expectedWorkspace = await realpath(join(process.env.DSH_PIPELINE_TEST_ANALYSIS_ROOT, `requirement-${id}`))
     const storedDesign = await ctx.sessionPersistence.stat(designSession)
     assert.equal(storedDesign.header.cwd, expectedWorkspace)
     assert.equal(await realpath(join(expectedWorkspace, 'checkout')), checkout)

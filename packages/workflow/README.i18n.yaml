@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/workflow/README.md
 /:
-  en: 0b277ab2cedf1fd0
-  zh: 50be5faef003fdcf
+  en: 887567fe7da19a77
+  zh: e753544e80222a88
 /packages-workflow:
   en: 8c61f1eb2b3756e5
   zh: ee5ac986d79f877c
 /packages-workflow/summary:
-  en: a9979139cc977767
-  zh: 236b94317a7cdb0d
+  en: 7582df2b4ff41af1
+  zh: 63eb0ad4d385c180
 /packages-workflow/table-of-contents:
   en: 1eb35b015a6c423f
   zh: a8a3dceee2c9e943
 /packages-workflow/packages:
-  en: 7251ba9956ae3cd8
-  zh: 22d94f17b249aa4e
+  en: 44ca2a98bbe1576a
+  zh: 0bae65272586c05f
 /packages-workflow/related-documentation:
-  en: 9b68fd7d30754c30
-  zh: 488a1aefda9152c4
+  en: 990e885c60661a85
+  zh: 4292f5bd0fe70490
 /packages-workflow/dev-note:
   en: 5de1d6304e00c58f
   zh: 8d8225361cfa29e5

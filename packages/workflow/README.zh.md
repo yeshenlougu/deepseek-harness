@@ -1,5 +1,5 @@
 ---
-description: "workflow 组地图：由模型编写的、可扇出 subagent 的编排脚本，供浏览本组的用户与维护者阅读。"
+description: "可在 DeepSeek Harness Web 中独立安装的需求看板"
 kind: "package-group"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-workflow 组让 agent（智能体）可以运行编排脚本，将工作委派给 subagent 并返回最终值。`workflow` 工具支持脚本化扇出。脚本使用共享 PTC Node 进程运行时，遵守调用 Session 的文件策略。工作流钩子和子 agent 生命周期仍由工作流引擎负责。
+workflow 组包含可在 Web 中独立安装的需求看板。
 
 ## 目录
 
@@ -24,9 +24,6 @@ workflow 组让 agent（智能体）可以运行编排脚本，将工作委派�
 
 | 包 | 职责 | ctx 键 |
 |---|---|---|
-| [`workflow`](workflow/README.zh.md) | 运行由模型编写的、扇出 subagent 的编排脚本 | `ctx.workflowEngine` |
-| [`workflow-ptc`](workflow-ptc/README.zh.md) | 通过共享的沙箱化 PTC Node 进程运行时执行工作流脚本 | 注册到 `ctx.workflowEngine` |
-| [`tool-workflow`](tool-workflow/README.zh.md) | 把 `workflow` 工具交给模型，用于脚本化多 agent 编排 | 注册到 `ctx.tools` |
 | [`requirements-pipeline`](requirements-pipeline/README.zh.md) | 可独立安装的 Web 需求看板及里程碑执行 | `ctx.requirementsPipeline` |
 
 -----
@@ -34,13 +31,7 @@ workflow 组让 agent（智能体）可以运行编排脚本，将工作委派�
 <a id="related-documentation"></a>
 ## 相关文档
 
-- [工作流子系统](../../docs/subsystems/workflow.zh.md)——seam 的类型、启动请求与 `workflow/*` 事件。
 - [需求管道子系统](../../docs/subsystems/requirements-pipeline.zh.md)——需求、里程碑与所有者专用操作。
-- [生成的工具目录](../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-workflow)——模型接收的 `workflow` 工具 schema。
-- [生成的工具目录](../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-ralph)——模型接收的 `ralph` 工具 schema。
-- [生成的配置目录](../../docs/config-catalog.zh.md#deepseek-aidsh-workflow-ptc)——每个受支持的引擎配置字段。
-- [历史动态工作流 Agent Note](../../.agents/notes/archived/feature/2026-07-05-dynamic-workflows.md)——seam 设计及其决策。
-- [Harness 层目标式执行 参考](../experimental/tool-ralph/README.zh.md)——固定全新 agent 循环的设计与暂缓事项。
 
 -----
 

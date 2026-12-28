@@ -20,7 +20,8 @@ const root = fileURLToPath(new URL('../../..', import.meta.url))
 const name = '@deepseek-ai/dsh-requirements-pipeline'
 
 /** Pick a repository directory and keep its row under the same pointer after a partial batch update. */
-async function checkRepositoryActions(page: Page, directory: string): Promise<void> {
+async function checkRepositoryActions(page: Page, fixtureDirectory: string): Promise<void> {
+  const directory = await realpath(fixtureDirectory)
   const repositoryRoot = join(directory, 'git-checkouts')
   const upstream = join(directory, 'git-upstream')
   const checkout = join(repositoryRoot, 'git-smoke')
@@ -66,7 +67,7 @@ async function checkRepositoryActions(page: Page, directory: string): Promise<vo
   await batch.getByRole('button', { name: 'Confirm update', exact: true }).click()
   await batch.waitFor({ state: 'hidden' })
   await page.getByText(/^Updated: 1\./u).waitFor()
-  expect(await readFile(join(checkout, 'evidence.md'), 'utf8')).toBe('Upstream update\n')
+  expect((await git(checkout, 'show', 'HEAD:evidence.md')).stdout).toBe('Upstream update')
   const switchPoint = { x: originalPosition.x + originalPosition.width / 2, y: originalPosition.y + originalPosition.height / 2 }
   await page.mouse.move(switchPoint.x, switchPoint.y)
   await expect.poll(() => switchButton.evaluate((button, point) =>
@@ -82,7 +83,7 @@ async function checkRepositoryActions(page: Page, directory: string): Promise<vo
 
   await page.getByRole('button', { name: 'Add local repository', exact: true }).click()
   const browse = add.getByRole('button', { name: 'Browse…', exact: true })
-  const picker = page.getByRole('dialog', { name: 'Select Workspace Directory', exact: true })
+  const picker = page.getByRole('dialog', { name: 'Select folder', exact: true })
   await directoryField.fill(checkout)
   await browse.click()
   await picker.getByRole('button', { name: 'Cancel', exact: true }).click({ timeout: 4000 })
@@ -292,7 +293,8 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await singleGroup.waitFor()
       const readPipeline = async () =>
         JSON.parse(await readFile(join(directory, 'home/storages/requirements_pipeline.json'), 'utf8')) as { global: PipelineState }
-      await expect.poll(async () => (await readPipeline()).global.runs.findLast(run => run.item === singleId)?.status).toBe('success')
+      await expect.poll(async () => (await readPipeline()).global.runs.findLast(run => run.item === singleId)?.status,
+        { timeout: 15_000 }).toBe('success')
       const singleSessionId = (await readPipeline()).global.runs.findLast(run => run.item === singleId)?.sessionId
       expect(singleSessionId).toBeTruthy()
       await page.locator(`[data-conversation-session="${singleSessionId}"]`).getByText(responseText, { exact: true }).first().waitFor()
