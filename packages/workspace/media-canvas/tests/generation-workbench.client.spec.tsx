@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { MediaAssetId, MediaTaskId } from '@deepseek-ai/dsh-media-generation/types'
-import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
+import type { EnvironmentId, WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseCanvasGraph } from '../src/canvas-graph.ts'
@@ -106,7 +106,8 @@ it('keeps each draft and shows only its mode’s recent results', () => {
 it('reopens the graph with its unsaved draft after switching to generation', () => {
   type PageProps = Parameters<typeof CanvasPage>[0]
   const useWorkspaces: PageProps['useWorkspaces'] = selector => selector({
-    items: [{ workspaceId, path: '/workspace', title: 'Studio', sessionIds: [], createdAt: '', updatedAt: '' }],
+    items: [{ workspaceId, defaultEnvironmentId: brandString<EnvironmentId>('studio-env'),
+      path: '/workspace', title: 'Studio', sessionIds: [], createdAt: '', updatedAt: '' }],
     archivedSessionIds: [], pinnedSessionIds: [], phase: 'ready', state: 'idle', error: null,
   })
   const resource = vi.fn((address: string) => ({

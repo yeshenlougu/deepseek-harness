@@ -34,7 +34,7 @@ async function mounted() {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(Connection)
-  const auth = ctx['connection.authentication']
+  const auth = ctx['connection:authentication']
   const owner = ctx.connection.createPeer({ principal: { kind: 'owner' } })
   const guest = ctx.connection.createPeer({ principal: { kind: 'test-media-http-guest' } })
   auth.register({ authenticate: (request) => {

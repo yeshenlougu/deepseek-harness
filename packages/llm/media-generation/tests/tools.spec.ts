@@ -63,7 +63,7 @@ async function harness(accounted = true) {
   const fiber = await ctx.plugin(mediaTools)
   const agent: Agent = {
     id: session.id, ctx, session, options: {}, status: 'running', inbox: createInboxStub(), model: unsupportedModel(),
-    send: () => {}, followup: () => {}, inject: () => {}, cancel: () => {},
+    send: () => {}, followup: () => {}, inject: () => {}, wake: () => {}, cancel: () => {},
     steer: () => ({ outcome: Promise.resolve({ status: 'rejected' }) }),
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),

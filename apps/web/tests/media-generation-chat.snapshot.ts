@@ -108,7 +108,8 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('replays an owner Chat image su
     await mkdir(cwd)
     await writeFile(patch, JSON.stringify([
       ...['hmr', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'session-title-llm', 'session-telemetry-otel',
-        'session-log-deepseek', 'action-cards', 'creation-recommendations', 'plugin-recommendations', 'harness-dev-context'].map(id => ({ id, disabled: true })),
+        'session-log-deepseek', 'action-cards', 'creation-recommendations', 'plugin-recommendations', 'harness-dev-context',
+        'ui-cua', 'cua-runtime'].map(id => ({ id, disabled: true })),
       { id: 'session-persistence-jsonl', config: { root: sessions, compression: 'none' } },
       { id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
       // The media tools mount globally. The test preset excludes unrelated tool and time context.
@@ -162,6 +163,14 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('replays an owner Chat image su
         child.then((result) => { throw new Error(`Web exited before readiness (${result.exitCode}): ${result.stderr}`) }),
       ])
       return { child, lines, address }
+    }
+    async function stopWeb(server: ReturnType<typeof openWeb>): Promise<void> {
+      server.child.kill('SIGTERM')
+      const result = await server.child
+      // Windows terminates the process directly when the parent sends SIGTERM.
+      if (process.platform === 'win32' && result.signal === 'SIGTERM') return
+      expect(result.signal, result.stderr).toBeUndefined()
+      expect(result.exitCode, result.stderr).toBe(0)
     }
     let active = openWeb()
     const endpoint = async (launchUrl: string) => {
@@ -255,15 +264,18 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('replays an owner Chat image su
         ['system-prompt.expected.md', formatSystemPromptSnapshot(prompt, morePrompts)],
         ['tool-schemas.expected.json', formatToolSchemasSnapshot(tools, moreTools)],
       ] as const
+      // Runtime context quotes the directory before it is written as JSONL.
+      const reminderCwd = JSON.stringify(cwd).slice(1, -1)
+      const serializedReminderCwd = JSON.stringify(reminderCwd).slice(1, -1)
+      const portable = tokenizeSessionFixtureCwd(raw.replaceAll(serializedReminderCwd, '{{cwd}}'), cwd)
       if (process.env.DSH_SNAPSHOT === 'refresh') {
-        const [normalized] = redactSessionSnapshotIds([scrubSessionSnapshot(tokenizeSessionFixtureCwd(
-          prepareSessionSnapshotFixtureForComparison(raw), cwd,
-        ))])
+        const [normalized] = redactSessionSnapshotIds([scrubSessionSnapshot(prepareSessionSnapshotFixtureForComparison(portable))])
         if (normalized === undefined) throw new Error('Media Chat had no persisted Session')
         await writeFile(join(fixtureDir, sessionFixtureName(0, sessionHeaderVersion(raw, fixture))), normalized)
         await Promise.all(pins.map(([file, contents]) => writeFile(join(fixtureDir, file), contents)))
       } else {
-        expect(normalizeSessionSnapshots([raw], ctx)).toEqual(normalizeSessionSnapshots([expected], fixtureContext(expected)))
+        expect(normalizeSessionSnapshots([portable], ctx))
+          .toEqual(normalizeSessionSnapshots([expected], fixtureContext(expected)))
         for (const [file, contents] of pins) expect(contents, file).toBe(await readFile(join(fixtureDir, file), 'utf8'))
       }
       const submitted = await host(`/api/media.submit?${new URLSearchParams({ workspaceId })}`, {
@@ -280,8 +292,7 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('replays an owner Chat image su
       }
       await expect.poll(async () => (await taskStatus(host)).state).toBe('remote_running')
       active.lines.close()
-      active.child.kill('SIGTERM')
-      expect((await active.child).exitCode).toBe(0)
+      await stopWeb(active)
       finishVideo = true
       active = openWeb()
       const restarted = await endpoint(await active.address)
@@ -292,6 +303,7 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('replays an owner Chat image su
       expect(downloaded.status).toBe(200)
       expect(Buffer.from(await downloaded.arrayBuffer())).toEqual(video)
       expect(videoRequests).toBe(1)
+      await stopWeb(active)
     } catch (cause) {
       active.child.kill('SIGTERM')
       const result = await active.child
@@ -299,10 +311,6 @@ it.skipIf(process.env.DSH_SNAPSHOT === 'record')('replays an owner Chat image su
       throw new Error(output, { cause })
     } finally {
       active.lines.close()
-      active.child.kill('SIGTERM')
-      const result = await active.child
-      expect(result.signal, result.stderr).toBeUndefined()
-      expect(result.exitCode, result.stderr).toBe(0)
     }
   } finally {
     try {

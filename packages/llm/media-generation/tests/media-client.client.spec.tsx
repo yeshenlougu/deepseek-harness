@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
+import type { EnvironmentId, WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { createMediaReads, mediaSettingsAddress, mediaTaskAddress } from '../src/client/MediaRead.ts'
 import { MediaToolRow } from '../src/client/MediaToolRow.tsx'
 import { MediaModels } from '../src/client/MediaModels.tsx'
@@ -109,8 +109,10 @@ describe('media views', () => {
     const timestamp = '2026-01-01T00:00:00.000Z'
     const useWorkspaces: Props['useWorkspaces'] = select => select({
       items: [
-        { workspaceId: 'other-workspace' as WorkspaceId, path: '/other', title: 'Other', sessionIds: [], createdAt: timestamp, updatedAt: timestamp },
-        { workspaceId: WORKSPACE, path: '/chat', title: 'Chat', sessionIds: [sessionId], createdAt: timestamp, updatedAt: timestamp },
+        { workspaceId: 'other-workspace' as WorkspaceId, defaultEnvironmentId: 'other-env' as EnvironmentId,
+          path: '/other', title: 'Other', sessionIds: [], createdAt: timestamp, updatedAt: timestamp },
+        { workspaceId: WORKSPACE, defaultEnvironmentId: 'chat-env' as EnvironmentId,
+          path: '/chat', title: 'Chat', sessionIds: [sessionId], createdAt: timestamp, updatedAt: timestamp },
       ],
       archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
     })
