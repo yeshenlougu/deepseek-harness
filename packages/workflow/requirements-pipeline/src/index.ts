@@ -25,11 +25,13 @@ import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSched
 import { atVisit, migrateProfile, migrateRequirement, pinWorkflow, predecessors, reopenVisit, saveWorkflow, selectedWorkflow, selectActive } from './workflows.ts'
 import { nodeFor, simulateWorkflow, standardWorkflow } from './graph.ts'
 import { validWorkflowReferences } from './graph-storage.ts'
+import { agentSelection, discoverModels, pinExecution, storeRoleProfile, verifyModel } from './models.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
 import { advance, automaticTrigger, boardState, canAutoApprove, canAutoReturn, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve, reviewHuman } from './workflow.ts'
 import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, CreationPreview, CreationRow, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
+import type { ModelCatalog, RoleProfile } from './types.ts'
 import type { SimulationInput, SimulationResult, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowMigration, WorkflowReference } from './types.ts'
 export type * from './types.ts'
 
@@ -97,10 +99,11 @@ type Invocation = {
   documents: ArchivedDocument[]
 }
 
-function reserveInvocation(
-  state: PipelineState, item: Requirement, trigger: Trigger, input: string, retryOf: RunId | null, fromQueue = false,
-): Invocation {
+async function reserveInvocation(
+  ctx: Context, state: PipelineState, item: Requirement, trigger: Trigger, input: string, retryOf: RunId | null, fromQueue = false,
+): Promise<Invocation> {
   const reserved = reserve(state, item, trigger, input, retryOf, fromQueue)
+  await pinExecution(ctx, state, item, reserved.run)
   const repo = reserved.run.repo
   const history = state.runs.filter(run => run.item === item.id)
   const documents = archivedDocuments(item, history, state.workflowDiagram, true)
@@ -147,7 +150,7 @@ function selectedRepositories(state: PipelineState, association: Pick<Requiremen
 
 /** Persists workflow mutations before publishing state or dispatching agent work. */
 export default class RequirementsPipeline extends TypertRemoteService {
-  static inject = ['typert', 'storage', 'storage.backend.json', 'agents', 'agentDefaultModel', 'agentPresets']
+  static inject = ['typert', 'llm', 'storage', 'storage.backend.json', 'agents', 'agentDefaultModel', 'agentPresets']
   static Config = configSchema
 
   private readonly profileDirectory: string | undefined
@@ -192,6 +195,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
       if (run && openDiscussion(run) && run.status !== 'running' && !run.turnActive) {
         if (!await this.claimTurn(agent.id)) return { kind: 'reject' }
       }
+      return next()
+    })
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      if (!exec.agent) return next()
+      const root = ctx.get('subagents')?.rootOf(exec.agent) ?? exec.agent
+      const run = this.state.runs.findLast(entry => entry.sessionId === root.id)
+      if (run?.execution?.deniedTools.includes(exec.name)) return { kind: 'deny', reason: 'This pipeline role does not permit this tool.' }
       return next()
     })
     ctx.on('agent/status', ({ agent, status }) => {
@@ -662,12 +672,38 @@ export default class RequirementsPipeline extends TypertRemoteService {
     await this.edit((state) => { delete editable(state, id).registered })
   }
 
+  /** List the current Host's advertised model and reasoning options.
+   * @param signal - Cancel catalog discovery.
+   * @returns Model routes, reasoning efforts and unavailable provider IDs.
+   */
+  @Remote async modelCatalog(signal: AbortSignal): Promise<ModelCatalog> {
+    return this.owner(() => discoverModels(this.ctx, AbortSignal.any([signal, this.lifetime.signal])))
+  }
+
+  /** Save a named role and its prompt bindings, model override and additional tool restrictions.
+   * @param profile - Complete profile at its current revision, or revision zero for a new role.
+   */
+  @Remote async saveRole(profile: RoleProfile): Promise<void> {
+    await this.edit(async (state) => {
+      storeRoleProfile(state, profile)
+      if (profile.model) await verifyModel(this.ctx, profile.model, true, this.lifetime.signal)
+    })
+  }
+
   /** Save an editable draft or publish a validated immutable workflow version.
    * @param edit - Draft and the last observed template revision, or null ID to create a template.
    * @returns The template identity.
    */
   @Remote async saveWorkflow(edit: WorkflowEdit): Promise<WorkflowId> {
-    return this.edit(state => saveWorkflow(state, edit))
+    return this.edit(async (state) => {
+      const id = saveWorkflow(state, edit)
+      if (edit.publish) {
+        for (const node of edit.definition.nodes) {
+          if (node.model) await verifyModel(this.ctx, node.model, true, this.lifetime.signal)
+        }
+      }
+      return id
+    })
   }
 
   /** Disable a template for new requirements while retaining all published versions.
@@ -696,7 +732,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @returns Ordered node activations or a validation issue.
    */
   @Remote async simulateWorkflow(definition: WorkflowDefinition, input: SimulationInput): Promise<SimulationResult> {
-    return this.owner(() => simulateWorkflow(definition, input))
+    return this.owner(() => simulateWorkflow(definition, input, this.state.roleProfiles?.map(role => role.id)))
   }
 
   /** Map an idle requirement to a compatible published node and hold for manual resumption.
@@ -1029,6 +1065,11 @@ export default class RequirementsPipeline extends TypertRemoteService {
       requireCondition(role && Object.hasOwn(role.calls, trigger), 'invalid', 'This role trigger is unavailable.')
       requireCondition(state.templates.some(entry => entry.id === binding.template && entry.versions.some(version => version.version === binding.version)), 'invalid', 'Select an existing prompt version.')
       role.calls[trigger] = { ...binding }
+      const profile = state.roleProfiles?.find(value => value.id === stage)
+      if (profile) {
+        profile.calls[trigger] = { ...binding }
+        profile.revision++
+      }
     })
   }
 
@@ -1205,10 +1246,12 @@ export default class RequirementsPipeline extends TypertRemoteService {
     const resume = (async () => {
       const stored = await this.ctx.get('sessionPersistence')?.stat(id, { signal })
       requireCondition(stored, 'discussionUnavailable', 'The discussion history could not be found.')
-      const preset = (await this.ctx.agentPresets.resolve(stored.header.agentPreset)).id
+      if (run.execution) await verifyModel(this.ctx, run.execution.model, run.execution.source !== 'host', signal)
+      const preset = (await this.ctx.agentPresets.resolve(run.execution?.preset ?? stored.header.agentPreset)).id
       this.currentDiscussion(this.state, id)
       const handle = await this.ctx.agents.resume({
-        resumeSessionId: id, signal, agentOptions: this.ctx.agentDefaultModel.currentSelection(),
+        resumeSessionId: id, signal,
+        agentOptions: run.execution ? agentSelection(run.execution.model) : this.ctx.agentDefaultModel.currentSelection(),
         setup: async (agentContext) => { await this.ctx.agentPresets.mount(agentContext, preset) },
       })
       this.discussionHandles.set(id, handle)
@@ -1240,7 +1283,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
           requireCondition(await persistence.stat(session, { signal: this.lifetime.signal }), 'discussionUnavailable', 'The discussion is still preparing.')
           return { session, opening: prior.status === 'running' } as const
         }
-        return { invocation: reserveInvocation(state, item, 'chat', '', null) } as const
+        return { invocation: await reserveInvocation(this.ctx, state, item, 'chat', '', null) } as const
       }, selection => 'invocation' in selection)
       if ('session' in selection) {
         if (!selection.opening) await this.ensureDiscussionAgent(selection.session)
@@ -1454,7 +1497,7 @@ ${reason}
           queueInitialAnalysisRetry(state, item, trigger, retryOf)
           return undefined
         }
-        return reserveInvocation(state, item, trigger, supplied, retryOf)
+        return reserveInvocation(this.ctx, state, item, trigger, supplied, retryOf)
       })
       if (invocation === undefined) this.pump()
       else void this.launch(invocation)
@@ -1560,8 +1603,11 @@ ${reason}
         throw this.storageFailure
       } else {
         this.ctx.logger.error(`requirements-pipeline: invocation ${run.id} failed`, error)
-        if (analysis && error instanceof PipelineError) diagnostic = error.message
-        result = { status: 'failed', outcome: failure === 'workspace' ? 'workspaceFailed' : 'executionFailed', result: diagnostic ?? '' }
+        if (error instanceof PipelineError) diagnostic = error.message
+        if (error instanceof PipelineError && error.reason === 'modelUnavailable') failure = 'execution'
+        const outcome = failure === 'workspace' ? 'workspaceFailed' : 'executionFailed'
+        const unavailable = error instanceof PipelineError && error.reason === 'modelUnavailable'
+        result = { status: 'failed', outcome: unavailable ? 'modelUnavailable' : outcome, result: diagnostic ?? '' }
       }
     }
     await this.transact((state) => {
@@ -1642,13 +1688,13 @@ ${reason}
 
   private async dispatchAutomatic(): Promise<void> {
     for (;;) {
-      const decision = await this.transact((state) => {
+      const decision = await this.transact(async (state) => {
         if (applyDueSchedules(state, Date.now())) return { kind: 'scheduled' } as const
         const item = nextAutomatic(state, item => !this.rollingBack.has(item.id))
         if (item === undefined) return undefined
         const trigger = automaticTrigger(state, item.stage, item)
         requireCondition(trigger, 'invalid', 'Bind a role operation before starting this milestone.')
-        return { kind: 'invocation', invocation: reserveInvocation(state, item, trigger, '', item.analysis?.retryOf ?? null, true) } as const
+        return { kind: 'invocation', invocation: await reserveInvocation(this.ctx, state, item, trigger, '', item.analysis?.retryOf ?? null, true) } as const
       }, value => value !== undefined)
       if (decision === undefined) {
         this.armScheduleTimer()

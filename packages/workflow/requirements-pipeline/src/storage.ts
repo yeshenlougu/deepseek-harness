@@ -1,7 +1,7 @@
 /** Validation for profile data loaded from local storage. */
 import { z } from 'zod'
 import { automaticMilestones, defaultAutomaticMilestones, isValidPipelineConcurrency } from './milestones.ts'
-import { instanceSchema, validWorkflowReferences, workflowReferenceSchema, workflowsSchema } from './graph-storage.ts'
+import { deniedToolsSchema, modelSchema, instanceSchema, validWorkflowReferences, workflowReferenceSchema, workflowsSchema } from './graph-storage.ts'
 import { schedulesSchema } from './schedule.ts'
 import type { PipelineState, RepositoryId, RequirementId, ReviewId, RevisionId, RunId } from './types.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
@@ -30,6 +30,16 @@ const stage = active.or(z.literal('done'))
 const trigger = z.enum(['run', 'chat', 'finalize'])
 const version = z.int().positive()
 const binding = z.object({ template: z.string(), version })
+const roleProfileSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u), name: z.string().trim().min(1).max(100), stage: active, revision: z.int().nonnegative(),
+  calls: z.partialRecord(trigger, binding), model: modelSchema.optional(), deniedTools: deniedToolsSchema,
+}).strict()
+/** Validated owner role profile. */
+export const roleSettingsSchema = roleProfileSchema.refine((value) => {
+  const chat = value.stage === 'design' || value.stage === 'acceptance'
+  return chat ? !!value.calls.chat && !!value.calls.finalize && !value.calls.run
+    : !!value.calls.run && !value.calls.chat && !value.calls.finalize
+})
 const role = z.object({ auto: z.boolean().optional(), calls: z.partialRecord(trigger, binding) })
 const enabledMilestones = z.array(z.enum(automaticMilestones))
 const nodeId = z.string().max(workflowDiagramLimits.maxIdLength).regex(/^[\w-]+$/u)
@@ -80,6 +90,7 @@ const documentList = z.array(z.object({
 export const stateSchema: z.ZodType<PipelineState> = z.object({
   version: z.union([z.literal(1), z.literal(2)]), workflows: workflowsSchema.optional(),
   defaultWorkflow: workflowReferenceSchema.optional(),
+  roleProfiles: z.array(roleSettingsSchema).optional(),
   migration: z.object({ at: z.number(), backup: z.string() }).optional(),
   revision: z.int().nonnegative(),
   paused: z.boolean().optional(), stageAutomation: enabledMilestones.optional(),
@@ -105,6 +116,10 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     repositories: z.array(repositoryId).optional(), initialAnalysis: z.literal(true).optional(),
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
+    execution: z.object({
+      model: modelSchema, preset: z.string(), role: z.string(), deniedTools: deniedToolsSchema,
+      source: z.enum(['node', 'role', 'host']),
+    }).optional(),
     inputs: z.array(z.object({ runId, nodeId, revision: revisionId.optional() })).optional(),
     nodeId: nodeId.optional(), turnActive: z.literal(true).optional(), turnIssue: z.enum(['busy', 'changed', 'interrupted']).optional(),
     baseline: z.array(z.object({

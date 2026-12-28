@@ -100,9 +100,9 @@ function nodeIssue(node: WorkflowNode, roles: readonly string[]): WorkflowIssue[
   if (node.id.length > 75 && (node.documents?.length ?? 0) > 1) return 'identity'
   if (workNode(node) && !node.stage) return 'binding'
   if (node.kind === 'discussion' && node.stage !== 'design' && node.stage !== 'acceptance') return 'binding'
-  if (node.kind === 'agent' && !node.role && (node.stage === 'design' || node.stage === 'acceptance')) return 'binding'
+  if (node.kind === 'agent' && (node.stage === 'design' || node.stage === 'acceptance')) return 'binding'
   if (node.role !== undefined && !roles.includes(node.role)) return 'binding'
-  if (node.kind === 'human' && (node.automatic || node.approval === 'automatic' || node.autoRework || node.role
+  if (node.kind === 'human' && (node.model || node.deniedTools?.length || node.automatic || node.approval === 'automatic' || node.autoRework || node.role
     || node.documents?.length || node.evidence?.length)) return 'binding'
   if (node.kind === 'condition' && !node.condition) return 'routing'
   if (node.workspace === 'related' && (!Number.isInteger(node.relatedIndex) || (node.relatedIndex ?? -1) < 0)) return 'workspace'

@@ -2,13 +2,14 @@
 /** Published workflow selection and node editor for the owner's profile. */
 import { useState } from 'react'
 import { Button, Checkbox } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ModelPicker } from './role-settings.tsx'
 import { simulateWorkflow, starterWorkflows, validateGraph, workNode } from '../graph.ts'
 import type {
   ActiveStage, EvidenceKind, PipelineState, SimulationInput, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowNode,
   WorkflowReference, WorkflowRoute, WorkflowTemplate,
 } from '../types.ts'
 import { stages, usePipelineAction } from './view.ts'
-import type { T, View } from './view.ts'
+import type { Commands, T, View } from './view.ts'
 import type { Key } from './locale.ts'
 import css from './workflows.module.css'
 
@@ -91,7 +92,9 @@ function Choice<Value extends string>({ label, options, value, change, t }: {
   </label>
 }
 
-function NodeFields({ node, graph, update, t }: {
+function NodeFields({ node, graph, update, t, state, commands }: {
+  state: PipelineState
+  commands: Commands
   node: WorkflowNode
   graph: WorkflowDefinition
   update: (fields: Partial<WorkflowNode>) => void
@@ -102,7 +105,8 @@ function NodeFields({ node, graph, update, t }: {
   const changeKind = (kind: WorkflowNode['kind']) => {
     const next: Partial<WorkflowNode> = {
       kind, stage: undefined, workspace: undefined, condition: undefined, pair: undefined, documents: undefined, approval: undefined,
-      role: undefined, evidence: undefined, automatic: false, autoRework: false, relatedIndex: undefined, reworkLimit: undefined,
+      role: undefined, model: undefined, deniedTools: undefined, evidence: undefined, automatic: false,
+      autoRework: false, relatedIndex: undefined, reworkLimit: undefined,
     }
     if (kind === 'condition') next.condition = 'has-repository'
     if (kind === 'agent' || kind === 'discussion') {
@@ -120,7 +124,9 @@ function NodeFields({ node, graph, update, t }: {
       </label>
       <Choice label="flowKind" options={kinds} value={node.kind} change={changeKind} t={t} />
       {workNode(node) && <label className={css.field}>{t('flowRole')}
-        <select value={node.stage} onChange={(event) => { update({ stage: roles.find(value => value === event.currentTarget.value) }) }}>
+        <select value={node.stage} onChange={(event) => {
+          update({ stage: roles.find(value => value === event.currentTarget.value), role: undefined })
+        }}>
           {roles.filter(role => node.kind === 'human' || (node.kind === 'discussion') === (role === 'design' || role === 'acceptance'))
             .map(role => <option value={role} key={role}>{t(role)}</option>)}
         </select>
@@ -142,6 +148,19 @@ function NodeFields({ node, graph, update, t }: {
       </label>}
     </div>
     {executable && <>
+      <label className={css.field}>{t('roleProfileSelect')}
+        <select value={node.role ?? ''} onChange={(event) => { update({ role: event.currentTarget.value || undefined }) }}>
+          <option value="">{t('flowBuiltIn')}</option>
+          {state.roleProfiles?.filter(profile => profile.stage === node.stage && profile.id !== profile.stage).map(profile =>
+            <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+        </select>
+      </label>
+      <ModelPicker commands={commands} t={t} value={node.model} node change={(model) => { update({ model }) }} />
+      <label className={css.field}>{t('roleDeny')}
+        <textarea rows={2} value={node.deniedTools?.join('\n') ?? ''} onChange={(event) => {
+          update({ deniedTools: event.currentTarget.value.split('\n') })
+        }} />
+      </label>
       <label className={css.field}>{t('flowDocNames')}
         <textarea rows={2} value={node.documents?.join('\n') ?? ''} onChange={(event) => { update({ documents: event.currentTarget.value.split('\n') }) }} />
       </label>
@@ -225,8 +244,9 @@ export function Workflows({ state, commands, t, readOnly }: Pick<View, 'state' |
   const graph = edit.definition
   const node = graph.nodes.find(value => value.id === focus) ?? graph.nodes[0]
   const disabled = busy || readOnly
-  const issue = validateGraph(graph)
-  const simulation = simulateWorkflow(graph, input)
+  const roleIds = state.roleProfiles?.map(role => role.id) ?? []
+  const issue = validateGraph(graph, roleIds)
+  const simulation = simulateWorkflow(graph, input, roleIds)
   const selectedVersion = version ?? current.versions.at(-1)?.version
   const isDefault = selectedVersion === state.defaultWorkflow?.version && current.id === state.defaultWorkflow?.template
   const change = (value: Partial<WorkflowEdit>) => {
@@ -250,7 +270,8 @@ export function Workflows({ state, commands, t, readOnly }: Pick<View, 'state' |
     setFocus('')
   }
   const save = (publish: boolean) => {
-    action(() => commands.saveWorkflow({ ...edit, publish }), (id) => {
+    const nodes = graph.nodes.map(node => ({ ...node, deniedTools: node.deniedTools?.map(name => name.trim()).filter(Boolean) }))
+    action(() => commands.saveWorkflow({ ...edit, definition: { ...graph, nodes }, publish }), (id) => {
       open(id)
       setSaved(true)
     })
@@ -336,7 +357,7 @@ export function Workflows({ state, commands, t, readOnly }: Pick<View, 'state' |
             setFocus('')
           }}>{t('flowRemove')}</Button>
         </header>
-        <NodeFields node={node} graph={graph} t={t} update={(fields) => {
+        <NodeFields node={node} graph={graph} state={state} commands={commands} t={t} update={(fields) => {
           const nodes = graph.nodes.map(value => value === node ? { ...node, ...fields } : value)
           const routes = fields.kind ? graph.routes.filter(value => value.source !== node.id) : graph.routes
           changeGraph({ nodes, routes })

@@ -9,6 +9,7 @@ import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { agentSelection, verifyModel } from './models.ts'
 import { isDiscussion } from './discussions.ts'
 import { readRevision, recordOriginal, writeArchivedFile } from './archive-files.ts'
 import { checkoutRoot } from './git.ts'
@@ -81,10 +82,13 @@ export async function executeRole(
     cwd = await checkoutRoot(repository.path, signal)
   }
   const sessionId = run.sessionId as SessionId
-  const preset = (await ctx.agentPresets.resolve(undefined)).id
+  const execution = run.execution
+  requireCondition(execution, 'modelUnavailable', 'Start a new run with a pinned model.')
+  await verifyModel(ctx, execution.model, execution.source !== 'host', signal)
+  const preset = (await ctx.agentPresets.resolve(execution.preset)).id
   const options = {
     signal,
-    agentOptions: ctx.agentDefaultModel.currentSelection(),
+    agentOptions: agentSelection(execution.model),
     setup: async (agentContext: Context) => { await ctx.agentPresets.mount(agentContext, preset) },
   }
   const interactive = isDiscussion(run)

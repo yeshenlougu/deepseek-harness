@@ -28,7 +28,11 @@ export function saveWorkflow(state: PipelineState, edit: WorkflowEdit): Workflow
     'invalid', 'Choose a distinct workflow name.')
   const template: WorkflowTemplate = current ?? { id: randomUUID() as WorkflowId, name, versions: [], revision: 0, disabled: false }
   if (edit.publish) {
-    const issue = validateGraph(parsed.data)
+    const issue = validateGraph(parsed.data, state.roleProfiles?.map(role => role.id))
+    for (const node of parsed.data.nodes) {
+      if (node.role) requireCondition(state.roleProfiles?.some(value => value.id === node.role && value.stage === node.stage),
+        'invalid', 'Choose a role from the same stage family.')
+    }
     requireCondition(!issue, 'invalid', `Review workflow node ${issue?.nodeId} (${issue?.reason}).`)
     template.versions.push({ version: template.versions.length + 1, publishedAt: Date.now(), definition: parsed.data })
     delete template.draft
@@ -113,7 +117,7 @@ export function migrateRequirement(state: PipelineState, request: WorkflowMigrat
   const source = item.workflow && publishedWorkflow(state, item.workflow)
   requireCondition(node && workNode(node) && node.stage === item.stage
     && (source?.definition.purpose !== 'code' || graph.purpose === 'code'), 'invalid', 'Choose a compatible workflow purpose and stage.')
-  const validated = validateGraph(graph)
+  const validated = validateGraph(graph, state.roleProfiles?.map(role => role.id))
   requireCondition(!validated, 'invalid', 'The selected workflow cannot be executed.')
   const branchNodes = new Set<string>()
   for (const split of graph.nodes.filter(value => value.kind === 'split')) {

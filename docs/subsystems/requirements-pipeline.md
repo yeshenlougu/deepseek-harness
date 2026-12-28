@@ -168,6 +168,17 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async startRegistered(id: RequirementId): Promise<void>
 
+/** List the current Host's advertised model and reasoning options.
+ * @param signal - Cancel catalog discovery.
+ * @returns Model routes, reasoning efforts and unavailable provider IDs.
+ */
+@Remote async modelCatalog(signal: AbortSignal): Promise<ModelCatalog>
+
+/** Save a named role and its prompt bindings, model override and additional tool restrictions.
+ * @param profile - Complete profile at its current revision, or revision zero for a new role.
+ */
+@Remote async saveRole(profile: RoleProfile): Promise<void>
+
 /** Save an editable draft or publish a validated immutable workflow version.
  * @param edit - Draft and the last observed template revision, or null ID to create a template.
  * @returns The template identity.
@@ -288,8 +299,9 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param id - Requirement to move back.
  * @param visit - Current visit shown in the rollback preview.
  * @param reason - Optional reason shown in the stage history.
+ * @param target - One of the predecessor visits shown in the preview.
  */
-@Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void>
+@Remote async rollbackStage(id: RequirementId, visit: number, reason: string, target?: number): Promise<void>
 
 /** Create a role function, or append a version to it.
  * @param template - Role-function identifier.
@@ -395,7 +407,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 @Remote async invoke( id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null, visit?: number, ): Promise<void>
 ```
 
-Types: [SessionId](core.md)
+Types: [ModelCatalog](settings.md) · [SessionId](core.md)
 
 Source: [`packages/workflow/requirements-pipeline/src/index.ts`](../../packages/workflow/requirements-pipeline/src/index.ts)
 <!-- END GENERATED cordis-surface -->

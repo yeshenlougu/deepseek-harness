@@ -395,6 +395,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   CreateWithAnalysisRequest: 'requirements-pipeline.md',
   CreationPreview: 'requirements-pipeline.md',
   CreationRow: 'requirements-pipeline.md',
+  RoleProfile: 'requirements-pipeline.md',
+  ModelCatalog: 'requirements-pipeline.md',
   PipelineConcurrency: 'requirements-pipeline.md',
   PipelineDefaults: 'requirements-pipeline.md',
   PipelineScheduleRequest: 'requirements-pipeline.md',

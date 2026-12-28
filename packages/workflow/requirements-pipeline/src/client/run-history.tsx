@@ -36,6 +36,10 @@ export function RunHistory({ runs, t, openSession, canOpenSession, retryEnabled,
       </summary> : <summary>{t(run.stage)} · {t(run.trigger)} · {t(run.status === 'failed' ? 'runFailed' : run.status)} · {new Date(run.started).toLocaleString()}</summary>}
       <div className={titles ? dashboard.runBody : css.historyBody}>
         <p className={css.meta}><code>{t('templateVersion', { template: run.template, version: run.version })}</code></p>
+        {run.execution && <p className={css.meta}>{t('roleRunProfile', { role: run.execution.role,
+          provider: run.execution.model.provider, model: run.execution.model.model, preset: run.execution.preset })}
+        {run.execution.model.reasoningEffort && ` · ${run.execution.model.reasoningEffort}`}</p>}
+        {run.outcome === 'modelUnavailable' && <p className={css.notice}>{t('pipelineModelUnavailable')}</p>}
         {run.retryOf && <p className={css.meta}>{t('retry')} · <code>{run.retryOf}</code></p>}
         {run.input && <p className={css.description}>{run.input}</p>}
         {run.result && <pre className={css.output}>{run.result}</pre>}

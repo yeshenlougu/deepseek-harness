@@ -496,7 +496,9 @@ export function reserve(
   requireCondition(!repositories.some(id => repositoryBusy(state, id)), 'running', 'A repository has an active invocation.')
   requireCondition(hasCapacity(state, item.stage), 'running', 'Wait for an active invocation to finish before running this stage.')
   const role = milestoneRole(state.workflowDiagram, item.stage)
-  const currentBinding = role === undefined ? undefined : state.roles[role].calls[trigger]
+  const profile = state.roleProfiles?.find(value => value.id === (node?.role ?? role))
+  const bound = role === undefined ? undefined : state.roles[role]
+  const currentBinding = (profile ?? bound)?.calls[trigger]
   requireCondition(currentBinding, 'invalid', 'This trigger is unavailable in the current stage.')
   const binding = earlier ?? currentBinding
   const template = state.templates.find(entry => entry.id === binding.template)

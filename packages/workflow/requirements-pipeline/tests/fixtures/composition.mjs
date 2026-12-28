@@ -21,6 +21,14 @@ class FixtureAdapter extends LlmAdapter {
   attempts = 0
   prompts = []
 
+  async listModels(provider) {
+    return ['fixture', 'reviewer'].map(id => ({ provider, id, name: id }))
+  }
+
+  async resolveModel(provider, id) {
+    return { provider, id, name: id, reasoning: { efforts: [{ id: 'careful', name: 'Careful' }] } }
+  }
+
   async *stream({ messages, signal }) {
     const prompt = messages.findLast(message => message.role === 'user')?.content[0]?.text ?? ''
     this.prompts.push(prompt)
@@ -244,6 +252,9 @@ try {
     const stageOf = state => state.requirements.find(item => item.id === id).stage
     await bindAuto('analysis', 'technical-analysis')
     const analysis = await waitForRun('analysis', 1)
+    assert.deepEqual(analysis.record.execution, {
+      model: { provider: 'fixture', model: 'fixture' }, role: 'analysis', preset: 'fixture', source: 'host', deniedTools: [],
+    })
     assert.equal(stageOf(analysis.state), 'design')
     assert.equal(analysis.record.repo, repo)
     assert.deepEqual(analysis.record.documents, [{ nodeId: 'analysis', name: 'Alternate review', fileName: 'anliyze.md' }])
@@ -424,6 +435,34 @@ try {
     assert.equal(advanced.requirements.find(item => item.id === excluded).autoExcluded, true)
 
     await setAutomatic('analysis', false)
+    const models = await rpc('modelCatalog')
+    assert.equal(models.options.find(entry => entry.model === 'reviewer').efforts[0].id, 'careful')
+    const profile = {
+      id: 'analysis', stage: 'analysis', name: 'Technical analysis', calls: { run: { template: 'technical-analysis', version: 1 } },
+      revision: 0, deniedTools: ['write_file'], model: { provider: 'fixture', model: 'reviewer', reasoningEffort: 'careful' },
+    }
+    await assert.rejects(rpc('saveRole', { profile: { ...profile, model: { provider: 'fixture', model: 'absent' } } }),
+      { code: 'requirementsPipeline/refused', details: { reason: 'modelUnavailable' } })
+    await rpc('saveRole', { profile })
+    const custom = { ...profile, id: 'analysis-secondary', name: 'Secondary', revision: 0, deniedTools: ['write_file', 'edit_file'] }
+    await rpc('saveRole', { profile: custom })
+    const research = factory.workflows.find(flow => flow.id === 'research').versions[0].definition
+    const evaluate = structuredClone(research)
+    Object.assign(evaluate.nodes[1], { role: custom.id, model: { provider: 'fixture', model: 'fixture' }, deniedTools: ['apply_patch'] })
+    const customFlow = await rpc('saveWorkflow', { edit: { name: 'Node override', template: null, revision: 0, definition: evaluate, publish: true } })
+    const researchItem = await rpc('createWithAnalysis', { request: {
+      title: 'Read-only research', description: '', repo: null, relatedRepos: [], tasks: [criterion], priority: 'normal',
+      workflow: { template: customFlow, version: 1 },
+    } })
+    await invoke(researchItem, 'run')
+    const evaluated = (await waitForRun('analysis', 1, researchItem)).record
+    assert.equal(evaluated.execution.source, 'node')
+    assert.equal(evaluated.execution.model.model, 'fixture')
+    assert.equal(evaluated.execution.role, custom.id)
+    assert.deepEqual(evaluated.execution.deniedTools, ['write_file', 'edit_file', 'apply_patch'])
+    const human = await rpc('snapshot')
+    await rpc('decideHuman', { id: researchItem, visit: 2, revision: human.revision, accepted: true, reason: 'Read the research.' })
+    assert.equal((await rpc('snapshot')).requirements.find(entry => entry.id === researchItem).stage, 'done')
     const pausedMilestone = await createMilestone('Paused milestone', 'normal')
     const failedMilestone = await createMilestone('Failed milestone', 'normal')
     const manualMilestone = await createMilestone('Manual milestone', 'normal')
@@ -439,11 +478,17 @@ try {
     await setAutomatic('analysis', true)
     const failed = await waitForRun('analysis', 1, failedMilestone, 'failed')
     assert.equal(failed.record.outcome, 'archiveMissing')
+    assert.equal(failed.record.execution.model.model, 'reviewer')
+    assert.equal(failed.record.execution.source, 'role')
+    assert.equal(failed.record.execution.model.reasoningEffort, 'careful')
+    const { model: _removedModel, ...hostProfile } = profile
+    await rpc('saveRole', { profile: { ...hostProfile, revision: 1 } })
     assert.equal(failed.state.requirements.find(item => item.id === failedMilestone).stage, 'analysis')
     await rpc('invoke', { id: failedMilestone, trigger: 'run', input: '', retryOf: failed.record.id })
     const retried = await waitForRun('analysis', 1, failedMilestone, 'success', failed.record.id)
     assert.equal(retried.state.requirements.find(item => item.id === failedMilestone).stage, 'design')
     assert.notEqual(retried.record.sessionId, failed.record.sessionId)
+    assert.deepEqual(retried.record.execution, failed.record.execution)
     await assert.rejects(review(retried.record, 'approve'), {
       code: 'requirementsPipeline/refused', details: { reason: 'documentChanged' },
     })

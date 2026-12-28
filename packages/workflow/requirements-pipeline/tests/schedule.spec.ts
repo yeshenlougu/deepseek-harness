@@ -15,6 +15,7 @@ import { initialWorkflowDiagram } from '../src/workflow-diagram.ts'
 import { archivedDocuments } from '../src/workflow-documents.ts'
 import { initialState, nextAutomatic, queueInitialAnalysisRetry, reserve } from '../src/workflow.ts'
 
+vi.mock(import('../src/models.ts'), async original => ({ ...await original(), pinExecution: vi.fn(async () => {}) }))
 vi.mock('../src/execute.ts', () => ({ executeRole: vi.fn() }))
 vi.mock(import('../src/git.ts'), async original => ({ ...await original(), checkoutCommit: vi.fn(async () => null), checkoutIdentities: vi.fn(async () => []) }))
 

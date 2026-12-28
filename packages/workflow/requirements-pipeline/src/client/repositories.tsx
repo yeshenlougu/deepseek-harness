@@ -15,7 +15,7 @@ const refusals = {
   invalid: 'invalidRequest', missing: 'repoNotAvailable', running: 'repoActive', blocked: 'requestBlocked',
   criteria: 'needsCriterion', result: 'needsResult', checkout: 'checkoutFailed', dirty: 'dirtyCheckout',
   upstream: 'upstreamMissing', scan: 'scanFailed', storage: 'storageUnavailable', repositoryRequired: 'repositoryRequired',
-  workspace: 'boardWorkspaceFailed', documentChanged: 'boardDocumentChanged', discussionUnavailable: 'boardDiscussionUnavailable',
+  modelUnavailable: 'pipelineModelUnavailable', workspace: 'boardWorkspaceFailed', documentChanged: 'boardDocumentChanged', discussionUnavailable: 'boardDiscussionUnavailable',
 } as const
 
 type Issue = { target: string; key: Key }

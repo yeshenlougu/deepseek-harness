@@ -16,7 +16,7 @@ export const triggers: readonly Trigger[] = ['run', 'chat', 'finalize']
 
 /** Explicit Remote commands contributed by the pipeline Client. */
 export type Commands = Pick<Context['remote']['requirementsPipeline'],
-  'saveWorkflow' | 'setDefaultWorkflow' | 'disableWorkflow' | 'migrateWorkflow' | 'simulateWorkflow' | 'decideHuman'
+  'modelCatalog' | 'saveRole' | 'saveWorkflow' | 'setDefaultWorkflow' | 'disableWorkflow' | 'migrateWorkflow' | 'simulateWorkflow' | 'decideHuman'
   | 'pauseAutomation' | 'startRegistered' | 'previewCreation' | 'importRequirements'
   | 'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'removeRequirement' | 'setRepositories' | 'addCriterion' | 'block' | 'review'
   | 'setDefaults' | 'setConcurrency' | 'setWorkflowDiagram' | 'saveTemplate' | 'bindRole' | 'invoke'
@@ -51,7 +51,7 @@ const refusalLabels = {
   invalid: 'invalidRequest', missing: 'missingRecord', running: 'repositoryBusy', blocked: 'requestBlocked',
   criteria: 'needsCriterion', result: 'needsResult', checkout: 'checkoutFailed', dirty: 'dirtyCheckout',
   upstream: 'upstreamMissing', scan: 'scanFailed', storage: 'storageUnavailable', repositoryRequired: 'repositoryRequired',
-  workspace: 'boardWorkspaceFailed', documentChanged: 'boardDocumentChanged', discussionUnavailable: 'boardDiscussionUnavailable',
+  modelUnavailable: 'pipelineModelUnavailable', workspace: 'boardWorkspaceFailed', documentChanged: 'boardDocumentChanged', discussionUnavailable: 'boardDiscussionUnavailable',
 } as const
 
 type RefusalLabels = Partial<Record<PipelineRefusalReason, Key>>

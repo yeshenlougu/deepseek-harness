@@ -1,8 +1,9 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Role catalog and versioned prompt editor backed by the committed pipeline snapshot. */
 import { useId, useRef, useState } from 'react'
-import { Button, Input, Modal, SegmentedTabs, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Input, Modal, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActiveStage, Binding, PipelineState, Template, Trigger } from '../types.ts'
+import { RoleSettings } from './role-settings.tsx'
 import { allowsStageAutomation } from '../workflow-diagram.ts'
 import type { Key } from './locale.ts'
 import { field, stages, submit, triggers, usePipelineAction } from './view.ts'
@@ -21,7 +22,7 @@ const starterNames = new Map<string, Key>([
 ])
 
 type Draft = { version: number; prompt: string }
-type RoleDialog = { kind: 'new' } | { kind: 'bindings'; stage: ActiveStage } | { kind: 'models' }
+type RoleDialog = { kind: 'new' } | { kind: 'bindings'; stage: ActiveStage }
 
 function templateName(t: T, id: string): string {
   const key = starterNames.get(id)
@@ -125,36 +126,6 @@ function CreateDialog({ state, t, commands, busy: unavailable, close, created }:
       </label>
       {(validation || failure) && <p role="alert" className={css.error}>{validation ? t(validation) : failure}</p>}
     </form>
-  </Modal>
-}
-
-function ModelConfiguration({ state, t, onReference }: Pick<View, 'state' | 't'> & { onReference: () => void }) {
-  const id = useId()
-  return <section className={css.modelPanel} aria-labelledby={id}>
-    <header className={css.toolbar}>
-      <h3 id={id}>{t('roleModels')}</h3>
-      <div className={css.actions}>
-        <span className={css.actions}><Switch checked={false} disabled onChange={() => { /* The host does not support tiers. */ }} label={t('roleModelEnable')} describedBy={`${id}-limit`} />{t('roleModelEnable')}</span>
-        <Button size="sm" variant="outline" onClick={onReference}>{t('roleModelReference')}</Button>
-        <Button size="sm" variant="primary" disabled aria-describedby={`${id}-limit`}>{t('roleModelSave')}</Button>
-      </div>
-    </header>
-    <p className={css.meta} id={`${id}-limit`}>{t('roleModelUnavailable')}</p>
-    <dl className={css.modelFields} aria-label={t('roleModelTiers')}>
-      {state.templates.map(template => <div key={template.id} className={css.modelField}>
-        <dt>{templateName(t, template.id)}</dt><dd>{t('roleModelDefault')}</dd>
-      </div>)}
-    </dl>
-  </section>
-}
-
-function ModelReference({ t, close }: { t: T; close: () => void }) {
-  return <Modal open onClose={close} title={t('roleModelReference')} description={t('roleModelReferenceNote')}
-    closeLabel={t('close')} className={css.dialog ?? ''} footer={<Button variant="outline" onClick={close}>{t('close')}</Button>}>
-    <dl className={css.modelFields}>
-      <div className={css.modelField}><dt>{t('roleModelHeavy')}</dt><dd><code>{t('roleModelHeavyExample')}</code></dd></div>
-      <div className={css.modelField}><dt>{t('roleModelLight')}</dt><dd><code>{t('roleModelLightExample')}</code></dd></div>
-    </dl>
   </Modal>
 }
 
@@ -269,9 +240,7 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
     <section className={css.catalog} aria-labelledby={`${id}-nodes`}>
       <header className={css.toolbar}>
         <h3 id={`${id}-nodes`}>{t('roleNodesCount', { count: nodeStages.length })}</h3>
-        <Button className={css.touchAction} size="sm" variant="outline" disabled aria-describedby={`${id}-fixed`}>{t('roleAddNode')}</Button>
       </header>
-      <p className={css.meta} id={`${id}-fixed`}>{t('roleFixedNodes')}</p>
       <ul className={css.grid}>
         {nodeStages.map((stage) => {
           const bindings = stageBindings(state, stage)
@@ -318,7 +287,7 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
         })}
       </ul> : <p className={css.meta}>{t('roleNoTemplates')}</p>}
     </section>
-    <ModelConfiguration state={state} t={t} onReference={() => { setDialog({ kind: 'models' }) }} />
+    <RoleSettings {...view} />
     <div id={`${id}-prompt`} className={css.promptAnchor}>
       <h3 className={css.promptLabel} ref={editorHeading} tabIndex={-1}>{t('roleMarkdown')}</h3>
       {selected ? <PromptEditor key={selected.id} {...view} template={selected} panelId={`${id}-editor`} draft={drafts.get(selected.id)}
@@ -326,6 +295,5 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
     </div>
     {active && dialog?.kind === 'bindings' && <BindingDialog {...view} stage={dialog.stage} close={close} />}
     {active && dialog?.kind === 'new' && <CreateDialog {...view} close={close} created={(template) => { setSelection(template); close() }} />}
-    {active && dialog?.kind === 'models' && <ModelReference t={t} close={close} />}
   </div>
 }

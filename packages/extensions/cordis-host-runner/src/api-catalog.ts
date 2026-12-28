@@ -4370,6 +4370,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'Requirement held after import.' }],
       },
       {
+        signature: '@Remote async modelCatalog(signal: AbortSignal): Promise<ModelCatalog>',
+        description: 'List the current Host\'s advertised model and reasoning options.',
+        parameters: [{ name: 'signal', description: 'Cancel catalog discovery.' }],
+        returns: 'Model routes, reasoning efforts and unavailable provider IDs.',
+      },
+      {
+        signature: '@Remote async saveRole(profile: RoleProfile): Promise<void>',
+        description: 'Save a named role and its prompt bindings, model override and additional tool restrictions.',
+        parameters: [{ name: 'profile', description: 'Complete profile at its current revision, or revision zero for a new role.' }],
+      },
+      {
         signature: '@Remote async saveWorkflow(edit: WorkflowEdit): Promise<WorkflowId>',
         description: 'Save an editable draft or publish a validated immutable workflow version.',
         parameters: [{ name: 'edit', description: 'Draft and the last observed template revision, or null ID to create a template.' }],
@@ -4471,9 +4482,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'Requirement whose current visit supplies the checkpoints.' }, { name: 'visit', description: 'Visit captured by the preview.' }],
       },
       {
-        signature: '@Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void>',
+        signature: '@Remote async rollbackStage(id: RequirementId, visit: number, reason: string, target?: number): Promise<void>',
         description: 'Cancel current work and roll the requirement back to its previous stage.',
-        parameters: [{ name: 'id', description: 'Requirement to move back.' }, { name: 'visit', description: 'Current visit shown in the rollback preview.' }, { name: 'reason', description: 'Optional reason shown in the stage history.' }],
+        parameters: [{ name: 'id', description: 'Requirement to move back.' }, { name: 'visit', description: 'Current visit shown in the rollback preview.' }, { name: 'reason', description: 'Optional reason shown in the stage history.' }, { name: 'target', description: 'One of the predecessor visits shown in the preview.' }],
       },
       {
         signature: '@Remote async saveTemplate(template: string, prompt: string): Promise<void>',
@@ -9871,6 +9882,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ExecutionEnvironmentSnapshot {\n    readonly shellImpl?: ShellImplementation;\n    readonly shellVersion?: string;\n    readonly sandboxMode?: SandboxMode;\n    readonly sandboxRunner?: SandboxRunner;\n    readonly sandboxEnforcement?: SandboxEnforcement;\n}',
   },
   {
+    name: 'ExecutionProfile',
+    declaration: 'export interface ExecutionProfile {\n    model: PipelineModel;\n    preset: string;\n    role: string;\n    deniedTools: string[];\n    source: \'node\' | \'role\' | \'host\';\n}',
+  },
+  {
     name: 'FeedbackCategory',
     declaration: 'export type FeedbackCategory = \'task-result\' | \'instruction-following\' | \'product-interaction\' | \'service-stability\' | \'resource-cost\' | \'security-privacy-permission\' | \'other\';',
   },
@@ -11639,22 +11654,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface Model {\n    current(): Readonly<ModelSelection> | undefined;\n    select(selection: Readonly<ModelSelection>): void;\n}',
   },
   {
-    name: 'ModelCatalog',
-    declaration: 'export interface ModelCatalog {\n    readonly default: ModelCatalogSelection;\n    readonly auxiliarySlots?: readonly AuxiliarySlotDescriptor[];\n    readonly auxiliaryAutomatic?: ModelCatalogSelection | \'primary\' | null;\n    readonly routableProviders: readonly string[];\n    readonly groups: readonly ModelProviderGroup[];\n    readonly failures: readonly ModelCatalogFailure[];\n}',
-  },
-  {
-    name: 'ModelCatalogFailure',
-    declaration: 'export interface ModelCatalogFailure {\n    readonly id: string;\n    readonly name: string;\n    readonly message: string;\n}',
-  },
-  {
-    name: 'ModelCatalogModel',
-    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
-  },
-  {
-    name: 'ModelCatalogSelection',
-    declaration: 'export interface ModelCatalogSelection {\n    readonly provider: string;\n    readonly model: string;\n    readonly reasoningEffort?: string;\n}',
-  },
-  {
     name: 'ModelMessageSource',
     declaration: 'export interface ModelMessageSource extends AssistantProviderMetadata {\n    kind: \'model\';\n}',
   },
@@ -11665,18 +11664,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelModalityMap',
     declaration: 'export interface ModelModalityMap {\n    text: \'text\';\n    image: \'image\';\n}',
-  },
-  {
-    name: 'ModelProviderGroup',
-    declaration: 'export interface ModelProviderGroup {\n    readonly id: string;\n    readonly name: string;\n    readonly models: readonly ModelCatalogModel[];\n}',
-  },
-  {
-    name: 'ModelReasoning',
-    declaration: 'export interface ModelReasoning {\n    readonly efforts: readonly ModelReasoningEffort[];\n    readonly defaultEffort?: string;\n}',
-  },
-  {
-    name: 'ModelReasoningEffort',
-    declaration: 'export interface ModelReasoningEffort {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
   },
   {
     name: 'ModEvents',
@@ -11712,7 +11699,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NodeInstance',
-    declaration: 'export interface NodeInstance {\n    nodeId: string;\n    visit: number;\n    status: \'active\' | \'approved\' | \'returned\' | \'invalidated\';\n    parents: number[];\n    path: {\n        group: number;\n        branch: number;\n    }[];\n    actor?: \'automatic\' | \'owner\' | undefined;\n    reason?: string | undefined;\n    at?: number | undefined;\n    runId?: RunId | undefined;\n}',
+    declaration: 'export interface NodeInstance {\n    nodeId: string;\n    visit: number;\n    status: \'active\' | \'approved\' | \'returned\' | \'invalidated\' | \'historical\';\n    parents: number[];\n    held?: true | undefined;\n    feedback?: string | undefined;\n    path: {\n        group: number;\n        branch: number;\n    }[];\n    actor?: \'automatic\' | \'owner\' | undefined;\n    reason?: string | undefined;\n    at?: number | undefined;\n    runId?: RunId | undefined;\n}',
   },
   {
     name: 'NormalRetryPolicyConfig',
@@ -11991,6 +11978,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PipelineDefaults {\n    analysis: boolean;\n    design: \'interactive\' | \'automatic\';\n    audit: boolean;\n}',
   },
   {
+    name: 'PipelineModel',
+    declaration: 'export interface PipelineModel {\n    provider: string;\n    model: string;\n    reasoningEffort?: string | undefined;\n}',
+  },
+  {
     name: 'PipelineScheduleRequest',
     declaration: 'export interface PipelineScheduleRequest {\n    stage: AutomaticMilestone;\n    action: \'start\' | \'drain\' | \'window\';\n    endTime?: string | undefined;\n    frequency: \'daily\' | \'once\';\n    time: string;\n    date?: string;\n    timeZone: string;\n}',
   },
@@ -12000,7 +11991,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PipelineState',
-    declaration: 'export interface PipelineState {\n    version: 1 | 2;\n    revision: number;\n    workflows?: WorkflowTemplate[] | undefined;\n    defaultWorkflow?: WorkflowReference | undefined;\n    migration?: {\n        at: number;\n        backup: string;\n    } | undefined;\n    paused?: boolean | undefined;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
+    declaration: 'export interface PipelineState {\n    version: 1 | 2;\n    revision: number;\n    workflows?: WorkflowTemplate[] | undefined;\n    defaultWorkflow?: WorkflowReference | undefined;\n    migration?: {\n        at: number;\n        backup: string;\n    } | undefined;\n    paused?: boolean | undefined;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    roleProfiles?: RoleProfile[] | undefined;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
   },
   {
     name: 'PlatformSession',
@@ -12671,8 +12662,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface Role {\n    calls: Partial<Record<Trigger, Binding>>;\n}',
   },
   {
+    name: 'RoleProfile',
+    declaration: 'export interface RoleProfile extends Role {\n    id: string;\n    name: string;\n    stage: ActiveStage;\n    model?: PipelineModel | undefined;\n    deniedTools: string[];\n    revision: number;\n}',
+  },
+  {
     name: 'RollbackPlan',
-    declaration: 'export interface RollbackPlan {\n    from: Stage;\n    to: Stage;\n    visit: number;\n    running: boolean;\n    branches: {\n        repo: RepositoryId;\n        path: string;\n        commit: string;\n        branch: string;\n    }[];\n}',
+    declaration: 'export interface RollbackPlan {\n    from: Stage;\n    to: Stage;\n    predecessors?: {\n        visit: number;\n        nodeId: string;\n        stage: Stage;\n    }[] | undefined;\n    visit: number;\n    running: boolean;\n    branches: {\n        repo: RepositoryId;\n        path: string;\n        commit: string;\n        branch: string;\n    }[];\n}',
   },
   {
     name: 'RouteCondition',
@@ -12688,7 +12683,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Run',
-    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    nodeId?: string | undefined;\n    turnActive?: true | undefined;\n    turnIssue?: \'busy\' | \'changed\' | \'interrupted\' | undefined;\n    baseline?: CheckoutIdentity[] | undefined;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n}',
+    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    execution?: ExecutionProfile | undefined;\n    nodeId?: string | undefined;\n    inputs?: {\n        runId: RunId;\n        nodeId: string;\n        revision?: RevisionId | undefined;\n    }[] | undefined;\n    turnActive?: true | undefined;\n    turnIssue?: \'busy\' | \'changed\' | \'interrupted\' | undefined;\n    baseline?: CheckoutIdentity[] | undefined;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n}',
   },
   {
     name: 'RunId',
@@ -15336,7 +15331,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowNode',
-    declaration: 'export interface WorkflowNode {\n    id: string;\n    name: string;\n    kind: \'start\' | \'end\' | \'agent\' | \'discussion\' | \'human\' | \'condition\' | \'split\' | \'join\';\n    stage?: ActiveStage | undefined;\n    role?: string | undefined;\n    workspace?: \'none\' | \'primary\' | \'all\' | \'related\' | undefined;\n    relatedIndex?: number | undefined;\n    automatic?: boolean | undefined;\n    approval?: \'manual\' | \'automatic\' | undefined;\n    autoRework?: boolean | undefined;\n    reworkLimit?: number | undefined;\n    evidence?: EvidenceKind[] | undefined;\n    documents?: string[] | undefined;\n    condition?: RouteCondition | undefined;\n    pair?: string | undefined;\n}',
+    declaration: 'export interface WorkflowNode {\n    id: string;\n    name: string;\n    kind: \'start\' | \'end\' | \'agent\' | \'discussion\' | \'human\' | \'condition\' | \'split\' | \'join\';\n    stage?: ActiveStage | undefined;\n    role?: string | undefined;\n    model?: PipelineModel | undefined;\n    deniedTools?: string[] | undefined;\n    workspace?: \'none\' | \'primary\' | \'all\' | \'related\' | undefined;\n    relatedIndex?: number | undefined;\n    automatic?: boolean | undefined;\n    approval?: \'manual\' | \'automatic\' | undefined;\n    autoRework?: boolean | undefined;\n    reworkLimit?: number | undefined;\n    evidence?: EvidenceKind[] | undefined;\n    documents?: string[] | undefined;\n    condition?: RouteCondition | undefined;\n    pair?: string | undefined;\n}',
   },
   {
     name: 'WorkflowReference',

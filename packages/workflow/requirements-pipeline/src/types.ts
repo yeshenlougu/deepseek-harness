@@ -6,7 +6,7 @@ import type { automaticMilestones } from './milestones.ts'
 /** Stable reasons a pipeline operation can be refused, for choosing a recovery action. */
 export type PipelineRefusalReason =
   | 'invalid' | 'missing' | 'running' | 'blocked' | 'criteria' | 'result' | 'repositoryRequired'
-  | 'checkout' | 'dirty' | 'upstream' | 'scan' | 'storage' | 'workspace' | 'documentChanged' | 'discussionUnavailable'
+  | 'modelUnavailable' | 'checkout' | 'dirty' | 'upstream' | 'scan' | 'storage' | 'workspace' | 'documentChanged' | 'discussionUnavailable'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -219,6 +219,8 @@ export interface Run extends Binding {
   outcome: string
   result: string
   retryOf: RunId | null
+  /** Model route and effective permissions pinned at reservation, including across retries. */
+  execution?: ExecutionProfile | undefined
   /** Exact node of the pinned workflow. Absent for pre-versioning invocations. */
   nodeId?: string | undefined
   /** Ordered upstream versions read by this invocation, including any returned report. */
@@ -307,6 +309,7 @@ export interface PipelineState {
   /** Dispatch limits. Absent uses the starter limits. */
   concurrency?: PipelineConcurrency
   /** Saved diagram for Settings. Absent uses a starter diagram derived from the production routes. */
+  roleProfiles?: RoleProfile[] | undefined
   workflowDiagram?: WorkflowDiagram
   requirements: Requirement[]
   repositories: Repository[]
@@ -332,6 +335,8 @@ export interface WorkflowNode {
   kind: 'start' | 'end' | 'agent' | 'discussion' | 'human' | 'condition' | 'split' | 'join'
   stage?: ActiveStage | undefined
   role?: string | undefined
+  model?: PipelineModel | undefined
+  deniedTools?: string[] | undefined
   workspace?: 'none' | 'primary' | 'all' | 'related' | undefined
   relatedIndex?: number | undefined
   automatic?: boolean | undefined
@@ -420,4 +425,28 @@ export interface WorkflowMigration {
   target: WorkflowReference
   nodeId: string
   reason: string
+}
+
+/** Exact DSH model route. No tokens or provider credentials are stored. */
+export interface PipelineModel { provider: string; model: string; reasoningEffort?: string | undefined }
+/** Catalog entry with supported reasoning choices. */
+export interface PipelineModelOption { provider: string; model: string; name: string; efforts: { id: string; name: string }[] }
+/** Discovery errors are separate from an empty provider catalog. */
+export interface ModelCatalog { current: PipelineModel; options: PipelineModelOption[]; unavailable: string[] }
+/** Owner-defined role with a single stage family and versioned prompts. */
+export interface RoleProfile extends Role {
+  id: string
+  name: string
+  stage: ActiveStage
+  model?: PipelineModel | undefined
+  deniedTools: string[]
+  revision: number
+}
+/** Exact Agent configuration captured before the invocation becomes visible. */
+export interface ExecutionProfile {
+  model: PipelineModel
+  preset: string
+  role: string
+  deniedTools: string[]
+  source: 'node' | 'role' | 'host'
 }

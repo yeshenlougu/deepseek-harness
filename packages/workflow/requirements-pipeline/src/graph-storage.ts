@@ -6,11 +6,19 @@ import type { PipelineState, RunId, WorkflowDefinition, WorkflowId } from './typ
 const id = z.string().regex(/^[\w-]{1,80}$/u)
 const template = id.transform(value => value as WorkflowId)
 const positive = z.int().positive()
+/** Only registered model coordinates belong to a profile. */
+export const modelSchema = z.object({
+  provider: z.string().min(1).max(200), model: z.string().min(1).max(300), reasoningEffort: z.string().min(1).max(100).optional(),
+}).strict()
+/** Restrictions are additive and never grant access to a tool. */
+export const deniedToolsSchema = z.array(z.string().regex(/^[a-zA-Z0-9_.-]{1,120}$/u)).max(200)
+  .refine(values => new Set(values).size === values.length)
 const node = z.object({
   id, name: z.string().trim().min(1).max(100),
   kind: z.enum(['start', 'end', 'agent', 'discussion', 'human', 'condition', 'split', 'join']),
   stage: z.enum(['analysis', 'design', 'development', 'audit', 'acceptance', 'rework']).optional(),
-  role: id.optional(), workspace: z.enum(['none', 'primary', 'all', 'related']).optional(), relatedIndex: z.int().min(0).max(49).optional(),
+  role: id.optional(), model: modelSchema.optional(), deniedTools: deniedToolsSchema.optional(),
+  workspace: z.enum(['none', 'primary', 'all', 'related']).optional(), relatedIndex: z.int().min(0).max(49).optional(),
   automatic: z.boolean().optional(), approval: z.enum(['manual', 'automatic']).optional(),
   autoRework: z.boolean().optional(), reworkLimit: z.int().min(1).max(10).optional(),
   evidence: z.array(z.enum(['tests', 'commit', 'pull-request', 'checks'])).max(4).optional(),
@@ -58,9 +66,20 @@ export function validWorkflowReferences(state: PipelineState): boolean {
   const workflows = state.workflows
   if (!workflows?.length || !state.defaultWorkflow || !publishedWorkflow(state, state.defaultWorkflow)) return false
   if (new Set(workflows.map(value => value.id)).size !== workflows.length) return false
+  const roles = state.roleProfiles ?? []
+  const ids = roles.map(role => role.id)
+  if (new Set(ids).size !== ids.length) return false
+  for (const role of roles) {
+    for (const binding of Object.values(role.calls)) {
+      if (!binding || !state.templates.some(template => template.id === binding.template
+        && template.versions.some(value => value.version === binding.version))) return false
+    }
+  }
   for (const workflow of workflows) {
     if (workflow.disabled && workflow.id === state.defaultWorkflow.template) return false
-    if (workflow.versions.some((value, index) => value.version !== index + 1 || validateGraph(value.definition))) return false
+    if (workflow.versions.some((value, index) => value.version !== index + 1 || validateGraph(value.definition, ids)
+      || value.definition.nodes.some(node => node.role && !roles.some(role =>
+        role.id === node.role && role.stage === node.stage)))) return false
   }
   for (const item of state.requirements) {
     const cursor = item.workflow
