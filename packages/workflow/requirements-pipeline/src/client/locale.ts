@@ -4,13 +4,12 @@ import { boardEn, boardZh } from './board-locale.ts'
 import { repositoryEn, repositoryZh } from './repositories-locale.ts'
 import { roleEn, roleZh } from './roles-locale.ts'
 import { settingsEn, settingsZh } from './settings-locale.ts'
-import { settingsWorkflowEn, settingsWorkflowZh } from './settings-workflow-locale.ts'
 
 /** Locale namespace for the requirements pipeline Client. */
 export const NS = 'requirementsPipeline'
 /** Chinese pipeline labels. */
 export const zh = {
-  ...flowZh, ...boardZh, ...conversationZh, ...repositoryZh, ...roleZh, ...settingsZh, ...settingsWorkflowZh,
+  ...flowZh, ...boardZh, ...conversationZh, ...repositoryZh, ...roleZh, ...settingsZh,
   pipelineBrand: 'Pipeline Manager', pipelineOwner: '配置所有者', pipelineExit: '退出需求管道',
   navBoard: '看板', navRepositories: '仓库', navRoles: '角色', navSettings: '设置',
   pipelineStale: '连接已断开，当前显示上次同步的状态', pipelineReconnect: '重新连接',
@@ -50,7 +49,7 @@ export const zh = {
   auditReviewHint: '查看审计报告后，确认推进或退回返工', retryHint: '使用原提示词版本和输入重试',
   waitRepository: '等待同一仓库的执行结束', discussionHint: '讨论方案或直接定稿', finalizeHint: '可以继续讨论或定稿',
   autoRunHint: '等待自动执行', runHint: '运行当前阶段',
-  autoAuditHint: '审计报告生成后停在本阶段，由你确认推进或退回返工',
+  autoAuditHint: '自动启动与审批分开配置，审计结果按需求绑定的工作流处理',
   invalidRequest: '请求未通过校验，请检查字段后重试', missingRecord: '记录已不可用，请返回看板核对',
   requestBlocked: '当前状态不允许执行此操作，请核对需求状态', needsCriterion: '添加子任务和验收标准后才能执行',
   needsResult: '完成当前阶段的执行后才能推进', checkoutFailed: 'Git 操作失败，请检查仓库并刷新状态',
@@ -64,7 +63,7 @@ export const zh = {
 export type Key = keyof typeof zh
 /** English pipeline labels. */
 export const en: Record<Key, string> = {
-  ...flowEn, ...boardEn, ...conversationEn, ...repositoryEn, ...roleEn, ...settingsEn, ...settingsWorkflowEn,
+  ...flowEn, ...boardEn, ...conversationEn, ...repositoryEn, ...roleEn, ...settingsEn,
   pipelineBrand: 'Pipeline Manager', pipelineOwner: 'Profile owner', pipelineExit: 'Exit requirements pipeline',
   navBoard: 'Board', navRepositories: 'Repositories', navRoles: 'Roles', navSettings: 'Settings',
   pipelineStale: 'Connection lost. Showing the last synchronized state.', pipelineReconnect: 'Reconnect',
@@ -104,7 +103,7 @@ export const en: Record<Key, string> = {
   auditReviewHint: 'Review the audit report, then confirm or return for rework', retryHint: 'Retry with the original prompt version and input',
   waitRepository: 'Wait for the other run in this repository', discussionHint: 'Discuss or finalize this stage', finalizeHint: 'Continue the discussion or finalize',
   autoRunHint: 'Waiting for an automatic run', runHint: 'Run the current stage',
-  autoAuditHint: 'The requirement stays in audit until you confirm or return it for rework',
+  autoAuditHint: 'Starting an audit and approving its result use separate settings in the selected workflow.',
   invalidRequest: 'Check the fields and try again.', missingRecord: 'This record is no longer available. Check the board.',
   requestBlocked: 'The current requirement state does not allow this action.', needsCriterion: 'Add a subtask and acceptance criterion before running.',
   needsResult: 'Complete the current stage before advancing.', checkoutFailed: 'Git operation failed. Check the repository and refresh its status.',

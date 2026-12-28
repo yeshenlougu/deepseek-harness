@@ -17,8 +17,9 @@ it('shows an archived pipeline failure even when the recorded Agent turn complet
     const evidence = (events: typeof persisted) => events.flatMap(event =>
       event.type === 'tool/call' || event.type === 'tool/result' || event.type === 'turn/end' ? [event.data] : [])
     expect(evidence(persisted)).toEqual(evidence(expected))
-    expect(evidence(persisted)).toContainEqual(expect.objectContaining({ name: 'submit_pipeline_result',
-      arguments: expect.stringContaining('"verdict":"fail"') }))
+    const calls = persisted.flatMap(event => event.type === 'tool/call' ? [event.data] : [])
+    expect(calls.find(call => call.name === 'save_pipeline_document')?.arguments).toContain('release-audit.md')
+    expect(calls.find(call => call.name === 'submit_pipeline_result')?.arguments).toContain('"verdict":"fail"')
     const browser = await chromium.launch()
     try {
       const page = await newEnglishPage(browser)

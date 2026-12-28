@@ -1,13 +1,11 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
-/** Profile defaults, run limits, and workflow diagram in the pipeline's Settings tab. */
+/** Profile defaults and run limits in the pipeline's Settings tab. */
 import { useId, useState } from 'react'
 import { Button, IconPlusOutlineRegular, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   defaultPipelineConcurrency, defaultPipelineDefaults, isValidPipelineConcurrency, maxPipelineConcurrency,
 } from '../milestones.ts'
 import type { PipelineConcurrency, PipelineDefaults } from '../types.ts'
-import { initialWorkflowDiagram } from '../workflow-diagram.ts'
-import { SettingsWorkflow } from './settings-workflow.tsx'
 import { usePipelineAction } from './view.ts'
 import type { T, View } from './view.ts'
 import css from './settings.module.css'
@@ -33,12 +31,6 @@ type FormProps = {
   commands: Pick<View['commands'], 'setDefaults' | 'setConcurrency'>
   readOnly: boolean
 }
-type SettingsProps = FormProps & {
-  state: Pick<View['state'], 'workflowDiagram'>
-  commands: Pick<View['commands'], 'setWorkflowDiagram'>
-  active: boolean
-}
-
 function DefaultsCard({ state, t, commands, readOnly }: FormProps) {
   const id = useId()
   const { action, busy, failure, clearFailure } = usePipelineAction(t)
@@ -205,22 +197,16 @@ function ConcurrencyCard({ state, t, commands, readOnly }: FormProps) {
   </form>
 }
 
-/** Edit the workflow diagram, profile defaults, and run limits independently.
- * @param props - committed settings, localized labels, Remote commands, and Settings visibility and freshness.
- * @returns Settings tab content, retaining unsaved fields on Remote failures.
+/** Edit profile defaults and run limits independently.
+ * @param props - Committed settings, localized labels, remote commands and freshness.
+ * @returns Settings tab content, retaining unsaved fields on remote failures.
  */
-export function Settings(props: SettingsProps) {
-  const [starterDiagram] = useState(initialWorkflowDiagram)
-  const [expanded, setExpanded] = useState(false)
-  return <div className={css.settings} data-expanded={expanded || undefined}>
-    <h2 className={css.title} hidden={expanded}>{props.t('settingsTitle')}</h2>
+export function Settings(props: FormProps) {
+  return <div className={css.settings}>
+    <h2 className={css.title}>{props.t('settingsTitle')}</h2>
     <div className={css.layout}>
-      <SettingsWorkflow diagram={props.state.workflowDiagram ?? starterDiagram} t={props.t} readOnly={props.readOnly}
-        save={props.commands.setWorkflowDiagram} expanded={expanded} onExpandedChange={setExpanded} active={props.active} />
-      <div className={css.forms} hidden={expanded}>
-        <DefaultsCard {...props} />
-        <ConcurrencyCard {...props} />
-      </div>
+      <DefaultsCard {...props} />
+      <ConcurrencyCard {...props} />
     </div>
   </div>
 }

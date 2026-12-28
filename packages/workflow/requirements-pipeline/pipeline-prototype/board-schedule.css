@@ -31,7 +31,7 @@
 .schedule-row, .schedule-field { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .schedule-row { column-gap: 20px; }
 .schedule-time-row { gap: 8px; margin-top: 10px; }
-.schedule-field > :is(label, span:not(.schedule-time)) { color: var(--muted); }
+.schedule-field > label, .schedule-field > span:first-child { color: var(--muted); }
 .schedule-segments { display: inline-flex; gap: 1px; align-items: center; max-width: 100%; padding: 2px; border-radius: 4px; background: var(--card); }
 .schedule-segments button { padding: 0 6px; border: 0; border-radius: 2px; background: transparent; color: var(--muted); line-height: 20px; white-space: nowrap; }
 #schedule-at, #schedule-day { height: 24px; padding-block: 0; background: var(--card); }

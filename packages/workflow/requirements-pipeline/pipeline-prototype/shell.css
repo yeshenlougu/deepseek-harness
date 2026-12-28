@@ -12,7 +12,7 @@
   color: var(--ink);
   background: var(--body);
 }
-* { box-sizing: border-box; }
+.pipeline-shell, .pipeline-shell * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 7px 12px; cursor: pointer; }

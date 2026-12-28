@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { Context } from '@deepseek-ai/cordis'
 import type { DocumentRevision, RequirementId, RevisionId, Run, RunId, WorkflowDocument } from './types.ts'
-import { isWorkflowDocumentName } from './workflow-diagram.ts'
+import { isWorkflowDocumentName } from './workflow-files.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
 import { PipelineError, requireCondition } from './workflow.ts'
 
@@ -17,7 +17,7 @@ import { PipelineError, requireCondition } from './workflow.ts'
 export function pipelineHome(ctx: Context): string {
   const home: unknown = ctx.get('dshHomePath')
   requireCondition(typeof home === 'function', 'storage', 'Start this profile through the DSH launcher.')
-  const root: unknown = home()
+  const root: unknown = (home as () => unknown)()
   requireCondition(typeof root === 'string' && isAbsolute(root), 'storage', 'The launcher must supply an absolute Harness home.')
   return root
 }

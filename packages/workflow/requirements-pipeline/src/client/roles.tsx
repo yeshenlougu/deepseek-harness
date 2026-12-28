@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react'
 import { Button, Input, Modal, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActiveStage, Binding, PipelineState, Template, Trigger } from '../types.ts'
 import { RoleSettings } from './role-settings.tsx'
-import { allowsStageAutomation } from '../workflow-diagram.ts'
+import { configurableStage } from '../workflow-policy.ts'
 import type { Key } from './locale.ts'
 import { field, stages, submit, triggers, usePipelineAction } from './view.ts'
 import type { T, View } from './view.ts'
@@ -245,8 +245,8 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
       <ul className={css.grid}>
         {nodeStages.map((stage) => {
           const bindings = stageBindings(state, stage)
-          const automatic = allowsStageAutomation(state.workflowDiagram, stage)
-          const enabled = automatic && state.stageAutomation?.includes(stage) && !state.drainedStages?.includes(stage)
+          const automatic = configurableStage(state, stage)
+          const enabled = automatic && !state.paused && state.stageAutomation?.includes(stage) && !state.drainedStages?.includes(stage)
           const manual = automatic ? 'roleAutoOptional' : 'roleManual'
           return <li className={css.node} key={stage}>
             <div className={css.identity}><span>{t(nodeNames[stage])}</span><code>{stage}</code></div>

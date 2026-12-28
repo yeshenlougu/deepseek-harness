@@ -94,7 +94,7 @@ export async function collectDelivery(
           evidence.forge = await observeForge(ctx, url, signal)
         }
         const [current] = await checkoutIdentities([repository], signal)
-        evidence.stale ||= current?.commit !== after.commit || current?.branch !== after.branch
+        evidence.stale ||= current?.commit !== after.commit || current.branch !== after.branch
       }
       return evidence
     } catch (cause) {

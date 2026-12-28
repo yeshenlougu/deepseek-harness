@@ -4300,7 +4300,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-requirements-pipeline`
 
-- `inject`: `typert` · `llm` · `storage` · `storage.backend.json` · `agents` · `agentDefaultModel` · `agentPresets`
+- `inject`: `typert` · `llm` · `storage` · `storageDomain` · `agents` · `agentDefaultModel` · `agentPresets`
 - `source`: [`packages/workflow/requirements-pipeline/src/index.ts`](../packages/workflow/requirements-pipeline/src/index.ts)
 
 ```ts config-catalog

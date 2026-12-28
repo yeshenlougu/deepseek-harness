@@ -4,7 +4,7 @@ import type {
   ActiveStage, NodeInstance, PipelineState, Requirement, RouteCondition, SimulationInput, SimulationResult, WorkflowDefinition,
   WorkflowId, WorkflowInstance, WorkflowIssue, WorkflowNode, WorkflowReference, WorkflowRoute, WorkflowTemplate, WorkflowVersion,
 } from './types.ts'
-import { isWorkflowDocumentName } from './workflow-diagram.ts'
+import { defaultNames, isWorkflowDocumentName, nodeDocuments, workflowLimits } from './workflow-files.ts'
 
 function required<T>(value: T | undefined): T {
   requireCondition(value !== undefined, 'invalid', 'The published workflow is incomplete. Restore the last valid version.')
@@ -14,15 +14,11 @@ function required<T>(value: T | undefined): T {
 /** Reserved identity of the seven-stage compatibility workflow. */
 export const standardWorkflow = 'standard' as WorkflowId
 
-const stageDocuments: Record<ActiveStage, string> = {
-  analysis: 'analysis.md', design: 'design.md', development: 'implementation.md', audit: 'audit.md', acceptance: 'review.md', rework: 'rework.md',
-}
-
 function executable(stage: ActiveStage, options: Partial<WorkflowNode> = {}): WorkflowNode {
   const discussion = stage === 'design' || stage === 'acceptance'
   return {
     id: stage, name: stage, kind: discussion ? 'discussion' : 'agent', stage, automatic: !discussion,
-    approval: discussion || stage === 'audit' ? 'manual' : 'automatic', documents: [stageDocuments[stage]],
+    approval: discussion || stage === 'audit' ? 'manual' : 'automatic', documents: [defaultNames[stage]],
     workspace: stage === 'analysis' || stage === 'design' ? 'all' : 'primary', ...options,
   }
 }
@@ -97,23 +93,29 @@ export function workNode(node: WorkflowNode): boolean {
 
 function nodeIssue(node: WorkflowNode, roles: readonly string[]): WorkflowIssue['reason'] | undefined {
   if (!/^[\w-]{1,80}$/u.test(node.id) || !node.name.trim() || node.name.length > 100) return 'identity'
-  if (node.id.length > 75 && (node.documents?.length ?? 0) > 1) return 'identity'
+  if (node.position && [node.position.x, node.position.y].some(value =>
+    !Number.isFinite(value) || Math.abs(value) > workflowLimits.maxCoordinate)) return 'position'
+  if (node.completionRole !== undefined && node.kind !== 'end') return 'binding'
+  const completion = node.kind === 'end' && node.completionRole !== undefined
   if (workNode(node) && !node.stage) return 'binding'
   if (node.kind === 'discussion' && node.stage !== 'design' && node.stage !== 'acceptance') return 'binding'
   if (node.kind === 'agent' && (node.stage === 'design' || node.stage === 'acceptance')) return 'binding'
   if (node.role !== undefined && !roles.includes(node.role)) return 'binding'
-  if (!workNode(node) && (node.stage || node.role || node.automatic || node.autoRework || node.documents?.length
-    || node.model || node.evidence?.length)) return 'binding'
+  if (!workNode(node) && (node.stage || node.role || node.autoRework || node.model || node.evidence?.length
+    || (!completion && (node.automatic || node.documents?.length)))) return 'binding'
   if (node.kind === 'human' && (node.model || node.deniedTools?.length || node.automatic || node.approval === 'automatic' || node.autoRework || node.role
     || node.documents?.length || node.evidence?.length)) return 'binding'
   if (node.kind === 'condition' && !node.condition) return 'routing'
   if (node.workspace === 'related' && (!Number.isInteger(node.relatedIndex) || (node.relatedIndex ?? -1) < 0)) return 'workspace'
   if (node.workspace === 'none' && node.evidence?.some(kind => kind !== 'tests')) return 'workspace'
-  if (node.kind === 'agent' || node.kind === 'discussion') {
+  if (node.kind === 'agent' || node.kind === 'discussion' || completion) {
     if (node.deniedTools?.some(name => ['submit_pipeline_result', 'save_pipeline_document'].includes(name))) return 'binding'
-    const documents = node.documents ?? []
-    if (!documents.length || documents.some(name => !isWorkflowDocumentName(name))
-      || new Set(documents.map(name => name.toLowerCase())).size !== documents.length) return 'document'
+    const documents = nodeDocuments(node)
+    const plainNames = node.documents?.filter(entry => typeof entry === 'string') ?? []
+    if (!documents.length || documents.length > workflowLimits.maxNodes || documents.some(doc =>
+      !isWorkflowDocumentName(doc.fileName) || !/^[\w-]{1,80}$/u.test(doc.nodeId) || doc.name.length > workflowLimits.maxNameLength)
+      || new Set(documents.map(doc => doc.nodeId)).size !== documents.length
+      || new Set(plainNames.map(name => name.toLowerCase())).size !== plainNames.length) return 'document'
   }
   if (node.reworkLimit !== undefined && (!Number.isInteger(node.reworkLimit) || node.reworkLimit < 1 || node.reworkLimit > 10)) return 'rework'
 }
@@ -137,7 +139,7 @@ export function validateGraph(graph: WorkflowDefinition, roles: readonly string[
   const lookup = new Map(nodes.map(node => [node.id, node]))
   const start = nodes.find(node => node.kind === 'start')
   if (!start || nodes.filter(node => node.kind === 'start').length !== 1 || nodes.filter(node => node.kind === 'end').length !== 1
-    || nodes.length > 50 || routes.length > 100 || lookup.size !== nodes.length) return { reason: 'endpoints', nodeId: '' }
+    || nodes.length > workflowLimits.maxNodes || routes.length > workflowLimits.maxRoutes || lookup.size !== nodes.length) return { reason: 'endpoints', nodeId: '' }
   for (const route of routes) {
     if (!lookup.has(route.source) || !lookup.has(route.target) || route.target === start.id || route.source === route.target) {
       return { reason: 'routing', nodeId: route.source }
@@ -155,8 +157,15 @@ export function validateGraph(graph: WorkflowDefinition, roles: readonly string[
       if (pair?.kind !== (node.kind === 'split' ? 'join' : 'split') || pair.pair !== node.id) return { reason: 'pair', nodeId: node.id }
     }
   }
-  const files = nodes.flatMap(node => (node.documents ?? []).map((_, index) => index === 0 ? node.id : `${node.id}-${index + 1}`))
-  if (new Set(files).size !== files.length) return { reason: 'document', nodeId: '' }
+  // Only named outputs can deliberately update one archive from several stages.
+  const files = new Map<string, boolean>()
+  for (const node of nodes) {
+    for (const [index, doc] of nodeDocuments(node).entries()) {
+      const explicit = typeof node.documents?.[index] !== 'string'
+      if (files.has(doc.nodeId) && (!explicit || !files.get(doc.nodeId))) return { reason: 'document', nodeId: node.id }
+      files.set(doc.nodeId, explicit)
+    }
+  }
   const visited = new Set<string>()
   const checking = new Set<string>()
   const scopes = new Map<string, string>()
@@ -306,16 +315,34 @@ export function routeDecision(
   return cursor.nodes.slice(count)
 }
 
+/** Preview a decision on one live visit without consuming other branches or closing their joins.
+ * @param graph - Definition pinned to the requirement.
+ * @param item - Requirement projected at this visit.
+ * @param action - Proposed pass or return.
+ * @returns Nodes activated by the decision, or an empty list while the join waits for other inputs.
+ */
+export function previewDecision(graph: WorkflowDefinition, item: Requirement, action: 'pass' | 'return'): WorkflowNode[] {
+  if (!item.workflow) return []
+  const cursor = structuredClone(item.workflow)
+  const current = cursor.nodes.find(node => node.visit === item.visit && node.status === 'active')
+  if (!current || !graph.routes.some(edge => edge.source === current.nodeId && edge.port === action)) return []
+  return routeDecision(graph, cursor, current, routeInputs(item), action)
+    .map(visit => required(graph.nodes.find(node => node.id === visit.nodeId)))
+}
+
 /** Run a finite owner preview using exactly the same activation and join rules as execution.
  * @param graph - Editor draft.
  * @param input - Simulated decisions. Each named failed node returns once.
  * @param roles - Available profile role IDs.
+ * @param start - Entry selected by the creation preferences for a published version.
  * @returns Executable nodes in activation order, or a validation issue.
  */
-export function simulateWorkflow(graph: WorkflowDefinition, input: SimulationInput, roles: readonly string[] = []): SimulationResult {
+export function simulateWorkflow(
+  graph: WorkflowDefinition, input: SimulationInput, roles: readonly string[] = [], start?: string,
+): SimulationResult {
   const issue = validateGraph(graph, roles)
   if (issue) return { steps: [], completed: false, issue }
-  const cursor = beginWorkflow(graph, { template: standardWorkflow, version: 1 }, input)
+  const cursor = beginWorkflow(graph, { template: standardWorkflow, version: 1 }, input, start)
   const fail = new Set(input.fail)
   const steps: string[] = []
   for (const node of cursor.nodes) {

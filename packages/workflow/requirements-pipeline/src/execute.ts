@@ -28,12 +28,12 @@ function registerInputReader(agent: Agent, available: ReadonlyMap<string, string
     description: 'Read the complete pinned Markdown of an archivedDocuments entry, including text omitted from its preview.',
     parameters: { nodeId: { type: 'string', required: true, enum: [...available.keys()], description: 'Pinned upstream document ID.' } },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-    async execute({ nodeId }, exec) {
+    execute({ nodeId }, exec) {
       if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the current invocation can read these documents.')
       exec.signal.throwIfAborted()
       const text = available.get(nodeId)
       if (!text) throw new ToolArgsError(['Choose an available upstream document.'])
-      return text
+      return Promise.resolve(text)
     },
     presentCall: ({ nodeId }) => ({ card: 'generic', title: 'Read pipeline document', kind: 'other', rawInput: { nodeId } }),
   }))
@@ -204,7 +204,7 @@ export async function executeRole(
           } } },
       },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-      async execute(args, exec) {
+      execute(args, exec) {
         if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the owning Agent can submit this verdict.')
         exec.signal.throwIfAborted()
         if (submission || writing.size || !targets.every(target => written.has(target.nodeId))) {
@@ -213,7 +213,7 @@ export async function executeRole(
         const report = stageResultSchema.safeParse(args)
         if (!report.success || !report.data.summary.trim()) throw new ToolArgsError(['Provide a nonempty summary and bounded evidence.'])
         submission = { ...report.data, verdict: verdictFor(item.tasks, report.data) }
-        return `Recorded ${submission.verdict}`
+        return Promise.resolve(`Recorded ${submission.verdict}`)
       },
       presentCall: args => ({ card: 'generic', title: 'Submit pipeline result', kind: 'other', rawInput: { verdict: args.verdict } }),
     }))

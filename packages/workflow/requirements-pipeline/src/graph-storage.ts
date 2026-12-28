@@ -1,5 +1,6 @@
 /** Persisted graph fields and cross-reference checks for published workflow versions. */
 import { z } from 'zod'
+import { workflowLimits } from './workflow-files.ts'
 import { publishedWorkflow, validateGraph } from './graph.ts'
 import type { PipelineState, RunId, WorkflowDefinition, WorkflowId } from './types.ts'
 
@@ -13,23 +14,29 @@ export const modelSchema = z.object({
 /** Restrictions are additive and never grant access to a tool. */
 export const deniedToolsSchema = z.array(z.string().regex(/^[a-zA-Z0-9_.-]{1,120}$/u)).max(200)
   .refine(values => new Set(values).size === values.length)
+const stage = z.enum(['analysis', 'design', 'development', 'audit', 'acceptance', 'rework'])
+const coordinate = z.number().min(-workflowLimits.maxCoordinate).max(workflowLimits.maxCoordinate)
+const fileName = z.string().max(workflowLimits.maxDocumentNameLength)
 const node = z.object({
   id, name: z.string().trim().min(1).max(100),
   kind: z.enum(['start', 'end', 'agent', 'discussion', 'human', 'condition', 'split', 'join']),
-  stage: z.enum(['analysis', 'design', 'development', 'audit', 'acceptance', 'rework']).optional(),
+  stage: stage.optional(), completionRole: stage.optional(),
+  position: z.object({ x: coordinate, y: coordinate }).strict().optional(),
   role: id.optional(), model: modelSchema.optional(), deniedTools: deniedToolsSchema.optional(),
   workspace: z.enum(['none', 'primary', 'all', 'related']).optional(), relatedIndex: z.int().min(0).max(49).optional(),
   automatic: z.boolean().optional(), approval: z.enum(['manual', 'automatic']).optional(),
   autoRework: z.boolean().optional(), reworkLimit: z.int().min(1).max(10).optional(),
   evidence: z.array(z.enum(['tests', 'commit', 'pull-request', 'checks'])).max(4).optional(),
-  documents: z.array(z.string().max(120)).max(10).optional(),
+  documents: z.array(z.union([fileName, z.object({
+    nodeId: id, name: z.string().max(workflowLimits.maxNameLength), fileName,
+  }).strict()])).max(workflowLimits.maxNodes).optional(),
   condition: z.enum(['has-repository', 'has-related', 'has-criteria', 'high-priority']).optional(), pair: id.optional(),
 }).strict()
 
 /** Only bounded serializable graph instructions are accepted. */
 export const definitionSchema: z.ZodType<WorkflowDefinition> = z.object({
-  purpose: z.enum(['code', 'research']), nodes: z.array(node).min(2).max(50),
-  routes: z.array(z.object({ source: id, target: id, port: z.enum(['pass', 'return', 'yes', 'no', 'branch']) }).strict()).max(100),
+  purpose: z.enum(['code', 'research']), nodes: z.array(node).min(2).max(workflowLimits.maxNodes),
+  routes: z.array(z.object({ source: id, target: id, port: z.enum(['pass', 'return', 'yes', 'no', 'branch']) }).strict()).max(workflowLimits.maxRoutes),
 }).strict()
 
 /** Reusable version reference for published templates. */
@@ -71,7 +78,7 @@ export function validWorkflowReferences(state: PipelineState): boolean {
   if (new Set(ids).size !== ids.length) return false
   for (const role of roles) {
     for (const binding of Object.values(role.calls)) {
-      if (!binding || !state.templates.some(template => template.id === binding.template
+      if (!state.templates.some(template => template.id === binding.template
         && template.versions.some(value => value.version === binding.version))) return false
     }
   }
@@ -101,7 +108,10 @@ export function validWorkflowReferences(state: PipelineState): boolean {
   }
   for (const item of state.requirements) {
     const cursor = item.workflow
-    if (!cursor) continue
+    if (!cursor) {
+      if (state.version === 3) return false
+      continue
+    }
     if ((item.repo !== null && !repositories.has(item.repo)) || item.relatedRepos?.some(id => !repositories.has(id))) return false
     const graph = publishedWorkflow(state, cursor)?.definition
     const current = cursor.nodes.find(node => node.visit === item.visit && node.status === 'active')

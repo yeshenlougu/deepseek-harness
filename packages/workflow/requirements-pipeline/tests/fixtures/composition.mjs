@@ -174,26 +174,27 @@ try {
     assert.deepEqual(edited.templates.at(-1), { id: 'review-checkout', versions: [{ version: 1, prompt: 'Report the audit findings.' }] })
 
     const invalid = { code: 'requirementsPipeline/refused', details: { reason: 'invalid' } }
-    const diagram = {
-      start: 'analysis', end: 'done',
-      nodes: [
-        { id: 'analysis', name: ' Alternate review ', roleStages: ['analysis'], x: 15, y: 30, documentName: 'anliyze.md' },
-        { id: 'audit', name: 'Audit record', roleStages: ['audit'], x: 130, y: 30 },
-        { id: 'done', name: 'Complete', roleStages: [], x: 250, y: 30 },
-      ],
-      routes: [{ source: 'analysis', target: 'audit', outcome: 'pass' }, { source: 'audit', target: 'done', outcome: 'pass' }],
-    }
+    const standard = edited.workflows.find(value => value.id === 'standard')
+    const definition = structuredClone(standard.versions[0].definition)
+    Object.assign(definition.nodes.find(value => value.id === 'analysis'), {
+      name: 'Alternate review', documents: ['anliyze.md'], position: { x: 15, y: 30 },
+    })
+    Object.assign(definition.nodes.find(value => value.id === 'audit'), { name: 'Audit record', documents: ['release-audit.md'] })
+    const edit = { template: standard.id, revision: standard.revision, definition, name: standard.name, publish: true }
     assert.equal(Object.hasOwn(edited, 'workflowDiagram'), false)
-    await assert.rejects(rpc('setWorkflowDiagram', { diagram: { ...diagram, routes: [] } }), invalid)
-    await assert.rejects(rpc('setWorkflowDiagram', { diagram: { ...diagram, nodes: [
-      { ...diagram.nodes[0], documentName: '../design.md' }, ...diagram.nodes.slice(1),
-    ] } }), invalid)
+    await assert.rejects(rpc('saveWorkflow', { edit: { ...edit, definition: { ...definition, routes: [] } } }), invalid)
+    const unsafe = structuredClone(edit)
+    unsafe.definition.nodes.find(node => node.id === 'analysis').documents = ['../design.md']
+    await assert.rejects(rpc('saveWorkflow', { edit: unsafe }), invalid)
     assert.deepEqual(await rpc('snapshot'), edited)
-    await rpc('setWorkflowDiagram', { diagram })
-    const diagramRevision = (await iterator.next()).value
-    const savedDiagram = { ...diagram, nodes: [{ ...diagram.nodes[0], name: 'Alternate review' }, ...diagram.nodes.slice(1)] }
-    assert.equal(diagramRevision.events.at(-1).operation, 'setWorkflowDiagram')
-    assert.deepEqual(diagramRevision, { ...edited, events: diagramRevision.events, revision: edited.revision + 1, workflowDiagram: savedDiagram })
+    await rpc('saveWorkflow', { edit })
+    const published = (await iterator.next()).value
+    assert.equal(published.events.at(-1).operation, 'saveWorkflow')
+    assert.deepEqual(published.workflows[0].versions[0], standard.versions[0])
+    assert.deepEqual(published.workflows[0].versions[1].definition, definition)
+    assert.deepEqual(published.defaultWorkflow, edited.defaultWorkflow)
+    await rpc('setDefaultWorkflow', { reference: { template: standard.id, version: 2 } })
+    assert.equal((await iterator.next()).value.defaultWorkflow.version, 2)
 
     await rpc('register', { path: checkout })
     const beforeCreate = (await iterator.next()).value
@@ -211,12 +212,14 @@ try {
     assert.equal(initial.revision, beforeCreate.revision + 1)
     assert.deepEqual(initial.requirements, [{
       id, title: 'Prepared requirement', description: 'Keep the checkout intact.', repo, flow: beforeCreate.defaults, waiting: 'board',
-      workflow: { template: 'standard', version: 1, groups: [], reworks: [], lastVisit: 1,
+      workflow: { template: 'standard', version: 2, groups: [], reworks: [], lastVisit: 1,
         nodes: [{ nodeId: 'analysis', visit: 1, status: 'active', parents: [], path: [] }] },
       tasks: [{ title: 'Verify checkout', criteria: 'Local changes remain untouched.' }],
       automaticMilestones: [], stage: 'analysis', visit: 1, block: '', feedback: '',
       transitions: [{ stage: 'analysis', visit: 1, actor: 'owner' }],
     }])
+    await rpc('setDefaultWorkflow', { reference: edited.defaultWorkflow })
+    assert.equal((await iterator.next()).value.requirements[0].workflow.version, 2)
     const draftId = await rpc('createPrepared', { title: 'Draft', description: ' ', repo, tasks: [] })
     const draft = (await rpc('snapshot')).requirements.find(item => item.id === draftId)
     assert.equal(draft.description, '')
@@ -361,7 +364,7 @@ try {
     const audit = await waitForRun('audit', 4)
     assert.equal(audit.record.result, auditResult)
     assert.equal(stageOf(audit.state), 'audit')
-    assert.equal(audit.record.documents[0].fileName, 'audit.md')
+    assert.equal(audit.record.documents[0].fileName, 'release-audit.md')
     assert.equal(audit.record.stageResult.verdict, 'fail')
     const review = (record, action, reason = '') => rpc('review', { request: {
       id: record.item, runId: record.id, visit: record.visit, reviewId: record.reviewId, action, reason,
@@ -372,7 +375,7 @@ try {
     const returned = await rpc('snapshot')
     assert.equal(stageOf(returned), 'rework')
     assert.deepEqual(returned.runs.find(run => run.id === audit.record.id).documents, [
-      { nodeId: 'audit', name: 'Audit record', fileName: 'audit.md' },
+      { nodeId: 'audit', name: 'Audit record', fileName: 'release-audit.md' },
     ])
     await bindAuto('audit', 'audit')
     await bindAuto('rework', 'rework')
@@ -686,7 +689,7 @@ try {
     const guest = { ...peer(ctx, { kind: 'fixture-guest' }), signal: AbortSignal.timeout(5_000) }
     await assert.rejects(ctx.typertGateway.invoke({ ...request('snapshot'), peer: guest }), { code: 'remote-access/denied' })
     await assert.rejects(ctx.typertGateway.invoke({ ...request('removeRequirement', { id: draftId }), peer: guest }), { code: 'remote-access/denied' })
-    await assert.rejects(ctx.typertGateway.invoke({ ...request('setWorkflowDiagram', { diagram }), peer: guest }), { code: 'remote-access/denied' })
+    await assert.rejects(ctx.typertGateway.invoke({ ...request('saveWorkflow', { edit }), peer: guest }), { code: 'remote-access/denied' })
 
     const pipeline = [...ctx.loader.entries()].find(entry => entry.options.name === packageName)
     assert.ok(pipeline)
@@ -721,7 +724,7 @@ try {
     const pipeline = [...reopened.loader.entries()].find(entry => entry.options.name === packageName)
     await pipeline.update({ ...pipeline.options, disabled: true })
     await reopened.loader.await()
-    const store = await reopened.storage.backend.get('json').kv.open({ name: 'requirements_pipeline', version: 2, tables: [], hasGlobal: true })
+    const store = await reopened.storage.backend.get('json').kv.open({ name: 'requirements_pipeline', version: 3, tables: [], hasGlobal: true })
     try {
       await store.setGlobal(legacy)
     } finally {

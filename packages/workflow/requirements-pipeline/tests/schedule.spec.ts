@@ -11,6 +11,8 @@ import RequirementsPipeline from '../src/index.ts'
 import { addScheduleRule, applyDueSchedules, skipMissedSchedules } from '../src/schedule.ts'
 import { stateSchema } from '../src/storage.ts'
 import type { PipelineScheduleRequest, PipelineState, RepositoryId, Requirement, RequirementId, RunId } from '../src/types.ts'
+import { beginWorkflow, nodeFor, routeInputs, simulateWorkflow } from '../src/graph.ts'
+import { nodeDocuments } from '../src/workflow-files.ts'
 import { initialWorkflowDiagram } from '../src/workflow-diagram.ts'
 import { archivedDocuments } from '../src/workflow-documents.ts'
 import { initialState, nextAutomatic, queueInitialAnalysisRetry, reserve } from '../src/workflow.ts'
@@ -67,6 +69,10 @@ function addRequirement(state: PipelineState, settings: Partial<Requirement> = {
     id: randomUUID() as RequirementId, repo, stage: 'analysis', automaticMilestones: [], visit: 1,
     title: 'Analyze requirement', description: '', tasks: [{ title: 'Find behavior', criteria: 'Document behavior' }], block: '', feedback: '',
     ...settings,
+  }
+  if (state.version !== 1) {
+    const graph = state.workflows![0]!.versions[0]!.definition
+    item.workflow = beginWorkflow(graph, state.defaultWorkflow!, routeInputs(item), item.stage, item.visit - 1)
   }
   state.requirements.push(item)
   return item
@@ -218,30 +224,36 @@ it('holds unclaimed initial analysis and admits both manual initial claims and r
 it('keeps first analysis available for manual execution when its node is disabled', () => {
   const state = initialState()
   const waiting = queueInitial(state)
-  state.workflowDiagram = initialWorkflowDiagram()
-  state.workflowDiagram.nodes[0]!.automatic = false
+  state.stageAutomation = ['analysis']
+  nodeFor(state, waiting)!.automatic = false
   expect(nextAutomatic(state)).toBeUndefined()
   const { run } = reserve(state, waiting, 'run', 'Analyze now', null)
   expect(run).toMatchObject({ initialAnalysis: true, input: 'Analyze now' })
   expect(() => reserve(state, waiting, 'run', '', null)).toThrow('active invocation')
 })
 
-it('applies saved node policy when the board is enabled and dispatches again after re-enabling', async () => {
+it('keeps the pinned opt-out after publishing and selecting an automatic version', async () => {
   const state = initialState()
   state.stageAutomation = ['analysis']
   const item = addRequirement(state)
-  const diagram = initialWorkflowDiagram()
-  diagram.nodes = diagram.nodes.map(node => ({ ...node, name: node.id }))
-  diagram.nodes[0]!.automatic = false
-  state.workflowDiagram = diagram
+  nodeFor(state, item)!.automatic = false
   const { service, close, pool } = await mount(await poolWithState(state))
+  const template = state.workflows![0]!
+  const definition = structuredClone(template.versions[0]!.definition)
+  definition.nodes.find(node => node.id === 'analysis')!.automatic = true
+  const edit = { template: template.id, revision: template.revision, name: template.name, definition, publish: true }
+  await service.saveWorkflow(edit)
+  await service.setDefaultWorkflow({ template: template.id, version: 2 })
+  await vi.advanceTimersByTimeAsync(0)
   expect(nextAutomatic(await service.snapshot())).toBeUndefined()
   await close()
   const reopened = await mount(pool)
-  expect(nextAutomatic(await reopened.service.snapshot())).toBeUndefined()
-  const enabled = structuredClone(diagram)
-  enabled.nodes[0]!.automatic = true
-  await reopened.service.setWorkflowDiagram(enabled)
+  const snapshot = await reopened.service.snapshot()
+  expect(snapshot.defaultWorkflow?.version).toBe(2)
+  expect(snapshot.requirements[0]?.workflow?.version).toBe(1)
+  expect(nodeFor(snapshot, snapshot.requirements[0]!)?.automatic).toBe(false)
+  expect(executeRole).not.toHaveBeenCalled()
+  await reopened.service.invoke(item.id, 'run', '', null)
   await vi.advanceTimersByTimeAsync(0)
   expect((await reopened.service.snapshot()).runs).toMatchObject([{ item: item.id, status: 'success' }])
 })
@@ -251,13 +263,10 @@ it('starts design and acceptance after opt-in and holds both reports for manual 
   const design = addRequirement(state, { stage: 'design' })
   const acceptance = addRequirement(state, { stage: 'acceptance' })
   state.stageAutomation = ['design', 'acceptance']
-  const diagram = initialWorkflowDiagram()
-  diagram.nodes = diagram.nodes.map(node => ({ ...node, name: node.id }))
+  expect(nextAutomatic(state)).toBeUndefined()
+  nodeFor(state, design)!.automatic = true
+  nodeFor(state, acceptance)!.automatic = true
   const { service } = await mount(await poolWithState(state))
-  expect(nextAutomatic(await service.snapshot())).toBeUndefined()
-  diagram.nodes.find(node => node.id === 'design')!.automatic = true
-  diagram.nodes.find(node => node.id === 'acceptance')!.automatic = true
-  await service.setWorkflowDiagram(diagram)
   await vi.advanceTimersByTimeAsync(0)
   const finished = await service.snapshot()
   expect(finished.runs).toMatchObject([
@@ -272,15 +281,12 @@ it('runs a bound completion role once and retains the completed stage across res
   const state = initialState()
   const item = addRequirement(state, { stage: 'done' })
   state.stageAutomation = ['done']
-  const diagram = initialWorkflowDiagram()
-  diagram.nodes = diagram.nodes.map(node => ({ ...node, name: node.id }))
-  const node = diagram.nodes.find(node => node.id === 'done')!
+  expect(nextAutomatic(state)).toBeUndefined()
+  const node = nodeFor(state, item)!
+  node.completionRole = 'acceptance'
+  node.documents = ['completion.md']
   node.automatic = true
-  const { service, close, pool } = await mount(await poolWithState(state))
-  await service.setWorkflowDiagram(diagram)
-  expect(nextAutomatic(await service.snapshot())).toBeUndefined()
-  node.roleStages.push('acceptance')
-  await service.setWorkflowDiagram(diagram)
+  const { close, pool } = await mount(await poolWithState(state))
   await vi.advanceTimersByTimeAsync(0)
   await close()
   const reopened = await mount(pool)
@@ -291,7 +297,7 @@ it('runs a bound completion role once and retains the completed stage across res
     { item: item.id, stage: 'done', trigger: 'finalize', template: 'acceptance-finalize', status: 'success',
       documents: [{ nodeId: 'done', name: 'done', fileName: 'completion.md' }] },
   ])
-  expect(archivedDocuments(item, finished.runs, finished.workflowDiagram)).toMatchObject([
+  expect(archivedDocuments(item, finished.runs)).toMatchObject([
     { stage: 'done', fileName: 'completion.md' },
   ])
 })
@@ -447,14 +453,81 @@ it('preserves the untouched first-generation profile before migration without tr
   const { service, close } = await mount(pool)
   await vi.advanceTimersByTimeAsync(0)
   const migrated = await service.snapshot()
-  expect(migrated.version).toBe(2)
+  expect(migrated.version).toBe(3)
   expect(migrated.requirements[0]).toMatchObject({ id: item.id, manualResume: true, workflow: { template: 'standard', version: 1 } })
   expect(pool.media.get('requirements_pipeline_v1_backup')?.global).toEqual(legacy)
-  expect(pool.versions.get(unitName)).toBe(2)
+  expect(pool.versions.get(unitName)).toBe(3)
   expect(executeRole).not.toHaveBeenCalled()
   await close()
   const reopened = await mount(pool)
   expect(await reopened.service.snapshot()).toEqual(migrated)
+})
+
+it.each([1, 2] as const)('freezes effective v%s settings without executing old simulation routes', async (version) => {
+  const state = initialState()
+  state.version = version
+  const item = addRequirement(state, { stage: 'design', visit: 2 })
+  const diagram = initialWorkflowDiagram()
+  diagram.nodes = diagram.nodes.map(node => ({ ...node, name: node.id }))
+  const design = diagram.nodes.find(node => node.id === 'design')!
+  design.automatic = false
+  design.approval = 'automatic'
+  design.documentName = 'review-design.md'
+  diagram.nodes.push({ id: 'shared', name: 'Shared notes', roleStages: ['design', 'audit'], automatic: true, x: 14, y: 60 })
+  diagram.nodes.push({ id: 'other', name: 'Extra notes', roleStages: ['design'], x: 12, y: 200 })
+  const done = diagram.nodes.find(node => node.id === 'done')!
+  done.roleStages = ['acceptance', 'analysis']
+  done.automatic = true
+  diagram.routes.find(route => route.source === 'design')!.target = 'audit'
+  const standard = state.workflows![0]!
+  standard.draft = structuredClone(standard.versions[0]!.definition)
+  standard.versions.push({ ...structuredClone(standard.versions[0]!), version: 2 })
+  standard.revision++
+  if (version === 1) {
+    delete state.workflows
+    delete state.defaultWorkflow
+  } else {
+    state.defaultWorkflow = { template: standard.id, version: 2 }
+  }
+  state.stageAutomation = ['design']
+  state.runs.push({ id: randomUUID() as RunId, sessionId: 'previous', item: item.id, repo: item.repo,
+    visit: 1, stage: 'analysis', trigger: 'run', template: 'technical-analysis', version: 1,
+    status: 'success', outcome: 'completed', started: 0, ended: 1, input: '', result: 'Summary', retryOf: null })
+  const old = { ...state, workflowDiagram: diagram }
+  const { service, close, pool } = await mount(await poolWithState(old))
+  await vi.advanceTimersByTimeAsync(0)
+  const snapshot = await service.snapshot()
+  expect(pool.media.get(`requirements_pipeline_v${version}_backup`)?.global).toEqual(old)
+  expect(snapshot).not.toHaveProperty('workflowDiagram')
+  expect(snapshot.version).toBe(3)
+  expect(snapshot.runs[0]?.documents).toEqual([{ nodeId: 'analysis', name: 'analysis', fileName: 'analysis.md' }])
+  const migrated = snapshot.requirements[0]!
+  expect(migrated.workflow).toMatchObject({ template: standard.id, version: 1, lastVisit: 2 })
+  if (version === 2) {
+    expect(snapshot.defaultWorkflow).toEqual(state.defaultWorkflow)
+    expect(snapshot.workflows![0]!.versions[1]).toEqual(standard.versions[1])
+    expect(snapshot.workflows![0]!.draft).toEqual(standard.draft)
+    expect(snapshot.workflows!.slice(1)).toEqual(state.workflows!.slice(1))
+    expect(migrated).toEqual(item)
+  }
+  const graph = snapshot.workflows![0]!.versions[0]!.definition
+  expect(simulateWorkflow(graph, { ...routeInputs(migrated), fail: [] }).steps).toEqual([
+    'analysis', 'design', 'development', 'audit', 'acceptance', 'done',
+  ])
+  expect(graph.nodes.find(node => node.kind === 'end')).toMatchObject({
+    completionRole: 'acceptance', automatic: true, documents: [{ fileName: 'completion.md' }],
+  })
+  const node = nodeFor(snapshot, migrated)!
+  expect(node).toMatchObject({ automatic: false, approval: 'automatic' })
+  expect(nodeDocuments(node)).toEqual([
+    { nodeId: 'design', name: 'design', fileName: 'review-design.md' },
+    { nodeId: 'shared', name: 'Shared notes', fileName: 'design.md' },
+    { nodeId: 'other', name: 'Extra notes', fileName: 'design.md' },
+  ])
+  expect(executeRole).not.toHaveBeenCalled()
+  await close()
+  const reopened = await mount(pool)
+  expect(await reopened.service.snapshot()).toEqual(snapshot)
 })
 
 it('leaves version one intact when its backup cannot be written', async () => {
@@ -484,7 +557,7 @@ it('restores upstream files from a profile with invocation records but no old tr
   const { service } = await mount(await poolWithState(state))
   const updated = await service.snapshot()
   const restored = updated.requirements[0]!
-  expect(archivedDocuments(restored, updated.runs, undefined, true)).toMatchObject([{ fileName: 'analysis.md' }])
+  expect(archivedDocuments(restored, updated.runs, true)).toMatchObject([{ fileName: 'analysis.md' }])
   expect(restored.workflow?.nodes[0]?.status).toBe('historical')
   expect(updated.runs[0]?.decisions).toBeUndefined()
   expect(updated.runs[0]?.stageResult?.verdict).toBe('unverified')

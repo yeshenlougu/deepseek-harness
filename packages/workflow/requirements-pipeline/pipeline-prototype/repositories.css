@@ -100,8 +100,7 @@
 .repo-scan-results label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; }
 .repo-scan-results input { flex: none; margin-top: 3px; }
 .repo-dialog p:first-child { margin-top: 0; }
-.repo-detail-items { padding-inline-start: 22px; }
-.repo-detail-items li + li { margin-top: 5px; }
+.repo-detail-items { display: grid; gap: 5px; padding-inline-start: 22px; }
 .repo-dialog .repo-error { color: var(--red); }
 .repo-dialog[data-layout='clone'] { padding-top: 16px; }
 .repo-clone-fields {

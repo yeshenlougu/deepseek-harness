@@ -4,7 +4,7 @@
 export const settingsZh = {
   settingsTitle: '设置',
   settingsDefaults: '流水线默认档位',
-  settingsDefaultsHelp: '统一应用于保存后新建的需求',
+  settingsDefaultsHelp: '技术分析和自动审计适用于新建的标准交付 v1 需求。其他版本由工作流节点控制',
   settingsDefaultAnalysis: '技术分析',
   settingsDefaultDesign: '设计方式',
   settingsInteractiveDesign: '交互设计',
@@ -40,7 +40,7 @@ export const settingsZh = {
 export const settingsEn: Record<keyof typeof settingsZh, string> = {
   settingsTitle: 'Pipeline settings',
   settingsDefaults: 'Defaults for new requirements',
-  settingsDefaultsHelp: 'These settings apply to requirements created after you save.',
+  settingsDefaultsHelp: 'Analysis and automatic audit apply to new Standard delivery v1 requirements. Other versions use their workflow nodes.',
   settingsDefaultAnalysis: 'Technical analysis',
   settingsDefaultDesign: 'Design mode',
   settingsInteractiveDesign: 'Interactive design',

@@ -12,7 +12,7 @@ import css from './workflows.module.css'
  * @returns A provider/model selector and its supported reasoning efforts.
  */
 export function ModelPicker({ commands, t, value, change, node = false }: {
-  commands: Commands
+  commands: Pick<Commands, 'modelCatalog'>
   t: T
   value: PipelineModel | undefined
   change: (value: PipelineModel | undefined) => void

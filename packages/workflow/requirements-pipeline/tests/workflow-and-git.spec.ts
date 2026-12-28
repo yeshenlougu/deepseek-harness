@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { pinWorkflow } from '../src/workflows.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -38,6 +39,7 @@ it('requires a terminal role result, serializes a checkout, and pins retries acr
     tasks: [{ title: 'Observe behavior', criteria: 'Behavior is observable' }], stage: 'analysis', visit: 1, block: '', feedback: '', automaticMilestones: [],
   }
   state.requirements.push(item)
+  pinWorkflow(state, item)
   const first = reserve(state, item, 'run', 'Original input', null)
   expect(() => reserve(state, item, 'run', '', null)).toThrow(/active invocation/)
   first.run.status = 'failed'
@@ -75,7 +77,7 @@ it('inherits enabled legacy roles only for requirements without milestone settin
     tasks: [], stage: 'analysis', visit: 1, block: '', feedback: '',
   }
   const migrated = stateSchema.parse({
-    ...state,
+    ...state, version: 1,
     roles: {
       ...state.roles,
       analysis: { ...state.roles.analysis, auto: true },

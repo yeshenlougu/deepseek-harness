@@ -1,3 +1,4 @@
+import { pinWorkflow } from '../src/workflows.ts'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
@@ -32,6 +33,7 @@ it('reads checks only for the matching origin and refuses a stale checkout witho
       tasks: [{ title: 'Report', criteria: 'Record the change' }], automaticMilestones: [], visit: 1, stage: 'development',
       feedback: '', block: '', changeRequests: [{ repo, url }] }
     state.requirements.push(item)
+    pinWorkflow(state, item, { template: state.workflows!.find(entry => entry.id === 'quick-fix')!.id, version: 1 })
     const run = reserve(state, item, 'run', '', null).run
     const signal = AbortSignal.timeout(45_000)
     run.baseline = await checkoutIdentities(state.repositories, signal)

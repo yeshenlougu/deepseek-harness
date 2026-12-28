@@ -2,13 +2,13 @@
 import { randomUUID } from 'node:crypto'
 import { requireCondition } from './errors.ts'
 import { nodeFor, publishedWorkflow, routeDecision, routeInputs, standardWorkflow, starterWorkflows } from './graph.ts'
-import { defaultApproval, matchingCriteria, missingEvidence, verdictFor } from './results.ts'
-import { advanceMilestones, defaultPipelineConcurrency, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
+import { approvalPolicy, matchingCriteria, missingEvidence, verdictFor } from './results.ts'
+import { defaultPipelineConcurrency, defaultPipelineDefaults } from './milestones.ts'
 import { atVisit, selectActive } from './workflows.ts'
 import { starterRolePrompts } from './starter-role-prompts.ts'
-import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from './workflow-diagram.ts'
+import { automaticEnabled, executionRole } from './workflow-policy.ts'
 import { discussionStage, holdsCheckout, openDiscussion } from './discussions.ts'
-import { documentsForVisit } from './workflow-documents.ts'
+import { nodeDocuments } from './workflow-files.ts'
 import type { ActiveStage, ApprovalDecision, PipelineState, Priority, RepositoryId, Requirement, RequirementId, ReviewId, ReviewRequest, Run, RunId, Stage, Trigger, WaitingReason } from './types.ts'
 
 const priorityRank: Record<Priority, number> = { low: 0, normal: 1, high: 2, urgent: 3 }
@@ -20,7 +20,7 @@ export { PipelineError, requireCondition } from './errors.ts'
  */
 export function initialState(): PipelineState {
   return {
-    version: 2, revision: 0, workflows: starterWorkflows(), defaultWorkflow: { template: standardWorkflow, version: 1 },
+    version: 3, revision: 0, workflows: starterWorkflows(), defaultWorkflow: { template: standardWorkflow, version: 1 },
     requirements: [], repositories: [], runs: [],
     defaults: { ...defaultPipelineDefaults }, concurrency: { ...defaultPipelineConcurrency },
     roles: {
@@ -68,20 +68,6 @@ export function editable(state: PipelineState, id: RequirementId): Requirement {
   const item = requirementAt(state, id)
   requireCondition(!state.runs.some(run => run.item === id && holdsCheckout(run)), 'running', 'The requirement has an active invocation.')
   return item
-}
-
-/** Check eligibility to advance under the current requirement and lane settings, including while the stage drains.
- * @param state - Current transaction snapshot.
- * @param item - Requirement whose current stage is being evaluated.
- * @returns Whether the node and board enable the stage and the requirement is not excluded.
- */
-export function automaticEnabled(state: PipelineState, item: Requirement): boolean {
-  const node = nodeFor(state, item)
-  const standard = !item.workflow || (item.workflow.template === standardWorkflow && item.workflow.version === 1)
-  const allowed = standard ? allowsStageAutomation(state.workflowDiagram, item.stage) : node?.automatic === true
-  return !state.paused && !item.registered && !item.manualResume && item.autoExcluded !== true && (!standard || item.stage !== 'audit' || item.flow?.audit !== false)
-    && allowed
-    && state.stageAutomation?.some(stage => stage === item.stage) === true
 }
 
 /** Test a repository against all active reservations, including analysis of related checkouts.
@@ -199,7 +185,7 @@ function reasonFor(state: PipelineState, item: Requirement, index: DispatchIndex
     return latest.reviewId ? 'review' : 'manual'
   }
   if (node?.kind === 'human') return item.registered ? 'manual' : 'review'
-  if (!automaticTrigger(state, item.stage, item)) return item.stage === 'done' ? 'complete' : 'node'
+  if (!automaticTrigger(state, item)) return item.stage === 'done' ? 'complete' : 'node'
   if (!initial?.retryOf) {
     if (item.registered || item.manualResume || item.workflow?.nodes.find(node => node.visit === item.visit)?.held) return 'manual'
     if (state.paused) return 'paused'
@@ -269,15 +255,11 @@ export function nextAutomatic(state: PipelineState, eligible: (item: Requirement
 
 /** Select the terminal operation the dispatcher can invoke for a stage.
  * @param state - Profile workflow and role bindings.
- * @param stage - Requirement stage.
- * @param item - Optional pinned workflow visit.
+ * @param item - Requirement at its pinned workflow visit.
  * @returns Finalize for a discussion role, run for an execution role, or undefined for an unbound milestone.
  */
-export function automaticTrigger(state: PipelineState, stage: Stage, item?: Requirement): 'finalize' | 'run' | undefined {
-  const node = item && nodeFor(state, item)
-  const standard = item?.workflow?.template === standardWorkflow && item.workflow.version === 1
-  if (node?.kind === 'human' || (node?.kind === 'end' && !standard)) return undefined
-  const role = milestoneRole(state.workflowDiagram, stage)
+export function automaticTrigger(state: PipelineState, item: Requirement): 'finalize' | 'run' | undefined {
+  const role = executionRole(nodeFor(state, item))
   if (role === undefined) return undefined
   if (state.roles[role].calls.finalize) return 'finalize'
   if (state.roles[role].calls.run) return 'run'
@@ -301,12 +283,10 @@ export function openReview(run: Run): void {
  */
 export function canAutoApprove(state: PipelineState, item: Requirement, run: Run): boolean {
   const node = nodeFor(state, item)
-  const legacy = item.workflow?.template === standardWorkflow && item.workflow.version === 1
-  const setting = legacy || !node ? state.workflowDiagram?.nodes.find(value => value.id === item.stage)?.approval : undefined
-  const policy = setting ?? node?.approval ?? defaultApproval(item.stage)
-  if (missingEvidence(run, node?.evidence ?? []).length || run.delivery?.some(value => value.stale)) return false
+  if (!node || approvalPolicy(node) !== 'automatic') return false
+  if (missingEvidence(run, node.evidence ?? []).length || run.delivery?.some(value => value.stale)) return false
   if (run.inputs?.some(input => !input.revision)) return false
-  return policy === 'automatic' && !state.paused && !item.autoExcluded && !item.block && matchingCriteria(run, item.tasks)
+  return !state.paused && !item.autoExcluded && !item.block && matchingCriteria(run, item.tasks)
     && verdictFor(item.tasks, run.stageResult) === 'pass' && run.approval === 'pending'
 }
 
@@ -378,30 +358,14 @@ export function decide(state: PipelineState, item: Requirement, request: ReviewR
   run.decisions.push({ ...request, actor, at: Date.now(), revisions })
   const returning = request.action === 'return' || request.action === 'request-info'
   run.approval = returning ? 'returned' : 'approved'
-  const role = item.stage
-  if (item.workflow) {
-    if (automaticReturn) {
-      const nodeId = nodeFor(state, item)?.id
-      requireCondition(nodeId, 'missing', 'A rework rule must belong to a published node.')
-      const prior = item.workflow.reworks.find(value => value.nodeId === nodeId)
-      if (prior) prior.count++
-      else item.workflow.reworks.push({ nodeId, count: 1 })
-    }
-    routeReviewedNode(state, item, request, actor, run.id)
-    return
+  if (automaticReturn && item.workflow) {
+    const nodeId = nodeFor(state, item)?.id
+    requireCondition(nodeId, 'missing', 'A rework rule must belong to a published node.')
+    const prior = item.workflow.reworks.find(value => value.nodeId === nodeId)
+    if (prior) prior.count++
+    else item.workflow.reworks.push({ nodeId, count: 1 })
   }
-  let destination: Stage = advanceMilestones[role]
-  if (returning) {
-    item.feedback = request.reason
-    destination = request.action === 'return' ? returnMilestones[role] ?? role : role
-    if (destination === role) {
-      item.manualResume = true
-      if (role === 'analysis' && item.analysis) item.analysis = { workspace: item.analysis.workspace, status: 'queued' }
-    }
-  }
-  enterStage(item, destination, actor === 'owner' ? 'owner' : role)
-  const transition = item.transitions?.at(-1)
-  if (transition && request.reason) transition.reason = request.reason
+  routeReviewedNode(state, item, request, actor, run.id)
 }
 
 function routeReviewedNode(
@@ -411,7 +375,7 @@ function routeReviewedNode(
   const cursor = original.workflow
   const graph = cursor && publishedWorkflow(state, cursor)?.definition
   const visit = cursor?.nodes.find(node => node.visit === item.visit && node.status === 'active')
-  requireCondition(graph && cursor && visit && item.stage !== 'done', 'documentChanged', 'Refresh the current workflow visit.')
+  requireCondition(graph && visit && item.stage !== 'done', 'documentChanged', 'Refresh the current workflow visit.')
   const returning = request.action === 'return' || request.action === 'request-info'
   let port: 'pass' | 'return' | 'retry' = 'pass'
   if (returning) {
@@ -444,7 +408,7 @@ function routeReviewedNode(
  */
 export function advance(state: PipelineState, item: Requirement, automatic = false): void {
   const run = state.runs.findLast(run => run.item === item.id && run.visit === item.visit)
-  requireCondition(run?.stage === item.stage && run.trigger === automaticTrigger(state, item.stage, item)
+  requireCondition(run?.stage === item.stage && run.trigger === automaticTrigger(state, item)
     && run.status === 'success', 'result', 'Complete the current stage invocation before confirming.')
   decide(state, item, decisionFor(run, 'approve'), automatic ? 'automatic' : 'owner')
 }
@@ -476,24 +440,24 @@ export function reserve(
   requireCondition(!item.block, 'blocked', 'The requirement is blocked.')
   requireCondition(!state.runs.some(run => run.item === item.id && run.visit === item.visit && holdsCheckout(run)), 'running', 'The requirement has an active invocation.')
   const queued = item.stage === 'analysis' && item.analysis?.status === 'queued' ? item.analysis : undefined
-  const held = item.workflow?.nodes.find(value => value.visit === item.visit)?.held
   const manualClaim = queued !== undefined && queued.retryOf === undefined && trigger === 'run' && retryOf === null
-    && (held || !allowsAutomaticInitialAnalysis(state, item))
+    && !automaticEnabled(state, item)
   requireCondition(!queued || fromQueue || manualClaim, 'running', 'The first technical analysis is already queued.')
   const earlier = retryOf === null ? undefined : retryTarget(state, item, trigger, retryOf)
   const node = nodeFor(state, item)
   const previous = state.runs.findLast(run => run.item === item.id && run.visit === item.visit)
   requireCondition(!previous?.reviewId || previous.approval === 'invalidated', 'result', 'Resolve the current review before rerunning.')
-  requireCondition(!node || node.kind !== 'end' || (item.workflow?.template === standardWorkflow && item.workflow.version === 1),
-    'invalid', 'The published workflow has finished.')
-  requireCondition(node?.kind !== 'human', 'invalid', 'This node requires owner review.')
+  requireCondition(node, 'missing', 'Restore the published workflow for this visit.')
+  requireCondition(node.kind !== 'human', 'invalid', 'This node requires owner review.')
+  const role = executionRole(node)
+  requireCondition(role, 'invalid', 'The published workflow has finished.')
   const discussion = discussionStage(item.stage) && trigger === 'chat'
-  requireCondition(!discussion || !node || node.kind === 'discussion', 'invalid', 'Choose the configured node trigger.')
+  requireCondition(trigger !== 'chat' || (discussion && node.kind === 'discussion'), 'invalid', 'Choose the configured node trigger.')
   requireCondition(!state.runs.some(run => run.item === item.id && run.visit === item.visit && openDiscussion(run)), 'running', 'End or finalize the active discussion first.')
   if (!queued) {
     requireCondition(!earlier?.initialAnalysis, 'invalid', 'Retry the initial analysis through its queue.')
     requireCondition(!state.runs.some(run => run.item === item.id && run.visit === item.visit && run.initialAnalysis), 'invalid', 'Retry or confirm the technical analysis already recorded for this stage.')
-    if (!discussion && node?.workspace !== 'none') {
+    if (!discussion && node.workspace !== 'none') {
       requireCondition(item.tasks.length > 0, 'criteria', 'Add at least one subtask with an acceptance criterion.')
       requireCondition(associatedRepositories(state, item).length, 'repositoryRequired', 'Select a primary repository before running this requirement.')
     }
@@ -501,11 +465,10 @@ export function reserve(
   const repositories = reservedRepositories(state, item, earlier)
   requireCondition(!repositories.some(id => repositoryBusy(state, id)), 'running', 'A repository has an active invocation.')
   requireCondition(hasCapacity(state, item.stage), 'running', 'Wait for an active invocation to finish before running this stage.')
-  const role = milestoneRole(state.workflowDiagram, item.stage)
-  const profile = state.roleProfiles?.find(value => value.id === (node?.role ?? role))
-  const bound = role === undefined ? undefined : state.roles[role]
-  requireCondition(!node?.role || profile, 'missing', 'Restore the role pinned by this workflow before invoking it.')
-  const currentBinding = (profile ?? bound)?.calls[trigger]
+  const profile = state.roleProfiles?.find(value => value.id === (node.role ?? role))
+  const bound = state.roles[role]
+  requireCondition(!node.role || profile, 'missing', 'Restore the role pinned by this workflow before invoking it.')
+  const currentBinding = (profile ?? bound).calls[trigger]
   requireCondition(currentBinding, 'invalid', 'This trigger is unavailable in the current stage.')
   const binding = earlier ?? currentBinding
   const template = state.templates.find(entry => entry.id === binding.template)
@@ -515,11 +478,11 @@ export function reserve(
   const run: Run = {
     id: randomUUID() as RunId, sessionId: `session-${randomUUID()}`, item: item.id, repo,
     ...(repositories.length > 1 ? { repositories } : {}), ...(queued ? { initialAnalysis: true } : {}),
-    criteria: structuredClone(item.tasks), ...(node ? { nodeId: node.id, requiredEvidence: node.evidence ?? [] } : {}),
+    criteria: structuredClone(item.tasks), nodeId: node.id, requiredEvidence: node.evidence ?? [],
     stage: item.stage, visit: item.visit, trigger, input: earlier?.input ?? input, template: binding.template, version: binding.version,
     ...(discussion ? { discussionOpen: true } : {}),
-    ...(discussion || trigger === automaticTrigger(state, item.stage, item)
-      ? { archiveTargets: earlier?.archiveTargets ?? documentsForVisit(state, item) } : {}),
+    ...(discussion || trigger === automaticTrigger(state, item)
+      ? { archiveTargets: earlier?.archiveTargets ?? nodeDocuments(node) } : {}),
     started: Date.now(), ended: null, status: 'running', outcome: '', result: '', retryOf, documents: [],
   }
   if (queued) {

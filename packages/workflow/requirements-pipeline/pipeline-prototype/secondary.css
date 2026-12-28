@@ -185,8 +185,7 @@ details[open] > .binding-summary::after {
 .secondary-meta dt { color: var(--muted); }
 .secondary-meta dd { margin: 0; overflow-wrap: anywhere; }
 
-.prompt-versions { margin: 0; }
-.prompt-versions > div + div { margin-top: 8px; }
+.prompt-versions { display: grid; gap: 8px; margin: 0; }
 .prompt-versions dt { color: var(--muted); }
 .prompt-versions dd { margin: 3px 0 0; }
 .secondary-footnote { margin: 12px 0 0; }

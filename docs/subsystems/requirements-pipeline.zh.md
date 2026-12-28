@@ -8,7 +8,11 @@
 
 `PipelineState` 包含配置在同一修订中的需求、已注册的检出目录、调用历史、角色绑定与模板。`RequirementId`、`RepositoryId` 和 `RunId` 分别标识需求、已注册的检出目录及调用。`RepositoryStatus` 描述当前检出状态、工作树变更及相对本地已知上游的领先和落后情况。
 
-## 里程碑与触发方式
+## 工作流与里程碑
+
+每个 `WorkflowTemplate` 包含可选的草稿与已发布的版本。`WorkflowDefinition` 定义节点与连线。画布、`simulateWorkflow` 预览和 `saveWorkflow` 发布校验共用同一份定义。节点的可选字段 `position` 只影响布局。多个阶段共用的输出可携带明确的归档标识和名称。终点的可选字段 `completionRole` 指定完成后调用的角色，执行时不进入新阶段。
+
+需求固定到一个 `WorkflowReference`，活动节点决定看板阶段、角色调用、文档、自动启动和审批策略。看板开关、暂停、排空和单条排除仍控制任务领取。修改默认版本只影响后续新建的需求。显式迁移会映射空闲节点并暂停该需求。
 
 `ActiveStage` 标识定义角色的阶段。`AutomaticMilestone` 包含所有实际阶段，包括已完成。`Trigger` 选择角色的执行、讨论或定稿操作。每项 `Binding` 将该操作绑定到特定模板版本。
 
@@ -258,12 +262,6 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async removeSchedule(id: string): Promise<void>
 
-/** Save the Settings diagram and apply node automation policy to dispatch. Routes are used by simulation.
- * @param diagram - Milestones, layout, simulation routes, and optional automation settings.
- * @returns Resolves after the revision is committed. An invalid diagram is refused without a write.
- */
-@Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void>
-
 /** Change a requirement's place in the automatic queue without interrupting active runs.
  * @param id - An unfinished requirement.
  * @param priority - Relative priority to use at the next reservation.
@@ -450,7 +448,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 /** Confirm the saved drafts, close the conversation, and advance once.
  * @param sessionId - Current discussion to finalize.
  * @param expected - Exact drafts included in the owner's confirmation.
- * @param returnReason - Acceptance rework reason, or null to advance normally.
+ * @param returnReason - Reason to follow the node's return route, or null to advance normally.
  * @param criteria - Exact ordered criteria reviewed by the owner.
  */
 @Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, criteria: Criterion[], ): Promise<void>

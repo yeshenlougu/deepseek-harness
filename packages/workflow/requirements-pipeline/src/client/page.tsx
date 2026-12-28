@@ -149,7 +149,7 @@ export function PipelinePage({ t, useResource, renderFactorySlot, commands, refr
       {view && name === 'repositories' && <Repositories {...view} renderFactorySlot={renderFactorySlot} />}
       {view && name === 'workflows' && <Workflows {...view} readOnly={stale} />}
       {view && name === 'roles' && <Roles {...view} active={tab === name} />}
-      {view && name === 'settingsTab' && <Settings state={view.state} t={t} commands={commands} readOnly={stale} active={tab === name} />}
+      {view && name === 'settingsTab' && <Settings state={view.state} t={t} commands={commands} readOnly={stale} />}
     </section>)}
   </main>
 }

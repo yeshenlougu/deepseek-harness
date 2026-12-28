@@ -1,5 +1,5 @@
 /** Evidence and verdict rules shared by the Host and review panel. */
-import type { Criterion, EvidenceKind, Run, Stage, StageResult, Verdict } from './types.ts'
+import type { Criterion, EvidenceKind, Run, Stage, StageResult, WorkflowNode, Verdict } from './types.ts'
 
 /** Normalize incomplete or contradictory evidence without inferring success from prose.
  * @param criteria - Acceptance criteria at reservation.
@@ -25,6 +25,15 @@ export function defaultApproval(stage: Stage): 'manual' | 'automatic' {
   return stage === 'design' || stage === 'audit' || stage === 'acceptance' ? 'manual' : 'automatic'
 }
 
+/** Resolve an omitted approval setting using the same policy in the inspector and dispatcher.
+ * @param node - Workflow node with its role family.
+ * @returns Automatic approval only on eligible nodes with a matching policy.
+ */
+export function approvalPolicy(node: WorkflowNode): 'manual' | 'automatic' {
+  if (!node.stage || node.kind === 'human') return 'manual'
+  return node.approval ?? defaultApproval(node.stage)
+}
+
 /** Check that no criterion changed after the role received the task.
  * @param run - Reviewed invocation.
  * @param criteria - Current criteria.
@@ -32,7 +41,7 @@ export function defaultApproval(stage: Stage): 'manual' | 'automatic' {
  */
 export function matchingCriteria(run: Run, criteria: readonly Criterion[]): boolean {
   return run.criteria?.length === criteria.length && run.criteria.every((value, index) =>
-    value.title === criteria[index]?.title && value.criteria === criteria[index]?.criteria)
+    value.title === criteria[index]?.title && value.criteria === criteria[index].criteria)
 }
 
 /** Check only the evidence requested by this version of the node, including an exact Forge head match.

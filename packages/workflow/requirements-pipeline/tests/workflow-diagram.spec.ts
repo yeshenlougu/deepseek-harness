@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest'
-import { advanceMilestones, automaticMilestones, returnMilestones } from '../src/milestones.ts'
+import { automaticMilestones } from '../src/milestones.ts'
 import { stateSchema, workflowDiagramSchema } from '../src/storage.ts'
 import type { WorkflowDiagram } from '../src/types.ts'
 import { initialState } from '../src/workflow.ts'
-import { allowsStageAutomation, initialWorkflowDiagram, validateWorkflowDiagram, workflowDiagramLimits, type WorkflowDiagramIssue } from '../src/workflow-diagram.ts'
+import { workflowLimits } from '../src/workflow-files.ts'
+import { allowsStageAutomation, initialWorkflowDiagram, validateWorkflowDiagram, type WorkflowDiagramIssue } from '../src/workflow-diagram.ts'
 
 function namedDiagram(): WorkflowDiagram {
   const diagram = initialWorkflowDiagram()
@@ -21,8 +22,9 @@ it('derives a fresh seven-milestone starter from the production routes', () => {
   expect(diagram.nodes.find(node => node.id === 'rework')!.y).toBeGreaterThan(diagram.nodes[0]!.y)
   const destinations = (outcome: 'pass' | 'return') => Object.fromEntries(diagram.routes.filter(route => route.outcome === outcome)
     .map(({ source, target }) => [source, target]))
-  expect(destinations('pass')).toEqual(advanceMilestones)
-  expect(destinations('return')).toEqual(returnMilestones)
+  expect(destinations('pass')).toEqual({ analysis: 'design', design: 'development', development: 'audit', rework: 'audit',
+    audit: 'acceptance', acceptance: 'done' })
+  expect(destinations('return')).toEqual({ audit: 'rework', acceptance: 'rework' })
   diagram.nodes[0]!.roleStages.pop()
   diagram.routes.pop()
   expect(initialWorkflowDiagram().nodes[0]!.roleStages).toEqual(['analysis'])
@@ -34,9 +36,10 @@ it('round-trips profile layouts and accepts legacy profiles without a saved diag
   expect(stateSchema.parse(initial)).not.toHaveProperty('workflowDiagram')
   const workflowDiagram = namedDiagram()
   workflowDiagram.nodes[0]!.name = ' Summary '
-  workflowDiagram.nodes[0]!.x = -workflowDiagramLimits.maxCoordinate
+  workflowDiagram.nodes[0]!.x = -workflowLimits.maxCoordinate
   workflowDiagram.nodes[0]!.y = 0.5
-  const state = stateSchema.parse({ ...initial, workflowDiagram })
+  expect(stateSchema.safeParse({ ...initial, workflowDiagram }).success).toBe(false)
+  const state = stateSchema.parse({ ...initial, version: 2, workflowDiagram })
   expect(state.workflowDiagram).toEqual({ ...workflowDiagram, nodes: [
     { ...workflowDiagram.nodes[0], name: 'Summary' }, ...workflowDiagram.nodes.slice(1),
   ] })
@@ -51,7 +54,7 @@ it('uses the built-in automation policy for legacy layouts and persists explicit
   const legacy = namedDiagram()
   expect(automaticMilestones.filter(stage => allowsStageAutomation(legacy, stage))).toEqual(['analysis', 'development', 'audit', 'rework'])
   legacy.nodes[0]!.automatic = false
-  const state = stateSchema.parse({ ...initialState(), workflowDiagram: legacy })
+  const state = stateSchema.parse({ ...initialState(), version: 2, workflowDiagram: legacy })
   expect(state.workflowDiagram?.nodes[0]?.automatic).toBe(false)
   expect(allowsStageAutomation(state.workflowDiagram, 'analysis')).toBe(false)
   expect(allowsStageAutomation(state.workflowDiagram, 'audit')).toBe(true)
@@ -76,15 +79,15 @@ it('allows disconnected milestones and return loops that can still finish via pa
 })
 
 const invalidDrafts: [string, WorkflowDiagramIssue, (draft: WorkflowDiagram) => void][] = [
-  ['oversized node set', { reason: 'nodes' }, (draft) => { draft.nodes = Array.from({ length: workflowDiagramLimits.maxNodes + 1 }, () => draft.nodes[0]!) }],
-  ['oversized route set', { reason: 'routes' }, (draft) => { draft.routes = Array.from({ length: workflowDiagramLimits.maxRoutes + 1 }, () => draft.routes[0]!) }],
+  ['oversized node set', { reason: 'nodes' }, (draft) => { draft.nodes = Array.from({ length: workflowLimits.maxNodes + 1 }, () => draft.nodes[0]!) }],
+  ['oversized route set', { reason: 'routes' }, (draft) => { draft.routes = Array.from({ length: workflowLimits.maxRoutes + 1 }, () => draft.routes[0]!) }],
   ['duplicate node IDs', { reason: 'nodeId', nodeId: 'analysis' }, (draft) => { draft.nodes[1]!.id = 'analysis' }],
   ['unsafe node ID', { reason: 'nodeId', nodeId: 'a b' }, (draft) => { draft.nodes[0]!.id = 'a b' }],
   ['blank milestone name', { reason: 'nodeName', nodeId: 'analysis' }, (draft) => { draft.nodes[0]!.name = ' ' }],
-  ['overlong milestone name', { reason: 'nodeName', nodeId: 'analysis' }, (draft) => { draft.nodes[0]!.name = '长'.repeat(workflowDiagramLimits.maxNameLength + 1) }],
+  ['overlong milestone name', { reason: 'nodeName', nodeId: 'analysis' }, (draft) => { draft.nodes[0]!.name = '长'.repeat(workflowLimits.maxNameLength + 1) }],
   ['duplicate role reference', { reason: 'roleStages', nodeId: 'analysis' }, (draft) => { draft.nodes[0]!.roleStages.push('analysis') }],
   ['nonfinite coordinates', { reason: 'position', nodeId: 'analysis' }, (draft) => { draft.nodes[0]!.y = Infinity }],
-  ['out-of-range coordinates', { reason: 'position', nodeId: 'analysis' }, (draft) => { draft.nodes[0]!.x = workflowDiagramLimits.maxCoordinate + 1 }],
+  ['out-of-range coordinates', { reason: 'position', nodeId: 'analysis' }, (draft) => { draft.nodes[0]!.x = workflowLimits.maxCoordinate + 1 }],
   ['same start and end', { reason: 'endpoints' }, (draft) => { draft.start = draft.end }],
   ['missing end node', { reason: 'endpoints' }, (draft) => { draft.end = 'missing' }],
   ['missing route destination', { reason: 'route', nodeId: 'analysis' }, (draft) => { draft.routes[0]!.target = 'missing' }],
@@ -95,11 +98,11 @@ const invalidDrafts: [string, WorkflowDiagramIssue, (draft: WorkflowDiagram) => 
   ['a blocked branch reachable only by return', { reason: 'missingPass', nodeId: 'rework' }, (draft) => { draft.routes = draft.routes.filter(route => route.source !== 'rework') }],
 ]
 
-it.each(invalidDrafts)('refuses %s in both canvas and durable records', (_label, issue, mutate) => {
+it.each(invalidDrafts)('refuses %s in legacy profile records', (_label, issue, mutate) => {
   const diagram = namedDiagram()
   mutate(diagram)
   expect(validateWorkflowDiagram(diagram)).toEqual(issue)
-  expect(stateSchema.safeParse({ ...initialState(), workflowDiagram: diagram }).success).toBe(false)
+  expect(stateSchema.safeParse({ ...initialState(), version: 2, workflowDiagram: diagram }).success).toBe(false)
 })
 
 it('refuses pass cycles even among disconnected milestones', () => {

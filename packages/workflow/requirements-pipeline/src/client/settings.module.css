@@ -8,12 +8,8 @@
 
 .title, .cardHeader h3, .cardBody p { margin: 0; }
 .title { font: var(--dsw-font-l-20); }
-.layout, .forms { display: grid; align-items: start; gap: 16px; min-inline-size: 0; }
+.layout { display: grid; align-items: start; gap: 16px; min-inline-size: 0; }
 .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.forms[hidden] { display: none; }
-.settings[data-expanded] { flex: 1; align-content: stretch; grid-template-rows: minmax(0, 1fr); min-block-size: 0; }
-.settings[data-expanded] .layout { grid-template-columns: minmax(0, 1fr); align-items: stretch; min-block-size: 0; }
-
 .card {
   min-inline-size: 0;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);

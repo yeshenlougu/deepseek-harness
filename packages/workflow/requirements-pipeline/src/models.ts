@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { PipelineError, requireCondition } from './errors.ts'
 import { nodeFor } from './graph.ts'
+import { executionRole } from './workflow-policy.ts'
 import { roleSettingsSchema } from './storage.ts'
 import type { PipelineModelCatalog, PipelineModel, PipelineModelOption, PipelineState, Requirement, RoleProfile, Run } from './types.ts'
 
@@ -74,7 +75,7 @@ export function storeRoleProfile(state: PipelineState, request: RoleProfile): vo
     'documentChanged', 'Reload the role before editing its bindings.')
   requireCondition(!Object.hasOwn(state.roles, profile.id) || profile.id === profile.stage, 'invalid', 'This ID belongs to a different stage.')
   for (const binding of Object.values(profile.calls)) {
-    requireCondition(binding && state.templates.some(template => template.id === binding.template
+    requireCondition(state.templates.some(template => template.id === binding.template
       && template.versions.some(version => version.version === binding.version)), 'invalid', 'Select an available prompt version.')
   }
   if (profile.id === profile.stage) state.roles[profile.stage].calls = structuredClone(profile.calls)
@@ -92,7 +93,8 @@ export function storeRoleProfile(state: PipelineState, request: RoleProfile): vo
  */
 export async function pinExecution(ctx: Context, state: PipelineState, item: Requirement, run: Run): Promise<void> {
   const node = nodeFor(state, item)
-  const role = node?.role ?? item.stage
+  const role = node?.role ?? executionRole(node)
+  requireCondition(role, 'missing', 'Choose a role for the current workflow node.')
   const profile = state.roleProfiles?.find(value => value.id === role)
   const prior = run.retryOf && state.runs.find(value => value.id === run.retryOf)?.execution
   if (prior) {

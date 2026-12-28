@@ -264,7 +264,7 @@ export interface Run extends Binding {
   /** Owner-edited Markdown per archived node. The original invocation result is retained. */
   documentEdits?: { nodeId: string; markdown: string }[]
 }
-/** Editable milestone with role references and a position in canvas coordinates. */
+/** Stored milestone from profiles written before version 3. */
 export interface WorkflowDiagramNode {
   id: string
   name: string
@@ -281,7 +281,7 @@ export interface WorkflowDiagramNode {
 export interface WorkflowDocument { nodeId: string; name: string; fileName: string }
 /** Directed connection from a milestone's pass or return port. */
 export interface WorkflowDiagramRoute { source: string; target: string; outcome: 'pass' | 'return' }
-/** Profile diagram with distinct start and terminal milestone IDs. */
+/** Legacy settings diagram decoded only during migration. */
 export interface WorkflowDiagram { nodes: WorkflowDiagramNode[]; start: string; end: string; routes: WorkflowDiagramRoute[] }
 /** Owner-selected action and wall-clock time for an automatic pipeline stage. */
 export interface PipelineScheduleRequest {
@@ -306,7 +306,7 @@ export interface PipelineScheduleRule extends PipelineScheduleRequest {
 }
 /** Profile-owned workflow snapshot. */
 export interface PipelineState {
-  version: 1 | 2
+  version: 1 | 2 | 3
   revision: number
   events?: PipelineEvent[] | undefined
   /** Aggregate information computed for the lightweight board stream. */
@@ -326,9 +326,7 @@ export interface PipelineState {
   defaults?: PipelineDefaults
   /** Dispatch limits. Absent uses the starter limits. */
   concurrency?: PipelineConcurrency
-  /** Saved diagram for Settings. Absent uses a starter diagram derived from the production routes. */
   roleProfiles?: RoleProfile[] | undefined
-  workflowDiagram?: WorkflowDiagram
   requirements: Requirement[]
   repositories: Repository[]
   runs: Run[]
@@ -362,7 +360,12 @@ export interface WorkflowNode {
   autoRework?: boolean | undefined
   reworkLimit?: number | undefined
   evidence?: EvidenceKind[] | undefined
-  documents?: string[] | undefined
+  /** Filenames use the node ID by default. Explicit archive identities preserve shared or renamed outputs. */
+  documents?: (string | WorkflowDocument)[] | undefined
+  /** Single optional invocation after reaching the terminal node. */
+  completionRole?: ActiveStage | undefined
+  /** Manual placement on the version's canvas. Omit to use the graph layout. */
+  position?: { x: number; y: number } | undefined
   condition?: RouteCondition | undefined
   /** The matching join for a split or the matching split for a join. */
   pair?: string | undefined
@@ -415,7 +418,7 @@ export interface WorkflowInstance extends WorkflowReference {
 }
 /** First invalid node or routing invariant found in an editor draft. */
 export interface WorkflowIssue {
-  reason: 'identity' | 'endpoints' | 'binding' | 'workspace' | 'document' | 'routing' | 'cycle' | 'unreachable' | 'pair' | 'delivery' | 'rework'
+  reason: 'position' | 'identity' | 'endpoints' | 'binding' | 'workspace' | 'document' | 'routing' | 'cycle' | 'unreachable' | 'pair' | 'delivery' | 'rework'
   nodeId: string
 }
 /** Safe simulation inputs with no Agent, file or Git operations. */

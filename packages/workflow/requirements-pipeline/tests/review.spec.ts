@@ -1,3 +1,4 @@
+import { beginWorkflow, routeInputs } from '../src/graph.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -24,6 +25,7 @@ function settle(stage: ActiveStage, report?: StageResult) {
     tasks: structuredClone(criteria), stage, visit: 1, block: '', feedback: '', automaticMilestones: [],
   }
   state.requirements.push(item)
+  item.workflow = beginWorkflow(state.workflows![0]!.versions[0]!.definition, state.defaultWorkflow!, routeInputs(item), stage)
   state.repositories.push({ id: item.repo!, path: '/fixture' })
   const trigger = state.roles[stage].calls.finalize ? 'finalize' : 'run'
   const { run } = reserve(state, item, trigger, '', null)

@@ -1,17 +1,9 @@
-/** Stage routes and profile settings shared by the Host workflow and Client. */
+/** Board lanes and profile settings shared by the Host workflow and Client. */
 import { holdsCheckout } from './discussions.ts'
-import type { ActiveStage, PipelineConcurrency, PipelineDefaults, Requirement, Run, Stage, StageTransition } from './types.ts'
+import type { PipelineConcurrency, PipelineDefaults, Requirement, Run, Stage, StageTransition } from './types.ts'
 
 /** The primary path, with rework branching back into audit. */
 export const primaryMilestones = ['analysis', 'design', 'development', 'audit', 'acceptance', 'done'] as const
-
-/** Destination after confirming a stage. */
-export const advanceMilestones: Readonly<Record<ActiveStage, Stage>> = {
-  analysis: 'design', design: 'development', development: 'audit', rework: 'audit', audit: 'acceptance', acceptance: 'done',
-}
-
-/** Destination when returning an unblocked stage for changes. */
-export const returnMilestones: Readonly<Partial<Record<ActiveStage, Stage>>> = { audit: 'rework', acceptance: 'rework' }
 
 /** Runtime milestones that support board and scheduled automation. */
 export const automaticMilestones = [...primaryMilestones, 'rework'] as const

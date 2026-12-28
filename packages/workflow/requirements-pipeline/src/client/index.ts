@@ -84,7 +84,7 @@ function register(ctx: Context): void {
       previewCreation: api.previewCreation, importRequirements: api.importRequirements,
       createMilestone: api.createMilestone, setRepositories: api.setRepositories,
       createWithAnalysis: api.createWithAnalysis, previewAnalysis: api.previewAnalysis, removeRequirement: api.removeRequirement,
-      setDefaults: api.setDefaults, setConcurrency: api.setConcurrency, setWorkflowDiagram: api.setWorkflowDiagram,
+      setDefaults: api.setDefaults, setConcurrency: api.setConcurrency,
       addSchedule: api.addSchedule, removeSchedule: api.removeSchedule,
       setStageAutomatic: api.setStageAutomatic,
       setPriority: api.setPriority, setAutoExcluded: api.setAutoExcluded,

@@ -4454,12 +4454,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['An already consumed one-time rule or a removed rule is reported as missing.'],
       },
       {
-        signature: '@Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void>',
-        description: 'Save the Settings diagram and apply node automation policy to dispatch. Routes are used by simulation.',
-        parameters: [{ name: 'diagram', description: 'Milestones, layout, simulation routes, and optional automation settings.' }],
-        returns: 'Resolves after the revision is committed. An invalid diagram is refused without a write.',
-      },
-      {
         signature: '@Remote async setPriority(id: RequirementId, priority: Priority): Promise<void>',
         description: 'Change a requirement\'s place in the automatic queue without interrupting active runs.',
         parameters: [{ name: 'id', description: 'An unfinished requirement.' }, { name: 'priority', description: 'Relative priority to use at the next reservation.' }],
@@ -4603,7 +4597,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, criteria: Criterion[], ): Promise<void>',
         description: 'Confirm the saved drafts, close the conversation, and advance once.',
-        parameters: [{ name: 'sessionId', description: 'Current discussion to finalize.' }, { name: 'expected', description: 'Exact drafts included in the owner\'s confirmation.' }, { name: 'returnReason', description: 'Acceptance rework reason, or null to advance normally.' }, { name: 'criteria', description: 'Exact ordered criteria reviewed by the owner.' }],
+        parameters: [{ name: 'sessionId', description: 'Current discussion to finalize.' }, { name: 'expected', description: 'Exact drafts included in the owner\'s confirmation.' }, { name: 'returnReason', description: 'Reason to follow the node\'s return route, or null to advance normally.' }, { name: 'criteria', description: 'Exact ordered criteria reviewed by the owner.' }],
       },
       {
         signature: '@Remote async invoke( id: RequirementId, trigger: Trigger, input: string, retryOf: RunId | null, visit?: number, ): Promise<void>',
@@ -12097,7 +12091,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PipelineState',
-    declaration: 'export interface PipelineState {\n    version: 1 | 2;\n    revision: number;\n    events?: PipelineEvent[] | undefined;\n    statistics?: PipelineStatistics | undefined;\n    workflows?: WorkflowTemplate[] | undefined;\n    defaultWorkflow?: WorkflowReference | undefined;\n    migration?: {\n        at: number;\n        backup: string;\n    } | undefined;\n    paused?: boolean | undefined;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    roleProfiles?: RoleProfile[] | undefined;\n    workflowDiagram?: WorkflowDiagram;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
+    declaration: 'export interface PipelineState {\n    version: 1 | 2 | 3;\n    revision: number;\n    events?: PipelineEvent[] | undefined;\n    statistics?: PipelineStatistics | undefined;\n    workflows?: WorkflowTemplate[] | undefined;\n    defaultWorkflow?: WorkflowReference | undefined;\n    migration?: {\n        at: number;\n        backup: string;\n    } | undefined;\n    paused?: boolean | undefined;\n    stageAutomation?: AutomaticMilestone[];\n    drainedStages?: AutomaticMilestone[];\n    schedules?: PipelineScheduleRule[];\n    defaults?: PipelineDefaults;\n    concurrency?: PipelineConcurrency;\n    roleProfiles?: RoleProfile[] | undefined;\n    requirements: Requirement[];\n    repositories: Repository[];\n    runs: Run[];\n    closedSessions?: string[];\n    roles: Record<ActiveStage, Role>;\n    templates: Template[];\n}',
   },
   {
     name: 'PipelineStatistics',
@@ -15404,18 +15398,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkflowDefinition {\n    purpose: \'code\' | \'research\';\n    nodes: WorkflowNode[];\n    routes: WorkflowRoute[];\n}',
   },
   {
-    name: 'WorkflowDiagram',
-    declaration: 'export interface WorkflowDiagram {\n    nodes: WorkflowDiagramNode[];\n    start: string;\n    end: string;\n    routes: WorkflowDiagramRoute[];\n}',
-  },
-  {
-    name: 'WorkflowDiagramNode',
-    declaration: 'export interface WorkflowDiagramNode {\n    id: string;\n    name: string;\n    roleStages: ActiveStage[];\n    x: number;\n    y: number;\n    documentName?: string | undefined;\n    automatic?: boolean | undefined;\n    approval?: \'manual\' | \'automatic\' | undefined;\n}',
-  },
-  {
-    name: 'WorkflowDiagramRoute',
-    declaration: 'export interface WorkflowDiagramRoute {\n    source: string;\n    target: string;\n    outcome: \'pass\' | \'return\';\n}',
-  },
-  {
     name: 'WorkflowDocument',
     declaration: 'export interface WorkflowDocument {\n    nodeId: string;\n    name: string;\n    fileName: string;\n}',
   },
@@ -15433,7 +15415,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowIssue',
-    declaration: 'export interface WorkflowIssue {\n    reason: \'identity\' | \'endpoints\' | \'binding\' | \'workspace\' | \'document\' | \'routing\' | \'cycle\' | \'unreachable\' | \'pair\' | \'delivery\' | \'rework\';\n    nodeId: string;\n}',
+    declaration: 'export interface WorkflowIssue {\n    reason: \'position\' | \'identity\' | \'endpoints\' | \'binding\' | \'workspace\' | \'document\' | \'routing\' | \'cycle\' | \'unreachable\' | \'pair\' | \'delivery\' | \'rework\';\n    nodeId: string;\n}',
   },
   {
     name: 'WorkflowMigration',
@@ -15441,7 +15423,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowNode',
-    declaration: 'export interface WorkflowNode {\n    id: string;\n    name: string;\n    kind: \'start\' | \'end\' | \'agent\' | \'discussion\' | \'human\' | \'condition\' | \'split\' | \'join\';\n    stage?: ActiveStage | undefined;\n    role?: string | undefined;\n    model?: PipelineModel | undefined;\n    deniedTools?: string[] | undefined;\n    workspace?: \'none\' | \'primary\' | \'all\' | \'related\' | undefined;\n    relatedIndex?: number | undefined;\n    automatic?: boolean | undefined;\n    approval?: \'manual\' | \'automatic\' | undefined;\n    autoRework?: boolean | undefined;\n    reworkLimit?: number | undefined;\n    evidence?: EvidenceKind[] | undefined;\n    documents?: string[] | undefined;\n    condition?: RouteCondition | undefined;\n    pair?: string | undefined;\n}',
+    declaration: 'export interface WorkflowNode {\n    id: string;\n    name: string;\n    kind: \'start\' | \'end\' | \'agent\' | \'discussion\' | \'human\' | \'condition\' | \'split\' | \'join\';\n    stage?: ActiveStage | undefined;\n    role?: string | undefined;\n    model?: PipelineModel | undefined;\n    deniedTools?: string[] | undefined;\n    workspace?: \'none\' | \'primary\' | \'all\' | \'related\' | undefined;\n    relatedIndex?: number | undefined;\n    automatic?: boolean | undefined;\n    approval?: \'manual\' | \'automatic\' | undefined;\n    autoRework?: boolean | undefined;\n    reworkLimit?: number | undefined;\n    evidence?: EvidenceKind[] | undefined;\n    documents?: (string | WorkflowDocument)[] | undefined;\n    completionRole?: ActiveStage | undefined;\n    position?: {\n        x: number;\n        y: number;\n    } | undefined;\n    condition?: RouteCondition | undefined;\n    pair?: string | undefined;\n}',
   },
   {
     name: 'WorkflowReference',

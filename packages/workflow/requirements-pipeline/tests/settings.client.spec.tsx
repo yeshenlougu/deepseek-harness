@@ -14,7 +14,7 @@ const defaultAnalysis = () => screen.getByRole<HTMLButtonElement>('switch', { na
 const designMode = (name: string) => within(screen.getByRole('radiogroup', { name: en.settingsDefaultDesign }))
   .getByRole<HTMLInputElement>('radio', { name })
 const succeeded = async (): Promise<RemoteResult<void>> => ({ ok: true, value: undefined })
-const commands = () => ({ setDefaults: vi.fn(succeeded), setConcurrency: vi.fn(succeeded), setWorkflowDiagram: vi.fn(succeeded) })
+const commands = () => ({ setDefaults: vi.fn(succeeded), setConcurrency: vi.fn(succeeded) })
 
 const step = (direction: 'settingsIncreaseLimit' | 'settingsDecreaseLimit', role: string) => button(translate(direction, { role }))
 
@@ -24,7 +24,7 @@ describe('pipeline settings', () => {
   it('saves defaults independently while leaving a pending concurrency edit', async () => {
     const pending = Promise.withResolvers<RemoteResult<void>>()
     const actions = { ...commands(), setDefaults: vi.fn(() => pending.promise) }
-    const props = { t: translate, commands: actions, readOnly: false, active: true }
+    const props = { t: translate, commands: actions, readOnly: false }
     const { rerender } = render(<Settings {...props} state={{}} />)
     fireEvent.click(button(en.settingsBalanced))
     expect(quota(en.settingsAnalystLimit).value).toBe('3')
@@ -50,7 +50,7 @@ describe('pipeline settings', () => {
 
   it('steps individual limits, honors the limits and worktree restrictions, and applies presets to the draft', () => {
     const actions = commands()
-    render(<Settings t={translate} commands={actions} state={{}} active readOnly={false} />)
+    render(<Settings t={translate} commands={actions} state={{}} readOnly={false} />)
     const worktrees = screen.getByRole<HTMLButtonElement>('switch', { name: en.settingsWorktrees })
     expect(worktrees.disabled).toBe(true)
     expect(worktrees.getAttribute('aria-checked')).toBe('false')
@@ -92,7 +92,7 @@ describe('pipeline settings', () => {
     const actions = { ...commands(), setConcurrency: vi.fn(async (): Promise<RemoteResult<void>> => ({
       ok: false, error: new RemoteError('requirementsPipeline/refused', 'Invalid limits', { reason: 'invalid' }),
     })) }
-    const props = { t: translate, commands: actions, state: {}, active: true }
+    const props = { t: translate, commands: actions, state: {} }
     const { rerender } = render(<Settings {...props} readOnly={false} />)
     fireEvent.change(quota(en.settingsGlobalLimit), { target: { value: '7' } })
     expect(screen.getByText(en.settingsQuotaExceeded)).toBeTruthy()
@@ -113,15 +113,12 @@ describe('pipeline settings', () => {
     expect(designMode(en.settingsAutomaticDesign).disabled).toBe(true)
   })
 
-  it('expands within Settings and retains drafts when the forms reappear', () => {
-    render(<Settings t={translate} commands={commands()} state={{}} active readOnly={false} />)
+  it('keeps the defaults and concurrency forms independent of workflow editing', () => {
+    render(<Settings t={translate} commands={commands()} state={{}} readOnly={false} />)
     fireEvent.click(defaultAnalysis())
     fireEvent.click(button(en.settingsBalanced))
-    fireEvent.click(button(en.workflowExpand))
-    expect(screen.queryByRole('heading', { name: en.settingsTitle })).toBeNull()
-    expect(screen.queryByRole('form', { name: en.settingsDefaults })).toBeNull()
-    expect(screen.queryByRole('form', { name: en.settingsConcurrency })).toBeNull()
-    fireEvent.click(button(en.workflowCollapse))
+    expect(screen.queryByRole('button', { name: en.flowPublish })).toBeNull()
+    expect(screen.queryByRole('heading', { name: en.flowNodes })).toBeNull()
     expect(defaultAnalysis().getAttribute('aria-checked')).toBe('false')
     expect(quota(en.settingsAnalystLimit).value).toBe('3')
   })

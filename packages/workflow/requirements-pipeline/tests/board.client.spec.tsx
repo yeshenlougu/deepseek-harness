@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, expect, it, vi } from 'vitest'
+import { beginWorkflow, starterWorkflows, standardWorkflow } from '../src/graph.ts'
+import { initialState } from './profile.client.ts'
 import { Board } from '../src/client/board.tsx'
 import { en } from '../src/client/locale.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -22,13 +24,9 @@ const t: T = (key, params = {}) => en[key].replace(/\{(\w+)\}/gu, (token, name: 
 
 const unexpected = async (): Promise<never> => { throw new Error('Unexpected pipeline command') }
 
-function initialState(): PipelineState {
-  const run = { run: { template: 'technical-analysis', version: 1 } }
-  const discussion = { chat: { template: 'design-chat', version: 1 }, finalize: { template: 'design-finalize', version: 1 } }
-  return { version: 1, revision: 0, requirements: [], repositories: [], runs: [], templates: [],
-    roles: { analysis: { calls: run }, design: { calls: discussion }, development: { calls: run }, rework: { calls: run },
-      audit: { calls: run }, acceptance: { calls: discussion } },
-  }
+function visit(stage: string, number = 1) {
+  return beginWorkflow(starterWorkflows()[0]!.versions[0]!.definition, { template: standardWorkflow, version: 1 },
+    { priority: 'normal', repository: false, related: false, criteria: false }, stage, number - 1)
 }
 
 function fixture(overrides: Partial<Commands> = {}): Commands {
@@ -41,7 +39,6 @@ function fixture(overrides: Partial<Commands> = {}): Commands {
     migrateWorkflow: unexpected, simulateWorkflow: unexpected, decideHuman: unexpected,
     pauseAutomation: unexpected, startRegistered: unexpected, previewCreation: unexpected, importRequirements: unexpected,
     block: unexpected, review: unexpected, setDefaults: unexpected, setConcurrency: unexpected,
-    setWorkflowDiagram: unexpected,
     saveTemplate: unexpected, bindRole: unexpected, invoke: unexpected, setStageAutomatic: unexpected,
     addSchedule: unexpected, removeSchedule: unexpected, removeRequirement: unexpected,
     previewRollback: unexpected, prepareRollbackGit: unexpected, rollbackStage: unexpected,
@@ -106,7 +103,7 @@ it('previews single and linked checkouts and keeps the directory draft when hidd
   expect(dialog.getByLabelText(en.title)).toHaveProperty('value', 'Deploy preview')
   expect(dialog.getByLabelText(en.description)).toHaveProperty('value', 'Retain the draft.')
   expect(dialog.getByLabelText(en.boardWorkspaceDirectory)).toHaveProperty('value', 'preview')
-  expect(createWithAnalysis).toHaveBeenCalledWith({ title: 'Deploy preview', description: 'Retain the draft.', repo: repoA,
+  expect(createWithAnalysis).toHaveBeenCalledWith({ workflow: state.defaultWorkflow, title: 'Deploy preview', description: 'Retain the draft.', repo: repoA,
     relatedRepos: [repoB, repoC], priority: 'normal', tasks: [], directoryName: 'preview',
   })
 })
@@ -127,7 +124,7 @@ it('uses profile settings for new requirements and cancels previews when analysi
   fireEvent.change(dialog.getByLabelText(en.title), { target: { value: 'Skip analysis' } })
   fireEvent.click(dialog.getByRole('button', { name: en.createSubmit }))
   expect(await view.findByRole('dialog', { name: en.details })).toBeTruthy()
-  expect(createWithAnalysis).toHaveBeenCalledWith({ title: 'Skip analysis', description: '', repo: null, relatedRepos: [],
+  expect(createWithAnalysis).toHaveBeenCalledWith({ workflow: state.defaultWorkflow, title: 'Skip analysis', description: '', repo: null, relatedRepos: [],
     priority: 'normal', tasks: [],
   })
 })
@@ -145,7 +142,7 @@ it('reports persisted analysis status and retries the failed attempt without ope
   const commands = fixture({ invoke, openSession })
   const board = (analysis: InitialAnalysis, runs: Run[] = []) => <Board
     state={{ ...state, runs, requirements: [{ id: itemId, title: 'Review retries', repo: null, analysis, description: '', tasks: [],
-      stage: 'analysis', visit: 1, block: '', feedback: '', automaticMilestones: [] }] }} t={t} commands={commands} readOnly={false} />
+      stage: 'analysis', workflow: visit('analysis'), visit: 1, block: '', feedback: '', automaticMilestones: [] }] }} t={t} commands={commands} readOnly={false} />
   const view = render(board({ workspace, status: 'queued' }))
   fireEvent.click(view.getByRole('button', { name: 'Review retries' }))
   const dialog = within(view.getByRole('dialog', { name: 'Review retries' }))
@@ -179,7 +176,7 @@ it('reports persisted analysis status and retries the failed attempt without ope
 it('allows cancellation, retains details after refusal, and closes after the deletion reply', async () => {
   const title = 'Retain details while deleting'
   const state: PipelineState = { ...initialState(), requirements: [{ id: itemId, title, repo: null,
-    description: 'Original requirement description', tasks: [], stage: 'done', visit: 1, block: '', feedback: '', automaticMilestones: [] }] }
+    description: 'Original requirement description', tasks: [], stage: 'done', workflow: visit('done'), visit: 1, block: '', feedback: '', automaticMilestones: [] }] }
   const pending = Promise.withResolvers<Awaited<ReturnType<Commands['removeRequirement']>>>()
   const removeRequirement = vi.fn<Commands['removeRequirement']>().mockResolvedValueOnce(refusal('running'))
     .mockImplementationOnce(() => pending.promise)
@@ -232,7 +229,7 @@ it('disables deletion while the requirement is preparing or running, including a
   const board = (status: InitialAnalysis['status'], runs: Run[] = [], readOnly = false) => <Board
     state={{ ...state, runs, requirements: [{ id: itemId, title, repo: null, description: '', tasks: [],
       analysis: { workspace: { ...previewDefault.value, repositories: [] }, status },
-      stage: 'analysis', visit: 1, block: '', feedback: '', automaticMilestones: [] }] }} t={t} commands={commands} readOnly={readOnly} />
+      stage: 'analysis', workflow: visit('analysis'), visit: 1, block: '', feedback: '', automaticMilestones: [] }] }} t={t} commands={commands} readOnly={readOnly} />
   const view = render(board('preparing'))
   fireEvent.click(view.getByRole('button', { name: title }))
   const detail = within(view.getByRole('dialog', { name: title }))
@@ -412,7 +409,7 @@ it('shows a drained stage as inactive while its running invocation finishes', as
 it('starts a design session only from the card before repository and criteria setup', async () => {
   const state = initialState()
   state.requirements = [{ id: itemId, title: 'Discuss checkout design', description: 'Compare options', repo: null,
-    tasks: [], stage: 'design', visit: 1, block: '', feedback: '', automaticMilestones: [] }]
+    tasks: [], stage: 'design', workflow: visit('design'), visit: 1, block: '', feedback: '', automaticMilestones: [] }]
   const openDesignDiscussion = vi.fn<Commands['openDesignDiscussion']>()
     .mockResolvedValue({ ok: true, value: 'session-design' as SessionId })
   const openSession = vi.fn<Commands['openSession']>().mockResolvedValue(undefined)
@@ -431,7 +428,7 @@ it('starts a design session only from the card before repository and criteria se
 it('edits and previews archived Markdown without discarding the draft on tab changes', async () => {
   const state = initialState()
   const item = { id: itemId, title: 'Review pipeline documents', repo: null, description: 'Original request', tasks: [],
-    stage: 'design', visit: 2, block: '', feedback: '', automaticMilestones: [] } as const
+    stage: 'design', workflow: visit('design', 2), visit: 2, block: '', feedback: '', automaticMilestones: [] } as const
   state.requirements = [{ ...item, tasks: [], automaticMilestones: [] }]
   const analysis: Run = {
     id: 'analysis-doc' as RunId, sessionId: 'session-analysis', item: itemId, repo: null, stage: 'analysis',
@@ -471,7 +468,7 @@ it('edits and previews archived Markdown without discarding the draft on tab cha
   fireEvent.change(input, { target: { value: markdown } })
   fireEvent.click(original)
   fireEvent.click(investigation)
-  expect((panel.getByRole('textbox', { name: en.boardDocumentSource }) as HTMLTextAreaElement).value).toBe(markdown)
+  expect(panel.getByRole<HTMLTextAreaElement>('textbox', { name: en.boardDocumentSource }).value).toBe(markdown)
   fireEvent.click(panel.getByRole('button', { name: en.boardPreviewDocument }))
   expect(panel.getByRole('heading', { name: 'Revised analysis' })).toBeTruthy()
   await act(async () => { fireEvent.click(panel.getByRole('button', { name: en.boardSaveDocument })) })

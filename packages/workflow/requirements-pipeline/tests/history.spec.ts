@@ -11,7 +11,7 @@ function historyFixture(count: number): PipelineState {
     tasks: [], block: '', feedback: '', automaticMilestones: [] })
   for (let index = 0; index < count; index++) {
     state.runs.push({
-      id: randomUUID() as RunId, item, repo: null, sessionId: 'session-' + index, template: 'technical-analysis',
+      id: randomUUID() as RunId, item, repo: null, sessionId: `session-${index}`, template: 'technical-analysis',
       version: 1, visit: 1, stage: 'analysis', trigger: 'run', started: index, ended: index + 10, retryOf: null,
       input: 'An instruction', outcome: 'completed', result: 'Full result'.repeat(500), status: 'success',
       stageResult: { verdict: 'pass', summary: 'Summary', criteria: [], tests: [{ command: 'check', exitCode: 0, output: 'ok'.repeat(600) }] },

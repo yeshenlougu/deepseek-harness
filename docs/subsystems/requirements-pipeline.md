@@ -8,7 +8,11 @@ The [requirements pipeline plugin](../../packages/workflow/requirements-pipeline
 
 `PipelineState` contains the profile's requirements, registered checkouts, invocation history, role bindings, and templates at one revision. `RequirementId`, `RepositoryId`, and `RunId` identify a requirement, a registered checkout, and an invocation respectively. `RepositoryStatus` describes the current checkout, its working tree changes, and divergence from its locally known upstream.
 
-## Milestones and triggers
+## Workflows and milestones
+
+A `WorkflowTemplate` owns one optional draft and its published versions. Each `WorkflowDefinition` contains nodes and routes. The canvas reads the same definition that `simulateWorkflow` previews and `saveWorkflow` validates for publication. A node's optional `position` affects only its layout. Node documents can carry explicit archive identifiers and labels for outputs shared by several stages. The optional `completionRole` belongs to the end node and runs without opening a new stage.
+
+A requirement pins a `WorkflowReference`. Its active visits determine its board lanes, role calls, documents, automatic starts and approvals. The board switch, pause, drain and individual exclusions still control reservations. Changing the default selects a version for future requirements. Explicit migration maps an idle visit and pauses the requirement.
 
 `ActiveStage` identifies the stages that define roles. `AutomaticMilestone` includes every runtime stage, including completed requirements. A `Trigger` selects the role's run, chat, or finalize operation. Each `Binding` pins that operation to a specific template version.
 
@@ -258,12 +262,6 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async removeSchedule(id: string): Promise<void>
 
-/** Save the Settings diagram and apply node automation policy to dispatch. Routes are used by simulation.
- * @param diagram - Milestones, layout, simulation routes, and optional automation settings.
- * @returns Resolves after the revision is committed. An invalid diagram is refused without a write.
- */
-@Remote async setWorkflowDiagram(diagram: WorkflowDiagram): Promise<void>
-
 /** Change a requirement's place in the automatic queue without interrupting active runs.
  * @param id - An unfinished requirement.
  * @param priority - Relative priority to use at the next reservation.
@@ -450,7 +448,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 /** Confirm the saved drafts, close the conversation, and advance once.
  * @param sessionId - Current discussion to finalize.
  * @param expected - Exact drafts included in the owner's confirmation.
- * @param returnReason - Acceptance rework reason, or null to advance normally.
+ * @param returnReason - Reason to follow the node's return route, or null to advance normally.
  * @param criteria - Exact ordered criteria reviewed by the owner.
  */
 @Remote async finalizeDiscussion( sessionId: SessionId, expected: { nodeId: string; markdown: string }[], returnReason: string | null, criteria: Criterion[], ): Promise<void>

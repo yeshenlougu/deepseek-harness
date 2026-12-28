@@ -14,15 +14,15 @@ import { canEditRepositories, defaultPipelineDefaults, rollbackDestination } fro
 import type {
   AnalysisWorkspacePreview, AutomaticMilestone, CreateWithAnalysisRequest, CreationPreview, CreationRow,
   Criterion, InitialAnalysis, PipelineState,
-  Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowDiagram, WorkflowReference,
+  Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowReference,
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
-import { allowsAutomaticInitialAnalysis, allowsStageAutomation, configurableStage, milestoneRole } from '../workflow-diagram.ts'
+import { automaticEnabled, configurableStage, executionRole, standardDelivery } from '../workflow-policy.ts'
 import { BoardSchedule } from './board-schedule.tsx'
 import { Activity, FullHistory } from './activity.tsx'
 import { ChangeRequestLink } from './delivery.tsx'
 import { DocumentEditor } from './document-editor.tsx'
-import { nodeFor, standardWorkflow } from '../graph.ts'
+import { nodeFor } from '../graph.ts'
 import { WorkflowPicker } from './workflows.tsx'
 import { WorkflowProgress } from './workflow-progress.tsx'
 import { ReviewDialog } from './review-dialog.tsx'
@@ -85,13 +85,13 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
     || ((item.stage === 'analysis' || item.stage === 'design') && item.relatedRepos?.some(repo => busyRepositories.has(repo))))
   const node = nodeFor(state, item)
   const human = node?.kind === 'human'
-  const roleStage = milestoneRole(state.workflowDiagram, item.stage)
+  const roleStage = executionRole(node)
   const role = roleStage === undefined ? undefined : state.roles[roleStage]
   const analysis = item.stage === 'analysis' ? item.analysis : undefined
   const analysisOwnsStage = analysis !== undefined && (analysisPending(analysis) || latest?.initialAnalysis === true)
   const manualInitial = (item.stage === 'analysis' && item.manualResume === true && analysis === undefined)
-    || (analysis?.status === 'queued' && analysis.retryOf === undefined && !allowsAutomaticInitialAnalysis(state, item))
-  const regularRun = !analysisOwnsStage && !human && (node?.kind !== 'end' || item.workflow?.template === standardWorkflow) && role !== undefined
+    || (analysis?.status === 'queued' && analysis.retryOf === undefined && !automaticEnabled(state, item))
+  const regularRun = !analysisOwnsStage && !human && role !== undefined
     && (node?.workspace === 'none' || (item.repo !== null && item.tasks.length > 0))
   const canRun = !active && !existingDiscussion && !occupied && !item.block && (manualInitial || regularRun)
   const terminal = role?.calls.finalize ? 'finalize' : 'run'
@@ -100,7 +100,7 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   const terminalFirst = (item.stage === 'design' && item.flow?.design === 'automatic') || item.stage === 'done'
   const orderedTriggers = terminalFirst ? ['finalize', 'run', 'chat'] as const : triggers
   const choices = role === undefined ? [] : orderedTriggers
-    .filter(trigger => role.calls[trigger] !== undefined && (!discussionStage(item.stage) || trigger !== 'chat'))
+    .filter(trigger => role.calls[trigger] !== undefined && trigger !== 'chat')
   const discussion = !human && discussionStage(item.stage) && (role?.calls.chat !== undefined || existingDiscussion)
     ? { existing: existingDiscussion, disabled: !existingDiscussion && (!!item.block || active || occupied || canConfirm) } : undefined
   const condition = { latest, canRun, canConfirm, choices, discussion }
@@ -129,9 +129,7 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   if (item.repo === null) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'repositoryRequired' }
   if (!item.tasks.length) return { ...condition, statusKey: 'notReady', tone: 'neutral', hint: 'needsCriterion' }
   if (occupied) return { ...condition, statusKey: 'repositoryBusy', tone: 'warning', hint: 'waitRepository' }
-  const automatic = !latest && !item.manualResume && (node?.automatic ?? allowsStageAutomation(state.workflowDiagram, item.stage))
-    && stageAutomatic(state, item.stage) && (item.stage !== 'audit' || item.flow?.audit !== false)
-  if (automatic && !item.autoExcluded) return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'autoRunHint' }
+  if (!latest && automaticEnabled(state, item)) return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'autoRunHint' }
   if (role.calls.finalize) return { ...condition, statusKey: 'ready', tone: 'neutral', hint: latest ? 'finalizeHint' : 'discussionHint' }
   return { ...condition, statusKey: 'ready', tone: 'neutral', hint: 'runHint' }
 }
@@ -285,7 +283,7 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
   const [workflow, setWorkflow] = useState<WorkflowReference>()
   const selected = workflow ?? state.defaultWorkflow
   const requiresRelated = selected?.template === 'multi-repo' && selected.version === 1 && !selection.related.length
-  const standard = !selected || (selected.template === standardWorkflow && selected.version === 1)
+  const standard = standardDelivery(selected)
   const flow = { ...defaults ?? defaultPipelineDefaults, analysis: standard && (defaults ?? defaultPipelineDefaults).analysis }
   const [directoryName, setDirectoryName] = useState('')
   const workspace = useAnalysisWorkspace(commands, selection, flow.analysis && !readOnly, directoryName)
@@ -533,7 +531,7 @@ function TransitionHistory({ item, runs, t }: { item: Requirement; runs: readonl
 
 function RequirementDetail({
   state, item, progress, runs, repositories, repositoryPaths, commands, t, readOnly, onClose,
-  diagram, remove, onDeleted, initialDocument,
+  remove, onDeleted, initialDocument,
 }: {
   state: PipelineState
   item: Requirement
@@ -545,7 +543,6 @@ function RequirementDetail({
   t: T
   readOnly: boolean
   onClose: () => void
-  diagram: WorkflowDiagram | undefined
   initialDocument?: string | undefined
   remove: () => ReturnType<Commands['removeRequirement']>
   onDeleted: () => void
@@ -567,7 +564,7 @@ function RequirementDetail({
   const close = () => { if (!confirmingDelete) onClose() }
   const documentId = useId()
   const [selectedDocument, setSelectedDocument] = useState(initialDocument ?? '')
-  const documents = useMemo(() => archivedDocuments(item, runs, diagram), [item, runs, diagram])
+  const documents = useMemo(() => archivedDocuments(item, runs), [item, runs])
   const original = { value: '', id: `${documentId}-original`, panelId: `${documentId}-original-panel`, label: t('boardOriginalRequirement') }
   const documentTabs = documents.map(document => ({
     value: document.nodeId, id: `${documentId}-node-${document.nodeId}`, panelId: `${documentId}-panel-${document.nodeId}`,
@@ -691,11 +688,10 @@ function StageAutomaticSwitch({ stage, enabled, allowed, commands, readOnly, t }
   </div>
 }
 
-function RequirementCard({ item, progress, runs, diagram, commands, readOnly, multi, selected, t, onOpen, onToggle, date }: {
+function RequirementCard({ item, progress, runs, commands, readOnly, multi, selected, t, onOpen, onToggle, date }: {
   item: Requirement
   progress: Progress
   runs: readonly Run[]
-  diagram: WorkflowDiagram | undefined
   commands: Commands
   readOnly: boolean
   multi: boolean
@@ -716,7 +712,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
   const retry = failedRun(progress.latest)
   const canAttempt = progress.canRun || (retry?.initialAnalysis && !analysisPending(item.analysis))
   const lastRun = runs.at(-1)
-  const analysisArchive = menu === undefined ? undefined : archivedDocuments(item, runs, diagram).find(document => document.stage === 'analysis')
+  const analysisArchive = menu === undefined ? undefined : archivedDocuments(item, runs).find(document => document.stage === 'analysis')
   const history = runs.filter(run => run.stage === item.stage && closedSession(run)).reverse()
   const currentHistory = history.filter(run => run.visit === item.visit)
   const earlierHistory = history.filter(run => run.visit < item.visit)
@@ -846,7 +842,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
     {showHistory && <Modal open title={t('pipelineHistory')} closeLabel={t('close')} onClose={() => { setShowHistory(false) }}>
       {failure && <p className={css.notice} role="alert">{failure}</p>}
       <details><summary>{t('activityRun')}</summary>
-        {showHistory && <FullHistory id={item.id} t={t} commands={commands} revision={item.visit} />}
+        <FullHistory id={item.id} t={t} commands={commands} revision={item.visit} />
       </details>
       {currentHistory.length ? historyRows(currentHistory) : <p>{t('noRuns')}</p>}
       {earlierHistory.length > 0 && <details><summary>{t('pipelineHistoryEarlier')}</summary>{historyRows(earlierHistory)}</details>}
@@ -1222,7 +1218,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
           {listed.length ? <ul className={boardCss.stack}>{listed.map((item) => {
             const runs = runsByRequirement.get(item.id) ?? []
             return <RequirementCard key={item.id} item={item} progress={describeProgress(item, state, runs, busyRepositories)}
-              runs={runs} diagram={state.workflowDiagram} commands={commands} readOnly={readOnly || busy} multi={multi}
+              runs={runs} commands={commands} readOnly={readOnly || busy} multi={multi}
               selected={selected.has(item.id)} t={t} date={date}
               onOpen={(trigger, document) => { openDetail(item.id, trigger, document) }} onToggle={() => {
                 if (busy) return
@@ -1240,7 +1236,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
         </section>
       })}
     </section>
-    {selection ? <RequirementDetail state={state} key={selection.id} item={selection} runs={selectedRuns} diagram={state.workflowDiagram}
+    {selection ? <RequirementDetail state={state} key={selection.id} item={selection} runs={selectedRuns}
       initialDocument={detail?.document} repositories={state.repositories} repositoryPaths={repositories}
       progress={describeProgress(selection, state, selectedRuns, busyRepositories)}
       commands={commands} t={t} readOnly={readOnly || !liveSelection}

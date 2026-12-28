@@ -161,7 +161,7 @@
 .role-node { grid-template-rows: auto auto 1fr auto; align-items: start; }
 .catalog-edit { justify-self: end; padding-inline: 10px; white-space: nowrap; }
 
-.catalog-dialog :is(input:not([type='checkbox']), textarea) { width: 100%; }
+.catalog-dialog input[name='id'], .catalog-dialog textarea[name='prompt'] { width: 100%; }
 .catalog-dialog input[readonly] { color: var(--muted); }
 .catalog-dialog [aria-invalid='true'] { border-color: var(--red); }
 .catalog-dialog .role-error:empty { position: absolute; }

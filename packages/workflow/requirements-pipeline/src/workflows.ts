@@ -1,15 +1,13 @@
 /** Version publication, migration and execution cursors owned by a single pipeline profile. */
 import { randomUUID } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-storage'
-import { beginWorkflow, nodeFor, publishedWorkflow, routeInputs, standardWorkflow, starterWorkflows, validateGraph, workNode } from './graph.ts'
+import { beginWorkflow, nodeFor, publishedWorkflow, routeInputs, validateGraph, workNode } from './graph.ts'
+import { workflowEntry } from './workflow-policy.ts'
 import { definitionSchema, workflowReferenceSchema } from './graph-storage.ts'
-import { activeStagePath } from './milestones.ts'
 import { openDiscussion, holdsCheckout } from './discussions.ts'
 import { requireCondition } from './errors.ts'
 import type {
-  NodeInstance, PipelineState, Requirement, WorkflowEdit, WorkflowId, WorkflowInstance, WorkflowMigration, WorkflowReference,
-  WorkflowTemplate, ReviewId, Stage, WorkflowDefinition,
+  PipelineState, Requirement, WorkflowEdit, WorkflowId, WorkflowInstance, WorkflowMigration, WorkflowReference,
+  WorkflowTemplate, Stage, WorkflowDefinition,
 } from './types.ts'
 
 /** Persist a draft or publish an immutable graph under optimistic concurrency.
@@ -102,8 +100,7 @@ export function pinWorkflow(state: PipelineState, item: Requirement, selected?: 
   if (reference.template === 'multi-repo' && reference.version === 1) {
     requireCondition(item.repo && item.relatedRepos?.length, 'repositoryRequired', 'Choose a primary repository and a related checkout.')
   }
-  const skip = reference.template === standardWorkflow && reference.version === 1 && item.flow?.analysis === false
-  item.workflow = beginWorkflow(graph, reference, routeInputs(item), skip ? 'design' : undefined)
+  item.workflow = beginWorkflow(graph, reference, routeInputs(item), workflowEntry(reference, item.flow))
   selectActive(state, item, item.workflow)
   item.transitions = item.workflow.nodes.map(node => ({ visit: node.visit, stage: atVisit(state, item, node.visit).stage, actor: 'owner' }))
 }
@@ -144,60 +141,6 @@ export function migrateRequirement(state: PipelineState, request: WorkflowMigrat
   item.manualResume = true
   item.transitions ??= []
   item.transitions.push({ stage: item.stage, visit: item.visit, actor: 'owner', reason: request.reason.trim() })
-}
-
-/** Back up untouched v1 data before upgrading the original storage unit. Existing work awaits owner action.
- * @param ctx - Profile storage owner.
- * @param raw - Original JSON value prior to schema normalization.
- * @param state - Decoded profile, mutated only after a durable backup.
- * @returns Whether the original unit requires an atomic versioned write.
- */
-export async function migrateProfile(ctx: Context, raw: unknown, state: PipelineState): Promise<boolean> {
-  if (state.version === 2) return false
-  const backend = ctx.storage.backend.get('json')
-  requireCondition(backend.kv, 'storage', 'The profile backup requires JSON storage.')
-  const backup = 'requirements_pipeline_v1_backup'
-  const unit = await backend.kv.open({ name: backup, version: 1, tables: [], hasGlobal: true })
-  try {
-    const existing = (await unit.loadAll()).global
-    if (existing === null) await unit.setGlobal(raw)
-    else requireCondition(JSON.stringify(existing) === JSON.stringify(raw), 'storage', 'A different pipeline backup already exists.')
-  } finally { await unit.close() }
-  state.workflows = starterWorkflows()
-  state.defaultWorkflow = { template: standardWorkflow, version: 1 }
-  state.version = 2
-  state.migration = { at: Date.now(), backup }
-  for (const item of state.requirements) {
-    const nodes: NodeInstance[] = []
-    const path = activeStagePath(item)
-    const before = path[0]?.visit ?? item.visit
-    const earlier = item.transitions?.some(value => value.rollback) ? [] : state.runs.filter(run =>
-      run.item === item.id && run.visit < before && run.status === 'success')
-    const history = [...new Map([...earlier, ...path].map(value => [value.visit, value])).values()].sort((a, b) => a.visit - b.visit)
-    for (const entry of history) {
-      if (entry.visit >= item.visit) continue
-      const previous = nodes.at(-1)
-      nodes.push({ visit: entry.visit, nodeId: entry.stage, status: 'historical', parents: previous ? [previous.visit] : [], path: [] })
-    }
-    const previous = nodes.at(-1)
-    nodes.push({ visit: item.visit, nodeId: item.stage, status: 'active', parents: previous ? [previous.visit] : [], path: [] })
-    item.workflow = { ...state.defaultWorkflow, lastVisit: item.visit, nodes, groups: [], reworks: [] }
-    item.manualResume = true
-    if (item.analysis) delete item.analysis.retryOf
-    for (const run of state.runs.filter(run => run.item === item.id)) {
-      run.nodeId = run.stage
-      if (run.status !== 'success' || run.trigger === 'chat' || run.reviewId) continue
-      run.stageResult = { verdict: 'unverified', summary: '', criteria: [], tests: [] }
-      if (run.visit === item.visit && item.stage !== 'done') {
-        run.approval = 'pending'
-        run.reviewId = randomUUID() as ReviewId
-        run.criteria = structuredClone(item.tasks)
-        if (!run.archiveTargets?.length && run.documents?.length) run.archiveTargets = run.documents
-        if (!run.documents?.length && run.archiveTargets) run.documents = run.archiveTargets
-      }
-    }
-  }
-  return true
 }
 
 /** Return the actual input visits of a workflow step, including the inputs of a completed join.

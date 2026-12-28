@@ -8,10 +8,9 @@ import '@xyflow/react/dist/style.css';
 import './workflow.css';
 import { destination, hostDiagram, initialWorkflow, outcomes, setDestination, validateWorkflow } from './workflow.js';
 
-import { advanceMilestones, automaticMilestones, returnMilestones } from '../src/milestones.ts';
+import { automaticMilestones } from '../src/milestones.ts';
 import { starterRolePrompts } from '../src/starter-role-prompts.ts';
-import { defaultWorkflowDocumentName, documentsForStage } from '../src/workflow-documents.ts';
-import { allowsStageAutomation, milestoneRole, nodeAutomationEnabled } from '../src/workflow-diagram.ts';
+import { allowsStageAutomation, nodeAutomationEnabled, defaultWorkflowDocumentName, documentsForStage, initialWorkflowDiagram } from '../src/workflow-diagram.ts';
 
 const idPattern = /^[a-z][a-z0-9-]{0,79}$/;
 const port = { pass: 'pass', return: 'return' };
@@ -292,8 +291,8 @@ function Workflow({ stageNames, roles, onSave }) {
     }}>
     <header className="flow-toolbar">
       <div className="flow-title">
-        <h2 id="flow-title">里程碑流程</h2>
-        <p>连线用于试运行，节点绑定和文件名用于阶段文档。</p>
+        <h2 id="flow-title">离线画布示例</h2>
+        <p>此原型仅模拟旧版配置。编辑和发布实际流程，请打开插件中的「工作流」。</p>
         {editing ? <><p className="flow-desktop-hint">拖动节点排布，从输出端口连到目标节点。</p><p className="flow-mobile-hint">滑动画布，或在下方定位节点。</p></> : !expanded && <p>{nodes.length} 个节点 · {edges.length} 条连线</p>}
       </div>
       <div className="flow-toolbar-actions">
@@ -450,12 +449,14 @@ function Workflow({ stageNames, roles, onSave }) {
   </section>;
 }
 
+const starterRoutes = initialWorkflowDiagram().routes;
+const destinations = outcome => Object.fromEntries(starterRoutes.filter(edge => edge.outcome === outcome).map(edge => [edge.source, edge.target]));
 let savedDiagram;
 window.pipelinePreview = {
-  advanceMilestones, automaticMilestones, returnMilestones, starterRolePrompts,
+  advanceMilestones: destinations('pass'), automaticMilestones, returnMilestones: destinations('return'), starterRolePrompts,
   documentsFor: stage => documentsForStage(savedDiagram, stage),
   allowsAutomation: stage => allowsStageAutomation(savedDiagram, stage),
-  milestoneRole: stage => milestoneRole(savedDiagram, stage),
+  milestoneRole: stage => stage === 'done' ? savedDiagram?.nodes.find(node => node.id === stage)?.roleStages[0] : stage,
 };
 window.mountPipelineWorkflow = (stageNames, roleNodes) => {
   const mount = document.getElementById('workflow-root');

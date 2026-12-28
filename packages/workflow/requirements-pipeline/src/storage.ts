@@ -3,9 +3,10 @@ import { z } from 'zod'
 import { automaticMilestones, defaultAutomaticMilestones, isValidPipelineConcurrency } from './milestones.ts'
 import { deniedToolsSchema, modelSchema, instanceSchema, validWorkflowReferences, workflowReferenceSchema, workflowsSchema } from './graph-storage.ts'
 import { schedulesSchema } from './schedule.ts'
-import type { PipelineState, RepositoryId, RequirementId, ReviewId, RevisionId, RunId } from './types.ts'
+import type { PipelineState, RepositoryId, RequirementId, ReviewId, RevisionId, RunId, WorkflowDiagram } from './types.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
-import { isWorkflowDocumentName, validateWorkflowDiagram, workflowDiagramLimits } from './workflow-diagram.ts'
+import { validateWorkflowDiagram } from './workflow-diagram.ts'
+import { isWorkflowDocumentName, workflowLimits } from './workflow-files.ts'
 
 const requirementId = z.uuid().transform(id => id as RequirementId)
 const repositoryId = z.uuid().transform(id => id as RepositoryId)
@@ -42,7 +43,7 @@ export const roleSettingsSchema = roleProfileSchema.refine((value) => {
 })
 const role = z.object({ auto: z.boolean().optional(), calls: z.partialRecord(trigger, binding) })
 const enabledMilestones = z.array(z.enum(automaticMilestones))
-const nodeId = z.string().max(workflowDiagramLimits.maxIdLength).regex(/^[\w-]+$/u)
+const nodeId = z.string().max(workflowLimits.maxIdLength).regex(/^[\w-]+$/u)
 
 /** Flow preferences shared by the saved defaults and individual requirements. */
 export const defaultsSchema = z.object({ analysis: z.boolean(), design: z.enum(['interactive', 'automatic']), audit: z.boolean() })
@@ -51,19 +52,19 @@ export const concurrencySchema = z.object({
   global: z.int(), analysis: z.int(), design: z.int(), development: z.int(), rework: z.int(), audit: z.int(),
 }).refine(isValidPipelineConcurrency)
 
-/** Validated diagram inputs shared by the owner command and saved profile records. */
+/** Decode the settings diagram saved before storage version 3. */
 export const workflowDiagramSchema = z.object({
   nodes: z.array(z.object({
-    id: z.string().max(workflowDiagramLimits.maxIdLength), name: z.string().max(workflowDiagramLimits.maxNameLength),
+    id: z.string().max(workflowLimits.maxIdLength), name: z.string().max(workflowLimits.maxNameLength),
     roleStages: z.array(active).max(active.options.length), x: z.number(), y: z.number(),
-    documentName: z.string().max(workflowDiagramLimits.maxDocumentNameLength).optional(),
+    documentName: z.string().max(workflowLimits.maxDocumentNameLength).optional(),
     automatic: z.boolean().optional(), approval: z.enum(['manual', 'automatic']).optional(),
-  })).min(2).max(workflowDiagramLimits.maxNodes),
-  start: z.string().max(workflowDiagramLimits.maxIdLength), end: z.string().max(workflowDiagramLimits.maxIdLength),
+  })).min(2).max(workflowLimits.maxNodes),
+  start: z.string().max(workflowLimits.maxIdLength), end: z.string().max(workflowLimits.maxIdLength),
   routes: z.array(z.object({
-    source: z.string().max(workflowDiagramLimits.maxIdLength), target: z.string().max(workflowDiagramLimits.maxIdLength),
+    source: z.string().max(workflowLimits.maxIdLength), target: z.string().max(workflowLimits.maxIdLength),
     outcome: z.enum(['pass', 'return']),
-  })).max(workflowDiagramLimits.maxRoutes),
+  })).max(workflowLimits.maxRoutes),
 }).refine(diagram => validateWorkflowDiagram(diagram) === undefined, 'Invalid milestone or connection in the workflow diagram.')
   .transform(diagram => ({ ...diagram, nodes: diagram.nodes.map(node => ({ ...node, name: node.name.trim() })) }))
 
@@ -83,8 +84,8 @@ const analysis = z.object({
   && (entry.retryOf === undefined || (entry.status === 'queued' && entry.sessionId !== undefined)))
 
 const documentList = z.array(z.object({
-  nodeId, name: z.string().max(workflowDiagramLimits.maxNameLength), fileName: z.string().refine(isWorkflowDocumentName),
-})).max(workflowDiagramLimits.maxNodes)
+  nodeId, name: z.string().max(workflowLimits.maxNameLength), fileName: z.string().refine(isWorkflowDocumentName),
+})).max(workflowLimits.maxNodes)
 
 function savedAnalysis(initial: z.infer<typeof analysis>) {
   return {
@@ -98,9 +99,12 @@ function savedAnalysis(initial: z.infer<typeof analysis>) {
   }
 }
 
+/** Pre-migration storage fields never exposed through the profile API. */
+export type StoredProfile = PipelineState & { workflowDiagram?: WorkflowDiagram }
+
 /** Versioned profile data, with legacy field normalization before migration. */
-export const stateSchema: z.ZodType<PipelineState> = z.object({
-  version: z.union([z.literal(1), z.literal(2)]), workflows: workflowsSchema.optional(),
+export const stateSchema: z.ZodType<StoredProfile> = z.object({
+  version: z.union([z.literal(1), z.literal(2), z.literal(3)]), workflows: workflowsSchema.optional(),
   defaultWorkflow: workflowReferenceSchema.optional(),
   events: z.array(z.object({
     revision: z.int().nonnegative(), at: z.number(), actor: z.enum(['owner', 'host', 'automatic']),
@@ -163,7 +167,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     discussionOpen: z.boolean().optional(),
     gitCheckpoints: z.array(z.object({ repo: repositoryId, commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u) })).optional(),
     drafts: z.array(z.object({ nodeId: z.string(), markdown: z.string().max(workflowDocumentLimit) })).optional(),
-    documentEdits: z.array(z.object({ nodeId, markdown: z.string().max(workflowDocumentLimit) })).max(workflowDiagramLimits.maxNodes)
+    documentEdits: z.array(z.object({ nodeId, markdown: z.string().max(workflowDocumentLimit) })).max(workflowLimits.maxNodes)
       .refine(edits => new Set(edits.map(edit => edit.nodeId)).size === edits.length).optional(),
   })),
   closedSessions: z.array(z.string()).optional(),
@@ -171,7 +175,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
   templates: z.array(z.object({ id: z.string(), versions: z.array(z.object({ version, prompt: z.string() })) })),
 }).transform(({
   requirements, runs, roles, closedSessions, stageAutomation, drainedStages, schedules, defaults, concurrency, workflowDiagram, ...state
-}): PipelineState => {
+}): StoredProfile => {
   const inherited = defaultAutomaticMilestones.filter(stage => roles[stage].auto === true)
   return {
     ...state,
@@ -220,4 +224,5 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
       rework: { calls: roles.rework.calls },
     },
   }
-}).refine(validWorkflowReferences, 'Invalid published workflow or execution cursor.')
+}).refine(state => state.version !== 3 || !state.workflowDiagram, 'Unexpected milestone diagram in a versioned profile.')
+  .refine(validWorkflowReferences, 'Invalid published workflow or execution cursor.')

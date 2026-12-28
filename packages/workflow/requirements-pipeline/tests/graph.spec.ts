@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
-import { beginWorkflow, routeDecision, simulateWorkflow, starterWorkflows, validateGraph } from '../src/graph.ts'
+import { beginWorkflow, previewDecision, routeDecision, simulateWorkflow, starterWorkflows, validateGraph } from '../src/graph.ts'
 import { archivedDocuments } from '../src/workflow-documents.ts'
 import { stateSchema } from '../src/storage.ts'
 import { definitionSchema } from '../src/graph-storage.ts'
@@ -75,6 +75,83 @@ function sampleItem(): Requirement {
     tasks: [{ title: 'Build', criteria: 'Compiles' }], stage: 'analysis', visit: 1, automaticMilestones: [], block: '', feedback: '' }
 }
 
+it('uses the published canvas routes for pass and return while preserving older requirements', () => {
+  const state = initialState()
+  const original = sampleItem()
+  const next = { ...sampleItem(), repo: original.repo }
+  state.repositories = [{ id: original.repo!, path: '/fixture' }]
+  state.requirements.push(original, next)
+  pinWorkflow(state, original)
+  const standard = state.workflows![0]!
+  const definition = graph('standard')
+  definition.nodes = definition.nodes.filter(node => node.id !== 'development')
+  definition.routes = definition.routes.filter(route => route.source !== 'development')
+  definition.routes.find(route => route.source === 'design')!.target = 'audit'
+  definition.routes.find(route => route.source === 'audit' && route.port === 'return')!.target = 'design'
+  const design = definition.nodes.find(node => node.id === 'design')!
+  design.position = { x: 120, y: -50 }
+  design.documents = ['architecture.md']
+  const edit = { name: standard.name, template: standard.id, revision: standard.revision, definition, publish: false }
+  saveWorkflow(state, edit)
+  expect(standard.versions).toHaveLength(1)
+  expect(standard.draft).toEqual(definition)
+  saveWorkflow(state, { ...edit, revision: standard.revision, publish: true })
+  state.defaultWorkflow = { template: standard.id, version: 2 }
+  pinWorkflow(state, next)
+  for (const item of [original, next]) {
+    for (const trigger of ['run', 'finalize'] as const) {
+      const run = reserve(state, item, trigger, '', null).run
+      run.status = 'success'
+      openReview(run)
+      if (trigger === 'finalize') {
+        const fileName = item === original ? 'design.md' : 'architecture.md'
+        expect(run.archiveTargets?.[0]?.fileName).toBe(fileName)
+      }
+      decide(state, item, decisionFor(run, 'waive', 'Reviewed the example'), 'owner')
+    }
+  }
+  expect(original.stage).toBe('development')
+  expect(next.stage).toBe('audit')
+  expect(previewDecision(definition, next, 'return').map(node => node.id)).toEqual(['design'])
+  expect(previewDecision(definition, next, 'pass').map(node => node.id)).toEqual(['acceptance'])
+  expect(next.workflow?.lastVisit).toBe(3)
+  const audit = reserve(state, next, 'run', '', null).run
+  audit.status = 'success'
+  openReview(audit)
+  decide(state, next, decisionFor(audit, 'return', 'Revise design'), 'owner')
+  const preview = simulateWorkflow(definition, { ...input, fail: ['audit'] })
+  expect(next.workflow?.nodes.map(node => node.nodeId)).toEqual(preview.steps.slice(0, 4))
+  expect(next.stage).toBe('design')
+  expect(stateSchema.parse(state)).toEqual(state)
+})
+
+it('rejects invalid positions, output collisions and completion settings on executable nodes', () => {
+  const definition = graph('research')
+  const task = definition.nodes[1]!
+  task.position = { x: Number.POSITIVE_INFINITY, y: 0 }
+  expect(validateGraph(definition)?.reason).toBe('position')
+  expect(definitionSchema.safeParse(definition).success).toBe(false)
+  delete task.position
+  task.completionRole = 'design'
+  expect(validateGraph(definition)?.reason).toBe('binding')
+  delete task.completionRole
+  task.documents = [{ nodeId: 'duplicate', name: 'First', fileName: 'first.md' },
+    { nodeId: 'duplicate', name: 'Second', fileName: 'second.md' }]
+  expect(validateGraph(definition)?.reason).toBe('document')
+  task.documents = [{ nodeId: 'legacy', name: 'Notes', fileName: '../outside.md' }]
+  expect(validateGraph(definition)?.reason).toBe('document')
+  task.documents = ['result.md', 'RESULT.md']
+  expect(validateGraph(definition)?.reason).toBe('document')
+  task.documents = ['analysis.md']
+  const end = definition.nodes.at(-1)!
+  end.automatic = true
+  expect(validateGraph(definition)?.reason).toBe('binding')
+  end.completionRole = 'acceptance'
+  expect(validateGraph(definition)?.reason).toBe('document')
+  end.documents = ['completion.md']
+  expect(validateGraph(definition)).toBeUndefined()
+})
+
 it('executes a conditional node and stops at a human decision with no fabricated Agent run', () => {
   const state = initialState()
   const definition = graph('research')
@@ -86,6 +163,7 @@ it('executes a conditional node and stops at a human decision with no fabricated
   state.requirements.push(item)
   pinWorkflow(state, item, { template: id, version: 1 })
   expect(item.stage).toBe('acceptance')
+  expect(previewDecision(definition, item, 'return').map(node => node.id)).toEqual(['analysis'])
   expect(() => reserve(state, item, 'chat', '', null)).toThrow('owner review')
   reviewHuman(state, item, true, 'Read the findings')
   expect(item.stage).toBe('done')
@@ -146,6 +224,9 @@ it('holds the complete checkout set and dispatches different workspaces independ
   for (const same of [true, false]) {
     const { state, item, primary, secondary } = parallelItem(same)
     const first = nextAutomatic(state)!
+    const published = graph('multi-repo')
+    expect(previewDecision(published, first, 'pass')).toEqual([])
+    expect(item.workflow?.groups[0]?.arrivals).toEqual([])
     const work = reserve(state, first, 'run', '', null).run
     expect(work.repo).toBe(primary)
     const second = atVisit(state, item, 3)
@@ -172,7 +253,7 @@ it('retains a successful sibling through restart, retry and a later rollback thr
   openReview(left)
   advance(state, item, true)
   expect(item.visit).toBe(3)
-  expect(archivedDocuments(item, state.runs, undefined, true).map(doc => doc.nodeId)).toEqual(['design'])
+  expect(archivedDocuments(item, state.runs, true).map(doc => doc.nodeId)).toEqual(['design'])
   right.status = 'failed'
   const resumed = stateSchema.parse(JSON.parse(JSON.stringify(state)))
   const restored = resumed.requirements[0]!
@@ -184,7 +265,7 @@ it('retains a successful sibling through restart, retry and a later rollback thr
   advance(resumed, restored, true)
   expect(restored.stage).toBe('audit')
   expect(predecessors(resumed, restored).map(node => node.visit)).toEqual([2, 3])
-  expect(archivedDocuments(restored, resumed.runs, undefined, true).map(doc => doc.nodeId)).toEqual(['design', 'development', 'related'])
+  expect(archivedDocuments(restored, resumed.runs, true).map(doc => doc.nodeId)).toEqual(['design', 'development', 'related'])
   const reopened = reopenVisit(resumed, restored, 3, 'Revise related repository')
   expect(restored.workflow?.groups[0]?.arrivals).toEqual([{ branch: 0, parents: [2] }])
   expect(nextAutomatic(resumed)).toBeUndefined()

@@ -1,13 +1,8 @@
-/** Starter layout, node automation policy, and graph validation shared by the editor and Host. */
-import { advanceMilestones, automaticMilestones, defaultAutomaticMilestones, primaryMilestones, returnMilestones } from './milestones.ts'
-import type { ActiveStage, PipelineState, Requirement, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDiagramRoute } from './types.ts'
-
-export type { WorkflowDiagram, WorkflowDiagramNode, WorkflowDiagramRoute } from './types.ts'
-
-/** Limits on saved diagrams and editable canvas values. */
-export const workflowDiagramLimits = {
-  maxNodes: 50, maxRoutes: 100, maxIdLength: 80, maxNameLength: 100, maxDocumentNameLength: 120, maxCoordinate: 100_000,
-} as const
+/** Decode pre-v3 milestone settings without executing their simulation routes. */
+import { starterWorkflows, standardWorkflow } from './graph.ts'
+import { automaticMilestones, defaultAutomaticMilestones, primaryMilestones } from './milestones.ts'
+import type { ActiveStage, Stage, WorkflowDiagram, WorkflowDiagramNode, WorkflowDiagramRoute, WorkflowDocument } from './types.ts'
+import { defaultNames, isWorkflowDocumentName, workflowLimits } from './workflow-files.ts'
 
 /** Validation failure and the milestone to focus when one can be identified. */
 export interface WorkflowDiagramIssue {
@@ -15,14 +10,30 @@ export interface WorkflowDiagramIssue {
   nodeId?: string
 }
 
-/** Check that a document can be downloaded with a portable Markdown filename.
- * @param name - Saved filename, including its extension.
- * @returns Whether the name is a single supported Markdown filename.
+/** Resolve the filename shown and used when no override is saved.
+ * @param node - Node identity and ordered role bindings.
+ * @returns The completion filename, the first role's filename, or a filename for an unbound node.
  */
-export function isWorkflowDocumentName(name: string): boolean {
-  return name.length <= workflowDiagramLimits.maxDocumentNameLength && name === name.trim()
-    && /^[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_. -]*\.md$/iu.test(name)
-    && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./iu.test(name)
+export function defaultWorkflowDocumentName(node: Pick<WorkflowDiagramNode, 'id' | 'roleStages'>): string {
+  if (node.id === 'done') return defaultNames.done
+  const stage = node.roleStages[0] ?? automaticMilestones.find(stage => stage === node.id)
+  return stage === undefined ? 'result.md' : defaultNames[stage]
+}
+
+/** Resolve document metadata for a stage using the old milestone bindings.
+ * @param diagram - Saved diagram, or undefined for the built-in nodes.
+ * @param stage - Stage whose terminal result is being archived, including a completion run.
+ * @returns Metadata for each bound node. The Done node archives its own completion run.
+ */
+export function documentsForStage(diagram: WorkflowDiagram | undefined, stage: Stage): WorkflowDocument[] {
+  const documents = diagram?.nodes.flatMap((node) => {
+    if (node.id === 'done') {
+      if (stage !== 'done' || !node.roleStages.length) return []
+    } else if (stage === 'done' || !node.roleStages.includes(stage)) return []
+    return [{ nodeId: node.id, name: node.name, fileName: node.documentName ?? defaultWorkflowDocumentName(node) }]
+  }) ?? []
+  if (documents.length || stage === 'done') return documents
+  return [{ nodeId: stage, name: '', fileName: defaultNames[stage] }]
 }
 
 /** Resolve the automation switch for one node.
@@ -46,29 +57,6 @@ export function allowsStageAutomation(diagram: WorkflowDiagram | undefined, stag
   return nodeAutomationEnabled({ id: stage })
 }
 
-/** Resolve the role used for a milestone invocation.
- * @param diagram - Saved diagram. A completed milestone needs a binding to run.
- * @param stage - Requirement stage.
- * @returns The stage role, or the first bound role for the completed milestone.
- */
-export function milestoneRole(diagram: WorkflowDiagram | undefined, stage: Stage): ActiveStage | undefined {
-  if (stage !== 'done') return stage
-  return diagram?.nodes.find(node => node.id === 'done')?.roleStages[0]
-}
-
-/** Check whether the dispatcher may start a first analysis without an explicit run or retry.
- * @param state - Saved node and drain settings.
- * @param item - Requirement with a prepared analysis plan.
- * @returns Whether the node, drain state, and requirement permit an automatic claim.
- */
-export function allowsAutomaticInitialAnalysis(
-  state: Pick<PipelineState, 'workflowDiagram' | 'drainedStages' | 'paused' | 'stageAutomation'>,
-  item: Pick<Requirement, 'autoExcluded' | 'manualResume' | 'registered'>,
-): boolean {
-  return !state.paused && !item.registered && state.stageAutomation?.includes('analysis') === true
-    && allowsStageAutomation(state.workflowDiagram, 'analysis') && !state.drainedStages?.includes('analysis') && !item.autoExcluded && !item.manualResume
-}
-
 /** Create an editable starter layout from the production milestones and routes.
  * @returns A fresh draft with blank names for the Client to localize before saving.
  */
@@ -79,17 +67,15 @@ export function initialWorkflowDiagram(): WorkflowDiagram {
     x: stage === 'rework' ? 705 : index * 203, y: stage === 'rework' ? 243 : 34,
   }))
   const routes: WorkflowDiagramRoute[] = []
-  for (const source of stages) {
-    if (source === 'done') continue
-    routes.push({ source, target: advanceMilestones[source], outcome: 'pass' })
-    const target = returnMilestones[source]
-    if (target !== undefined) routes.push({ source, target, outcome: 'return' })
+  const standard = starterWorkflows().find(workflow => workflow.id === standardWorkflow)
+  for (const { source, target, port } of standard?.versions[0]?.definition.routes ?? []) {
+    if (source !== 'start' && (port === 'pass' || port === 'return')) routes.push({ source, target, outcome: port })
   }
   return { nodes, start: 'analysis', end: 'done', routes }
 }
 
 function isCoordinate(value: number): boolean {
-  return Number.isFinite(value) && Math.abs(value) <= workflowDiagramLimits.maxCoordinate
+  return Number.isFinite(value) && Math.abs(value) <= workflowLimits.maxCoordinate
 }
 
 function passCycle(nodes: Set<string>, passes: Map<string, string>): string | undefined {
@@ -111,13 +97,13 @@ function passCycle(nodes: Set<string>, passes: Map<string, string>): string | un
  */
 export function validateWorkflowDiagram(diagram: WorkflowDiagram): WorkflowDiagramIssue | undefined {
   const { nodes, start, end, routes } = diagram
-  if (nodes.length < 2 || nodes.length > workflowDiagramLimits.maxNodes) return { reason: 'nodes' }
-  if (routes.length > workflowDiagramLimits.maxRoutes) return { reason: 'routes' }
+  if (nodes.length < 2 || nodes.length > workflowLimits.maxNodes) return { reason: 'nodes' }
+  if (routes.length > workflowLimits.maxRoutes) return { reason: 'routes' }
 
   const ids = new Set<string>()
   for (const { id, name, roleStages, x, y, documentName } of nodes) {
-    if (id.length > workflowDiagramLimits.maxIdLength || !/^[\w-]+$/u.test(id) || ids.has(id)) return { reason: 'nodeId', nodeId: id }
-    if (name.length > workflowDiagramLimits.maxNameLength || !name.trim()) return { reason: 'nodeName', nodeId: id }
+    if (id.length > workflowLimits.maxIdLength || !/^[\w-]+$/u.test(id) || ids.has(id)) return { reason: 'nodeId', nodeId: id }
+    if (name.length > workflowLimits.maxNameLength || !name.trim()) return { reason: 'nodeName', nodeId: id }
     if (documentName !== undefined && !isWorkflowDocumentName(documentName)) return { reason: 'documentName', nodeId: id }
     if (new Set<ActiveStage>(roleStages).size !== roleStages.length) return { reason: 'roleStages', nodeId: id }
     if (!isCoordinate(x) || !isCoordinate(y)) return { reason: 'position', nodeId: id }
@@ -146,19 +132,4 @@ export function validateWorkflowDiagram(diagram: WorkflowDiagram): WorkflowDiagr
     const returned = returns.get(node)
     if (returned !== undefined) reachable.add(returned)
   }
-}
-
-/** Determine whether any enabled or currently pinned version uses automatic starts in this lane.
- * @param state - Board, templates and running requirements.
- * @param stage - Role lane controlled by a switch.
- * @returns Whether the switch can affect the current profile.
- */
-export function configurableStage(state: PipelineState, stage: Stage): boolean {
-  if (allowsStageAutomation(state.workflowDiagram, stage)) return true
-  return state.workflows?.some(template => template.versions.some((version) => {
-    if (template.id === 'standard' && version.version === 1) return false
-    if (template.disabled && !state.requirements.some(item =>
-      item.workflow?.template === template.id && item.workflow.version === version.version)) return false
-    return version.definition.nodes.some(node => node.stage === stage && node.automatic)
-  })) === true
 }

@@ -33,7 +33,7 @@
     --active-card: #334346;
   }
 }
-* { box-sizing: border-box; }
+.pipeline-preview, .pipeline-preview * { box-sizing: border-box; }
 body { margin: 0; min-width: 0; background: var(--bg); color: var(--ink); }
 [hidden] { display: none !important; }
 .analysis-workspace { min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); overflow-wrap: anywhere; }
@@ -61,7 +61,7 @@ button:disabled, button[aria-disabled='true'] { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 :where(input, select, textarea):focus-visible { border-color: var(--accent-ink); outline-offset: 1px; }
 input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
-:where(input, select, textarea) { min-width: 0; }
+:where(.pipeline-preview) :where(input, select, textarea) { min-width: 0; }
 .button.primary, button[aria-pressed='true']:not(.phase-pill):not(.link-button) { background: var(--accent); border-color: var(--accent); color: #fff; }
 .button.success { background: #11743c; border-color: #11743c; color: #fff; }
 .button.outline { color: var(--accent-ink); border-color: var(--accent-ink); background: var(--surface); }
