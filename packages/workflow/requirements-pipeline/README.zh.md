@@ -24,12 +24,10 @@ kind: package-bundle
 <a id="enable-the-plugin"></a>
 ## 启用插件
 
-将组合包安装到 DSH 0.2.3-alpha.4 的 Web profile。发布版和已构建的对应 master 检出都可以安装同一归档。
-
-使用插件命令安装本地归档。
+将本地归档安装到 DSH `0.4.0-rc.1` 的 Web profile。
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipeline-0.2.3-alpha.4.tgz
+dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipeline-0.4.0-rc.1.tgz
 ```
 
 启动或重启 Web profile，再从侧栏打开**需求管道**。角色调用使用该 profile 已配置的模型与 Agent 预设。

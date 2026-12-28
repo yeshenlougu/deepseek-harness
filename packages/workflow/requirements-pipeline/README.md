@@ -24,12 +24,10 @@ Requirements pipeline is an opt-in Web plugin for managing requirements, Git che
 <a id="enable-the-plugin"></a>
 ## Enable the plugin
 
-Install the bundle into the Web profile of DSH 0.2.3-alpha.4. The release and a built checkout of the matching master revision accept the same archive.
-
-Install the local archive with the plugin command.
+Install the local archive into the Web profile of DSH `0.4.0-rc.1`.
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipeline-0.2.3-alpha.4.tgz
+dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipeline-0.4.0-rc.1.tgz
 ```
 
 Start or restart the Web profile and open **Requirements pipeline** from the sidebar. Role invocation uses the model and agent preset configured in that profile.
