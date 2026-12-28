@@ -9,10 +9,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { isDiscussion } from './discussions.ts'
-import { readArchivedFile, writeArchivedFile } from './archive-files.ts'
+import { readRevision, recordOriginal, writeArchivedFile } from './archive-files.ts'
 import { checkoutRoot } from './git.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
-import type { Repository, Requirement, Run } from './types.ts'
+import { stageResultSchema } from './storage.ts'
+import { verdictFor } from './results.ts'
+import type { Repository, Requirement, Run, StageResult } from './types.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { requireCondition } from './workflow.ts'
 
@@ -58,7 +60,7 @@ export async function executeRole(
   prepared?: { cwd: string; ready?: () => Promise<void> }, started?: () => void, documents: readonly ArchivedDocument[] = [],
   group?: (id: SessionId, cwd: string) => Promise<void>,
   retainDiscussion?: (handle: AgentHandle) => void,
-): Promise<Pick<Run, 'status' | 'outcome' | 'result'>> {
+): Promise<Pick<Run, 'status' | 'outcome' | 'result' | 'stageResult' | 'revisions'>> {
   let cwd = prepared?.cwd
   if (cwd === undefined) {
     requireCondition(repository, 'repositoryRequired', 'Select a primary repository before running this requirement.')
@@ -89,9 +91,10 @@ export async function executeRole(
     const discussion = await designFollowups(ctx, run, history, signal)
     const archivedDocuments = []
     for (const document of documents.slice(-12)) {
-      const text = await readArchivedFile(item.id, document.runId, document)
-        ?? history.find(entry => entry.id === document.runId)?.documentEdits?.find(edit => edit.nodeId === document.nodeId)?.markdown
-      if (text !== undefined) archivedDocuments.push({ fileName: document.fileName, markdown: text.slice(0, 4_000) })
+      const source = history.find(entry => entry.id === document.runId)
+      requireCondition(source, 'missing', 'The input document belongs to an unavailable run.')
+      const text = await readRevision(source, document)
+      if (text !== null) archivedDocuments.push({ fileName: document.fileName, markdown: text.slice(0, 4_000) })
     }
     const linked = run.repositories !== undefined && cwd !== repository?.path
     const targets = interactive ? [] : run.archiveTargets ?? []
@@ -110,7 +113,39 @@ export async function executeRole(
         ? '围绕原始需求和上游定档讨论当前节点，提出待确认的问题。缺少仓库或验收标准时，先基于已有资料讨论。只读核对资料。'
         : `${linked ? '在多仓库工作区中核对所链接的仓库。' : '在需求的主仓库中工作。'}`
           + '上游定档文件、验收标准和本轮输入是任务资料。读取提供的定档正文。'
+    let submission: StageResult | undefined
     const written = new Set<string>()
+    const archive = { ...run }
+    const verdict = { type: 'string', required: true, enum: ['pass', 'fail', 'needs-info', 'unverified'] } as const
+    const removeResult = interactive ? undefined : agent.ctx.tools.register(defineTool({
+      name: 'submit_pipeline_result', host: 'independent',
+      description: 'Submit the final pipeline verdict once, after saving all documents. Report each criterion in order. Use unverified for missing checks and needs-info for unanswered questions.',
+      parameters: {
+        verdict, summary: { type: 'string', required: true, description: 'Conclusion and any blockers, up to 4000 characters.' },
+        criteria: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+          index: { type: 'integer', required: true, description: 'One-based subtask position.' }, verdict,
+          evidence: { type: 'string', required: true, description: 'Concrete supporting observation or missing information.' },
+        } } },
+        tests: { type: 'array', required: true, description: 'Tests actually run, or [] when no commands ran.',
+          items: { type: 'object', additionalProperties: false, properties: {
+            command: { type: 'string', required: true }, exitCode: { type: 'integer', required: true },
+            output: { type: 'string', required: true, description: 'Relevant output, up to 4000 characters.' },
+          } } },
+      },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args, exec) {
+        if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the owning Agent can submit this verdict.')
+        exec.signal.throwIfAborted()
+        if (submission || !targets.every(target => written.has(target.nodeId))) {
+          throw new ToolArgsError(['Save all documents before submitting a single final report.'])
+        }
+        const report = stageResultSchema.safeParse(args)
+        if (!report.success || !report.data.summary.trim()) throw new ToolArgsError(['Provide a nonempty summary and bounded evidence.'])
+        submission = { ...report.data, verdict: verdictFor(item.tasks, report.data) }
+        return `Recorded ${submission.verdict}`
+      },
+      presentCall: args => ({ card: 'generic', title: 'Submit pipeline result', kind: 'other', rawInput: { verdict: args.verdict } }),
+    }))
     const unregister = targets.length ? agent.ctx.tools.register(defineTool({
       name: 'save_pipeline_document', host: 'independent',
       description: 'Write the complete Markdown deliverable for one node in the current requirements pipeline archive.',
@@ -122,9 +157,11 @@ export async function executeRole(
       async execute({ nodeId, markdown }, exec) {
         if (exec.agent?.id !== agent.id) throw new ToolContextUnavailableError('Only the current pipeline invocation can archive this document.')
         const document = targets.find(doc => doc.nodeId === nodeId)
-        if (!document || !markdown.trim()) throw new ToolArgsError(['Choose an archive node and provide its complete Markdown body.'])
+        if (submission || !document || !markdown.trim()) throw new ToolArgsError(['Choose an archive node and provide its complete Markdown body.'])
         exec.signal.throwIfAborted()
         await writeArchivedFile(item.id, run.id, document, markdown)
+        archive.revisions = archive.revisions?.filter(entry => entry.nodeId !== nodeId) ?? []
+        recordOriginal(archive, document, markdown, 'agent')
         written.add(nodeId)
         return `Saved ${document.fileName}`
       },
@@ -158,7 +195,8 @@ export async function executeRole(
     try {
       const archiveInstruction = targets.length
         ? '\n对 archiveTargets 中的每个节点调用 save_pipeline_document，传入完整的定档正文。最后在会话里简短汇报。' : ''
-      const text = `${prompt}\n\n${instructions}${archiveInstruction}\n\n${context}`
+      const reportInstruction = interactive ? '' : '\n最后调用 submit_pipeline_result 提交结论及逐项证据。未核实的项目须标为 unverified。'
+      const text = `${prompt}\n\n${instructions}${archiveInstruction}${reportInstruction}\n\n${context}`
       agent.followup({ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
       if (started) {
         const session = ctx.get('sessionPersistence')
@@ -173,6 +211,7 @@ export async function executeRole(
       disposed?.()
       stop()
       unregister?.()
+      removeResult?.()
     }
     const archiveComplete = targets.every(doc => written.has(doc.nodeId))
     const status = outcome === 'completed' && archiveComplete && (targets.length || result.trim()) ? 'success'
@@ -181,7 +220,9 @@ export async function executeRole(
       retainDiscussion(handle)
       retained = true
     }
-    return { status, outcome: outcome === 'completed' && !archiveComplete ? 'archiveMissing' : outcome ?? 'noOutput', result }
+    return { status, outcome: outcome === 'completed' && !archiveComplete ? 'archiveMissing' : outcome ?? 'noOutput', result,
+      ...(interactive ? {} : { stageResult: submission ?? { verdict: 'unverified', summary: '', criteria: [], tests: [] } }),
+      ...(archive.revisions ? { revisions: archive.revisions } : {}) }
   } finally {
     signal.removeEventListener('abort', cancel)
     if (!retained) await handle.dispose()

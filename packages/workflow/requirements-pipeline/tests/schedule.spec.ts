@@ -22,7 +22,10 @@ const unitName = 'requirements_pipeline'
 const clock = Date.parse('2026-12-04T05:59:30Z')
 const daily: PipelineScheduleRequest = { stage: 'analysis', action: 'start', frequency: 'daily', time: '06:00', timeZone: 'UTC' }
 const once: PipelineScheduleRequest = { ...daily, frequency: 'once', date: '2026-12-04' }
-const success = { status: 'success', outcome: 'completed', result: 'Analysis complete' } as const
+const success: Awaited<ReturnType<typeof executeRole>> = {
+  status: 'success', outcome: 'completed', result: 'Analysis complete',
+  stageResult: { verdict: 'pass', summary: 'Completed', criteria: [{ index: 1, verdict: 'pass', evidence: 'Observed' }], tests: [] },
+}
 const cleanup: (() => Promise<unknown>)[] = []
 
 beforeEach(() => {
@@ -240,7 +243,7 @@ it('applies saved node policy when the board is enabled and dispatches again aft
   expect((await reopened.service.snapshot()).runs).toMatchObject([{ item: item.id, status: 'success' }])
 })
 
-it('runs design and acceptance finalization after opt-in and advances after archiving', async () => {
+it('starts design and acceptance after opt-in and holds both reports for manual review', async () => {
   const state = initialState()
   const design = addRequirement(state, { stage: 'design' })
   const acceptance = addRequirement(state, { stage: 'acceptance' })
@@ -258,7 +261,8 @@ it('runs design and acceptance finalization after opt-in and advances after arch
     { item: design.id, stage: 'design', trigger: 'finalize', status: 'success' },
     { item: acceptance.id, stage: 'acceptance', trigger: 'finalize', status: 'success' },
   ])
-  expect(finished.requirements.map(item => item.stage)).toEqual(['development', 'done'])
+  expect(finished.requirements.map(item => item.stage)).toEqual(['design', 'acceptance'])
+  expect(finished.runs.map(run => run.approval)).toEqual(['pending', 'pending'])
 })
 
 it('runs a bound completion role once and retains the completed stage across restart', async () => {

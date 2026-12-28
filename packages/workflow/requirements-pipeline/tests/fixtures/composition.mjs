@@ -61,6 +61,18 @@ class FixtureAdapter extends LlmAdapter {
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return
     }
+    if (targets.length && archives === targets.length && !omitArchive) {
+      const name = 'submit_pipeline_result'
+      const id = 'verdict'
+      const verdict = prompt.startsWith('Report the audit findings.') ? 'fail' : 'pass'
+      const criteria = JSON.parse(prompt.slice(marker + 2)).subtasks.map((_, index) => ({ index: index + 1, verdict, evidence: 'Inspected the checkout.' }))
+      const args = JSON.stringify({ verdict, summary: verdict === 'fail' ? auditResult : 'Checked the result.', criteria, tests: [] })
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
     const text = prompt.startsWith('Report the audit findings.') ? auditResult : 'Role invocation completed.'
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'text-delta', index: 0, text }
@@ -235,7 +247,8 @@ try {
     assert.equal(await rpc('readDocument', document), expected)
     await rpc('saveDocument', { ...document, expected, markdown: '# Owner edited the analysis.' })
     assert.equal(await readFile(join(workspace, 'data/requirements-pipeline/documents', id, analysis.record.id, 'analysis', 'anliyze.md'), 'utf8'),
-      '# Owner edited the analysis.')
+      expected)
+    assert.equal(await rpc('readDocument', document), '# Owner edited the analysis.')
     const designSession = await rpc('openDesignDiscussion', { id })
     const discussion = await waitForRun('design', 2, id, 'success', null, 'chat')
     assert.equal(discussion.record.sessionId, designSession)
@@ -279,8 +292,14 @@ try {
     const audit = await waitForRun('audit', 4)
     assert.equal(audit.record.result, auditResult)
     assert.equal(stageOf(audit.state), 'audit')
-    assert.deepEqual(audit.record.documents, [])
-    await rpc('sendBack', { id, reason: 'Fix the audit finding.' })
+    assert.equal(audit.record.documents[0].fileName, 'audit.md')
+    assert.equal(audit.record.stageResult.verdict, 'fail')
+    const review = (record, action, reason = '') => rpc('review', { request: {
+      id: record.item, runId: record.id, visit: record.visit, reviewId: record.reviewId, action, reason,
+    } })
+    assert.match(await rpc('readSessionArchive', { sessionId: audit.record.sessionId, nodeId: 'audit' }), /Full analysis/u)
+    await assert.rejects(review(audit.record, 'approve'), { code: 'requirementsPipeline/refused', details: { reason: 'result' } })
+    await review(audit.record, 'return', 'Fix the audit finding.')
     const returned = await rpc('snapshot')
     assert.equal(stageOf(returned), 'rework')
     assert.deepEqual(returned.runs.find(run => run.id === audit.record.id).documents, [
@@ -289,8 +308,9 @@ try {
     await bindAuto('audit', 'audit')
     await bindAuto('rework', 'rework')
     assert.equal(stageOf((await waitForRun('rework', 5)).state), 'audit')
-    assert.equal(stageOf((await waitForRun('audit', 6)).state), 'audit')
-    await rpc('confirm', { id })
+    const secondAudit = await waitForRun('audit', 6)
+    assert.equal(stageOf(secondAudit.state), 'audit')
+    await review(secondAudit.record, 'approve')
     assert.equal(stageOf(await rpc('snapshot')), 'acceptance')
     const acceptance = await rpc('openDesignDiscussion', { id })
     await waitForRun('acceptance', 7)
@@ -304,12 +324,12 @@ try {
     assert.deepEqual(finished.requirements.find(item => item.id === id).transitions, [
       { stage: 'analysis', visit: 1, actor: 'owner' },
       { stage: 'design', visit: 2, actor: 'analysis' },
-      { stage: 'development', visit: 3, actor: 'design' },
+      { stage: 'development', visit: 3, actor: 'owner' },
       { stage: 'audit', visit: 4, actor: 'development' },
-      { stage: 'rework', visit: 5, actor: 'owner' },
+      { stage: 'rework', visit: 5, actor: 'owner', reason: 'Fix the audit finding.' },
       { stage: 'audit', visit: 6, actor: 'rework' },
       { stage: 'acceptance', visit: 7, actor: 'owner' },
-      { stage: 'done', visit: 8, actor: 'acceptance' },
+      { stage: 'done', visit: 8, actor: 'owner' },
     ])
 
     for (const { id: template, versions: [{ prompt }] } of factory.templates) {
@@ -358,7 +378,7 @@ try {
     const paused = await rpc('snapshot')
     assert.equal(paused.runs.at(-1).status, 'running')
     adapter.releaseHolder.resolve()
-    assert.equal((await waitForRun('analysis', 1, holder)).state.requirements.find(item => item.id === holder).stage, 'design')
+    assert.equal((await waitForRun('analysis', 1, holder)).state.requirements.find(item => item.id === holder).stage, 'analysis')
     const drained = (await waitForRun('analysis', 1, lowest)).state
     assert.equal(drained.requirements.some(item => item.id === queuedForRemoval), false)
     assert.equal(drained.runs.some(run => run.item === queuedForRemoval), false)
@@ -368,7 +388,8 @@ try {
     assert.equal(drained.requirements.find(item => item.id === raised).priority, 'urgent')
     await invoke(excluded, 'run')
     const manual = await waitForRun('analysis', 1, excluded)
-    assert.equal(manual.state.requirements.find(item => item.id === excluded).stage, 'design')
+    assert.equal(manual.state.requirements.find(item => item.id === excluded).stage, 'analysis')
+    await review(manual.record, 'approve')
     const advanced = await rpc('snapshot')
     assert.equal(advanced.requirements.find(item => item.id === excluded).stage, 'design')
     assert.equal(advanced.requirements.find(item => item.id === excluded).autoExcluded, true)
@@ -394,12 +415,13 @@ try {
     const retried = await waitForRun('analysis', 1, failedMilestone, 'success', failed.record.id)
     assert.equal(retried.state.requirements.find(item => item.id === failedMilestone).stage, 'design')
     assert.notEqual(retried.record.sessionId, failed.record.sessionId)
-    await assert.rejects(rpc('confirm', { id: failedMilestone }), {
-      code: 'requirementsPipeline/refused', details: { reason: 'result' },
+    await assert.rejects(review(retried.record, 'approve'), {
+      code: 'requirementsPipeline/refused', details: { reason: 'documentChanged' },
     })
     await invoke(failedMilestone, 'finalize')
     const finalized = await waitForRun('design', 2, failedMilestone)
-    assert.equal(finalized.state.requirements.find(item => item.id === failedMilestone).stage, 'development')
+    assert.equal(finalized.state.requirements.find(item => item.id === failedMilestone).stage, 'design')
+    await review(finalized.record, 'approve')
 
     await setAutomatic('analysis', false)
     const defaults = { analysis: false, design: 'automatic', audit: false }

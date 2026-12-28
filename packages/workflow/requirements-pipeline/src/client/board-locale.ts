@@ -1,5 +1,9 @@
 /** Chinese labels for the board and its requirement dialogs. */
 export const boardZh = {
+  reviewResult: '复核结果', reviewVerdict: '结论', reviewPass: '通过', reviewFail: '未通过', reviewInfo: '需要补充', reviewUnknown: '未核实',
+  reviewRequestInfo: '要求补充', reviewWaive: '记录豁免并推进', reviewException: '此结论无法直接通过。如要豁免，请先记录依据。',
+  reviewReason: '复核说明（退回、要求补充或豁免时必填）', reviewStale: '复核内容已变更，请关闭后重新打开。', reviewTests: '测试证据',
+  reviewReturns: '历次退回与补充要求', reviewMissing: '无法读取完整报告，请检查归档后重试。', reviewExitCode: '退出码 {code}',
   boardTools: '看板工具栏', boardViews: '看板视图', boardGrid: '看板', boardList: '列表', boardFailed: '失败任务',
   boardAuthor: '按作者筛选', boardAuthorUnavailable: '需求记录没有作者字段', boardHidden: '已隐藏', boardRefresh: '刷新',
   boardLimit: '每列显示条数', boardPerLane: '{count} 条/列', boardLimitAll: '全部条数', boardSort: '排序方式',
@@ -78,6 +82,11 @@ export const boardZh = {
 
 /** English labels for the same board controls and states as the Chinese dictionary. */
 export const boardEn: Record<keyof typeof boardZh, string> = {
+  reviewResult: 'Review result', reviewVerdict: 'Verdict', reviewPass: 'Passed', reviewFail: 'Failed', reviewInfo: 'Needs information', reviewUnknown: 'Unverified',
+  reviewRequestInfo: 'Request information', reviewWaive: 'Record exception and advance', reviewException: 'This result cannot be approved. Explain any exception before advancing.',
+  reviewReason: 'Review notes (required for returns, information requests and exceptions)', reviewStale: 'The review changed. Close it and reopen the latest result.',
+  reviewTests: 'Test evidence', reviewReturns: 'Previous returns and information requests', reviewMissing: 'Could not read the full report. Check the archive and try again.',
+  reviewExitCode: 'Exit code {code}',
   boardTools: 'Board toolbar', boardViews: 'Board views', boardGrid: 'Board', boardList: 'List', boardFailed: 'Failed tasks',
   boardAuthor: 'Filter by author', boardAuthorUnavailable: 'Requirement records do not include authors', boardHidden: 'Hidden', boardRefresh: 'Refresh',
   boardLimit: 'Requirements per lane', boardPerLane: '{count} per lane', boardLimitAll: 'Show all', boardSort: 'Sort order',

@@ -8,7 +8,7 @@ import { changeCheckout, checkoutRoot, scan, status } from '../src/git.ts'
 import { starterRolePrompts, upgradeStarterRolePrompts } from '../src/starter-role-prompts.ts'
 import { stateSchema } from '../src/storage.ts'
 import type { RepositoryId, Requirement, RequirementId } from '../src/types.ts'
-import { advance, initialState, reserve } from '../src/workflow.ts'
+import { advance, initialState, openReview, reserve } from '../src/workflow.ts'
 
 it('adds an updated factory prompt and keeps custom bindings and prior prompt versions', () => {
   const state = initialState()
@@ -48,14 +48,20 @@ it('requires a terminal role result, serializes a checkout, and pins retries acr
   expect(retried.prompt).toBe(first.prompt)
   expect(retried.run).toMatchObject({ version: 1, input: 'Original input', retryOf: first.run.id })
   expect(retried.run.sessionId).not.toBe(first.run.sessionId)
+  const report = { verdict: 'pass', summary: 'Observed', criteria: [{ index: 1, verdict: 'pass', evidence: 'Checked' }], tests: [] } as const
   retried.run.status = 'success'
+  retried.run.stageResult = { ...report, criteria: [...report.criteria], tests: [] }
+  openReview(retried.run)
   advance(state, item)
   const chat = reserve(state, item, 'chat', 'Compare options', null).run
   chat.status = 'success'
   expect(() => { advance(state, item) }).toThrow(/Complete the current stage/)
   expect(() => reserve(state, item, 'finalize', '', null)).toThrow('End or finalize the active discussion first.')
   chat.discussionOpen = false
-  reserve(state, item, 'finalize', '', null).run.status = 'success'
+  const final = reserve(state, item, 'finalize', '', null).run
+  final.status = 'success'
+  final.stageResult = retried.run.stageResult
+  openReview(final)
   advance(state, item)
   expect(item.stage).toBe('development')
   expect(stateSchema.parse(JSON.parse(JSON.stringify(state)))).toEqual(state)

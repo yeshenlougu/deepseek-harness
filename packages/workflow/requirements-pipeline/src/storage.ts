@@ -2,13 +2,28 @@
 import { z } from 'zod'
 import { automaticMilestones, defaultAutomaticMilestones, isValidPipelineConcurrency } from './milestones.ts'
 import { schedulesSchema } from './schedule.ts'
-import type { PipelineState, RepositoryId, RequirementId, RunId } from './types.ts'
+import type { PipelineState, RepositoryId, RequirementId, ReviewId, RevisionId, RunId } from './types.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
 import { isWorkflowDocumentName, validateWorkflowDiagram, workflowDiagramLimits } from './workflow-diagram.ts'
 
 const requirementId = z.uuid().transform(id => id as RequirementId)
 const repositoryId = z.uuid().transform(id => id as RepositoryId)
 const runId = z.uuid().transform(id => id as RunId)
+const reviewId = z.uuid().transform(id => id as ReviewId)
+const revisionId = z.uuid().transform(id => id as RevisionId)
+const verdict = z.enum(['pass', 'fail', 'needs-info', 'unverified'])
+const criterion = z.object({ title: z.string(), criteria: z.string() })
+/** Limits for reports from model tools, durable runs and owner review. */
+export const stageResultSchema = z.object({
+  verdict, summary: z.string().max(4_000),
+  criteria: z.array(z.object({ index: z.int().positive().max(50), verdict, evidence: z.string().max(4_000) })).max(50),
+  tests: z.array(z.object({ command: z.string().trim().min(1).max(2_000), exitCode: z.int(), output: z.string().max(4_000) })).max(50),
+})
+/** Exact run, visit and document set reviewed by the owner. */
+export const reviewSchema = z.object({
+  id: requirementId, runId, visit: z.int().positive(), reviewId,
+  action: z.enum(['approve', 'return', 'request-info', 'waive']), reason: z.string().trim().max(4_000),
+})
 const active = z.enum(['analysis', 'design', 'development', 'audit', 'acceptance', 'rework'])
 const stage = active.or(z.literal('done'))
 const trigger = z.enum(['run', 'chat', 'finalize'])
@@ -31,7 +46,7 @@ export const workflowDiagramSchema = z.object({
     id: z.string().max(workflowDiagramLimits.maxIdLength), name: z.string().max(workflowDiagramLimits.maxNameLength),
     roleStages: z.array(active).max(active.options.length), x: z.number(), y: z.number(),
     documentName: z.string().max(workflowDiagramLimits.maxDocumentNameLength).optional(),
-    automatic: z.boolean().optional(),
+    automatic: z.boolean().optional(), approval: z.enum(['manual', 'automatic']).optional(),
   })).min(2).max(workflowDiagramLimits.maxNodes),
   start: z.string().max(workflowDiagramLimits.maxIdLength), end: z.string().max(workflowDiagramLimits.maxIdLength),
   routes: z.array(z.object({
@@ -71,7 +86,7 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     id: requirementId, title: z.string(), description: z.string(), repo: repositoryId.nullable(),
     relatedRepos: z.array(repositoryId).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
     autoExcluded: z.boolean().optional(), flow: defaultsSchema.optional(), analysis: analysis.optional(),
-    tasks: z.array(z.object({ title: z.string(), criteria: z.string() })), stage,
+    tasks: z.array(criterion), stage,
     transitions: z.array(z.object({ stage, visit: version, actor: active.or(z.literal('owner')).optional(),
       rollback: z.literal(true).optional(), reason: z.string().max(4_000).optional() })).optional(),
     manualResume: z.literal(true).optional(),
@@ -86,6 +101,12 @@ export const stateSchema: z.ZodType<PipelineState> = z.object({
     repositories: z.array(repositoryId).optional(), initialAnalysis: z.literal(true).optional(),
     input: z.string(), started: z.number(), ended: z.number().nullable(),
     status: z.enum(['running', 'success', 'blocked', 'failed', 'interrupted']), outcome: z.string(), result: z.string(), retryOf: runId.nullable(),
+    criteria: z.array(criterion).optional(), stageResult: stageResultSchema.optional(), reviewId: reviewId.optional(),
+    approval: z.enum(['pending', 'approved', 'returned', 'invalidated']).optional(),
+    decisions: z.array(reviewSchema.extend({ actor: z.enum(['owner', 'automatic']), at: z.number(), revisions: z.array(revisionId) })).optional(),
+    revisions: z.array(z.object({
+      id: revisionId, nodeId, at: z.number(), author: z.enum(['owner', 'agent']), digest: z.string().regex(/^[a-f0-9]{64}$/u), original: z.boolean(),
+    })).optional(),
     documents: documentList.optional(), archiveTargets: documentList.optional(),
     discussionOpen: z.boolean().optional(),
     gitCheckpoints: z.array(z.object({ repo: repositoryId, commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u) })).optional(),

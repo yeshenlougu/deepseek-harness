@@ -21,6 +21,45 @@ export type RequirementId = Branded<'PipelineRequirementId'>
 export type RepositoryId = Branded<'PipelineRepositoryId'>
 /** Stable invocation identifier. */
 export type RunId = Branded<'PipelineRunId'>
+/** Review token changes whenever a supporting document or criterion changes. */
+export type ReviewId = Branded<'PipelineReviewId'>
+/** A specific version of an archived Markdown file. */
+export type RevisionId = Branded<'PipelineRevisionId'>
+/** Business conclusion, independent of the Agent turn's settlement. */
+export type Verdict = 'pass' | 'fail' | 'needs-info' | 'unverified'
+/** Evidence for a one-based position in the run's frozen criterion list. */
+export interface CriterionOutcome { index: number; verdict: Verdict; evidence: string }
+/** Normalized terminal report. Only explicit, complete passes can advance. */
+export interface StageResult {
+  verdict: Verdict
+  summary: string
+  criteria: CriterionOutcome[]
+  tests: { command: string; exitCode: number; output: string }[]
+}
+/** Review and optional exception bound to one result and its inputs. */
+export interface ReviewRequest {
+  id: RequirementId
+  visit: number
+  runId: RunId
+  reviewId: ReviewId
+  action: 'approve' | 'return' | 'request-info' | 'waive'
+  reason: string
+}
+/** Decision on the run and document versions displayed at review time. */
+export interface ApprovalDecision extends ReviewRequest {
+  actor: 'owner' | 'automatic'
+  at: number
+  revisions: RevisionId[]
+}
+/** The initial file stays at the run path. Owner revisions have their own immutable file. */
+export interface DocumentRevision {
+  id: RevisionId
+  nodeId: string
+  at: number
+  author: 'owner' | 'agent'
+  digest: string
+  original: boolean
+}
 /** Ordered workflow stages, including the rework loop. */
 export type Stage = 'analysis' | 'design' | 'development' | 'audit' | 'acceptance' | 'done' | 'rework'
 /** Stages with an executable role. */
@@ -151,6 +190,13 @@ export interface Run extends Binding {
   outcome: string
   result: string
   retryOf: RunId | null
+  /** Inputs and evidence associated with a terminal submission. */
+  criteria?: Criterion[] | undefined
+  stageResult?: StageResult | undefined
+  reviewId?: ReviewId | undefined
+  approval?: 'pending' | 'approved' | 'returned' | 'invalidated' | undefined
+  decisions?: ApprovalDecision[] | undefined
+  revisions?: DocumentRevision[] | undefined
   /** Repository commits captured before this invocation touched the workspaces. */
   gitCheckpoints?: GitCheckpoint[]
   /** Explicit lifetime of an interactive discussion. Legacy discussions are closed. */
@@ -174,6 +220,8 @@ export interface WorkflowDiagramNode {
   documentName?: string | undefined
   /** Automatic execution override. Omission uses the built-in default, or off for a custom node. */
   automatic?: boolean | undefined
+  /** Permission to advance independently of permission to start. */
+  approval?: 'manual' | 'automatic' | undefined
 }
 /** Fixed file name and display name for a node's archived invocation result. */
 export interface WorkflowDocument { nodeId: string; name: string; fileName: string }

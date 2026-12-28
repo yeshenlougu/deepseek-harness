@@ -1,12 +1,13 @@
 /** Stage order, transition rules, and starter role functions. */
 import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import { advanceMilestones, defaultPipelineConcurrency, defaultPipelineDefaults } from './milestones.ts'
+import { defaultApproval, matchingCriteria, verdictFor } from './results.ts'
+import { advanceMilestones, defaultPipelineConcurrency, defaultPipelineDefaults, returnMilestones } from './milestones.ts'
 import { starterRolePrompts } from './starter-role-prompts.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from './workflow-diagram.ts'
 import { discussionStage, openDiscussion } from './discussions.ts'
 import { documentsForStage } from './workflow-documents.ts'
-import type { ActiveStage, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, Run, RunId, Stage, Trigger } from './types.ts'
+import type { ActiveStage, ApprovalDecision, PipelineRefusalReason, PipelineState, Priority, RepositoryId, Requirement, RequirementId, ReviewId, ReviewRequest, Run, RunId, Stage, Trigger } from './types.ts'
 
 const priorityRank: Record<Priority, number> = { low: 0, normal: 1, high: 2, urgent: 3 }
 
@@ -183,19 +184,92 @@ export function automaticTrigger(state: PipelineState, stage: Stage): 'finalize'
   if (state.roles[role].calls.run) return 'run'
 }
 
+/** Publish terminal documents and issue a fresh token for the exact evidence under review.
+ * @param run - Successful invocation at settlement.
+ */
+export function openReview(run: Run): void {
+  run.documents = run.archiveTargets ?? []
+  run.reviewId = randomUUID() as ReviewId
+  run.approval = 'pending'
+  run.stageResult ??= { verdict: 'unverified', criteria: [], tests: [], summary: '' }
+}
+
+/** Check the automatic approval policy independently of the queue.
+ * @param state - Current board controls.
+ * @param item - Requirement to advance.
+ * @param run - Result to evaluate.
+ * @returns True only for a verified pass and an automatic approval policy.
+ */
+export function canAutoApprove(state: PipelineState, item: Requirement, run: Run): boolean {
+  const node = state.workflowDiagram?.nodes.find(node => node.id === item.stage)
+  const policy = node?.approval ?? defaultApproval(item.stage)
+  return policy === 'automatic' && !item.autoExcluded && !item.block && matchingCriteria(run, item.tasks)
+    && verdictFor(item.tasks, run.stageResult) === 'pass' && run.approval === 'pending'
+}
+
+/** Create a guarded decision from an exact review snapshot.
+ * @param run - Reviewed invocation.
+ * @param action - Requested disposition.
+ * @param reason - Owner explanation or automatic rework reason.
+ * @returns The immutable coordinates reviewed.
+ */
+export function decisionFor(run: Run, action: ReviewRequest['action'], reason = ''): ReviewRequest {
+  requireCondition(run.reviewId, 'result', 'Run the node to obtain a reviewable report.')
+  return { id: run.item, runId: run.id, visit: run.visit, reviewId: run.reviewId, action, reason }
+}
+
+/** Commit one decision against an exact invocation and visit.
+ * @param state - Current profile.
+ * @param item - Current requirement.
+ * @param request - Displayed report, action and reason.
+ * @param actor - Owner or automatic policy.
+ */
+export function decide(state: PipelineState, item: Requirement, request: ReviewRequest, actor: ApprovalDecision['actor']): void {
+  requireCondition(item.stage !== 'done' && !item.block, 'blocked', 'The requirement cannot advance.')
+  const run = state.runs.findLast(entry => entry.item === item.id && entry.visit === item.visit)
+  requireCondition(run && run.item === request.id && run.id === request.runId && run.visit === request.visit
+    && run.reviewId === request.reviewId && run.stage === item.stage && matchingCriteria(run, item.tasks)
+    && (run.approval === 'pending' || run.approval === 'invalidated'), 'documentChanged', 'Reopen the current review.')
+  requireCondition(run.status === 'success' && !openDiscussion(run), 'result', 'Complete the current stage invocation before confirming.')
+  requireCondition(actor === 'owner' || (request.action === 'approve' && canAutoApprove(state, item, run)),
+    'result', 'Automatic approval requires a verified pass.')
+  if (request.action === 'approve') {
+    requireCondition(verdictFor(item.tasks, run.stageResult) === 'pass' && run.approval === 'pending',
+      'result', 'A verified pass is required. Return the report or record an explicit exception.')
+  } else requireCondition(request.reason.trim(), 'invalid', 'Provide a reason for this decision.')
+  const revisions = (run.documents ?? []).flatMap((document) => {
+    const revision = run.revisions?.findLast(value => value.nodeId === document.nodeId)
+    return revision ? [revision.id] : []
+  })
+  run.decisions ??= []
+  run.decisions.push({ ...request, actor, at: Date.now(), revisions })
+  const returning = request.action === 'return' || request.action === 'request-info'
+  run.approval = returning ? 'returned' : 'approved'
+  const role = item.stage
+  let destination: Stage = advanceMilestones[role]
+  if (returning) {
+    item.feedback = request.reason
+    destination = request.action === 'return' ? returnMilestones[role] ?? role : role
+    if (destination === role) {
+      item.manualResume = true
+      if (role === 'analysis' && item.analysis) item.analysis = { workspace: item.analysis.workspace, status: 'queued' }
+    }
+  }
+  enterStage(item, destination, actor === 'owner' ? 'owner' : role)
+  const transition = item.transitions?.at(-1)
+  if (transition && request.reason) transition.reason = request.reason
+}
+
 /** Advance after a successful terminal trigger for the current visit.
  * @param state - Current transaction snapshot.
  * @param item - Requirement to advance.
  * @param automatic - Whether the role result advanced the requirement without owner confirmation.
  */
 export function advance(state: PipelineState, item: Requirement, automatic = false): void {
-  requireCondition(item.stage !== 'done' && !item.block, 'blocked', 'The requirement cannot advance.')
   const run = state.runs.findLast(run => run.item === item.id && run.visit === item.visit)
-  const terminal = automaticTrigger(state, item.stage)
-  requireCondition(terminal, 'invalid', 'Bind a role operation before confirming this milestone.')
-  requireCondition(run?.stage === item.stage && run.trigger === terminal && run.status === 'success', 'result', 'Complete the current stage invocation before confirming.')
-  run.documents = run.archiveTargets ?? documentsForStage(state.workflowDiagram, item.stage)
-  enterStage(item, advanceMilestones[item.stage], automatic ? item.stage : 'owner')
+  requireCondition(run?.stage === item.stage && run.trigger === automaticTrigger(state, item.stage)
+    && run.status === 'success', 'result', 'Complete the current stage invocation before confirming.')
+  decide(state, item, decisionFor(run, 'approve'), automatic ? 'automatic' : 'owner')
 }
 
 /** Record a transition in the same transaction as the requirement's stage and visit.
@@ -253,6 +327,7 @@ export function reserve(
   const run: Run = {
     id: randomUUID() as RunId, sessionId: `session-${randomUUID()}`, item: item.id, repo,
     ...(repositories.length > 1 ? { repositories } : {}), ...(queued ? { initialAnalysis: true } : {}),
+    criteria: structuredClone(item.tasks),
     stage: item.stage, visit: item.visit, trigger, input: earlier?.input ?? input, template: binding.template, version: binding.version,
     ...(discussion ? { discussionOpen: true } : {}),
     ...(discussion || trigger === automaticTrigger(state, item.stage)

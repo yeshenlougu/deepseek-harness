@@ -80,10 +80,10 @@ function register(ctx: Context): void {
       addSchedule: api.addSchedule, removeSchedule: api.removeSchedule,
       setStageAutomatic: api.setStageAutomatic,
       setPriority: api.setPriority, setAutoExcluded: api.setAutoExcluded,
-      addCriterion: api.addCriterion, block: api.block, confirm: api.confirm,
+      addCriterion: api.addCriterion, block: api.block, review: api.review,
       openDesignDiscussion: api.openDesignDiscussion, readDocument: api.readDocument, saveDocument: api.saveDocument,
       previewRollback: api.previewRollback, prepareRollbackGit: api.prepareRollbackGit, rollbackStage: api.rollbackStage,
-      sendBack: api.sendBack, saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
+      saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
       discover: api.discover, register: api.register, inspect: api.inspect, fetch: api.fetch, change: api.change,
       openSession: async (id: string) => {
         const sessionId = id as SessionId

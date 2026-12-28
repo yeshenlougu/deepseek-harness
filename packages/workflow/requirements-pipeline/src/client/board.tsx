@@ -19,6 +19,7 @@ import { archivedDocuments } from '../workflow-documents.ts'
 import { allowsAutomaticInitialAnalysis, allowsStageAutomation, milestoneRole } from '../workflow-diagram.ts'
 import { BoardSchedule } from './board-schedule.tsx'
 import { DocumentEditor } from './document-editor.tsx'
+import { ReviewDialog } from './review-dialog.tsx'
 import { RollbackDialog } from './rollback-dialog.tsx'
 import type { Key } from './locale.ts'
 import { field, openDesignSession, stages, submit, triggers, usePipelineAction } from './view.ts'
@@ -433,16 +434,15 @@ function AnalysisInfo({ analysis, t }: { analysis: InitialAnalysis; t: T }) {
   </section>
 }
 
-type CardOperation = 'block' | 'back' | 'reviewAuditResult' | Trigger
+type CardOperation = 'block' | Trigger
 
 function isTriggerOperation(operation: CardOperation): operation is Trigger {
   return operation === 'run' || operation === 'chat' || operation === 'finalize'
 }
 
-function RequirementOperation({ item, operation, result, disabled, commands, t, onClose }: {
+function RequirementOperation({ item, operation, disabled, commands, t, onClose }: {
   item: Requirement
   operation: CardOperation
-  result: string | undefined
   disabled: boolean
   commands: Commands
   t: T
@@ -450,14 +450,11 @@ function RequirementOperation({ item, operation, result, disabled, commands, t, 
 }) {
   const [input, setInput] = useState('')
   const { action, busy, failure } = usePipelineAction(t)
-  const review = operation === 'reviewAuditResult'
-  const needsReason = operation === 'block' || operation === 'back'
+  const needsReason = operation === 'block'
   const close = () => { if (!busy) onClose() }
   const save = () => { action(() => {
     switch (operation) {
       case 'block': return commands.block(item.id, input)
-      case 'back': return commands.sendBack(item.id, input)
-      case 'reviewAuditResult': return commands.confirm(item.id)
       default: return commands.invoke(item.id, operation, input, null)
     }
   }, onClose) }
@@ -465,14 +462,13 @@ function RequirementOperation({ item, operation, result, disabled, commands, t, 
     className={boardCss.reasonDialog ?? ''} contentClassName={boardCss.reasonContent ?? ''} footer={<>
       <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
       <Button variant="primary" disabled={disabled || busy || (needsReason && !input.trim())} onClick={save}>
-        {t(review ? 'confirm' : operation)}
+        {t(operation)}
       </Button>
     </>}>
-    {review ? <pre className={css.output}>{result}</pre>
-      : <label className={boardCss.operationField}>{t(needsReason ? 'reason' : 'input')}
-        <textarea data-modal-autofocus rows={4} maxLength={operation === 'block' ? 1_000 : operation === 'back' ? 4_000 : 16_000}
-          value={input} disabled={disabled || busy} onChange={(event) => { setInput(event.currentTarget.value) }} />
-      </label>}
+    <label className={boardCss.operationField}>{t(needsReason ? 'reason' : 'input')}
+      <textarea data-modal-autofocus rows={4} maxLength={operation === 'block' ? 1_000 : 16_000}
+        value={input} disabled={disabled || busy} onChange={(event) => { setInput(event.currentTarget.value) }} />
+    </label>
     {disabled && <p className={css.notice} role="alert">{t('requestBlocked')}</p>}
     {failure && <p className={css.notice} role="alert">{failure}</p>}
   </Modal>
@@ -670,6 +666,7 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
   const trigger = useRef<HTMLButtonElement>(null)
   const card = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<'button' | { x: number; y: number }>()
+  const [reviewing, setReviewing] = useState<Run>()
   const [operation, setOperation] = useState<{ kind: CardOperation; visit: number }>()
   const [showHistory, setShowHistory] = useState(false)
   const [rollbackVisit, setRollbackVisit] = useState<number>()
@@ -709,7 +706,6 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
     select(() => { setOperation({ kind, visit: item.visit }) })
   }
   const canChangeStage = item.stage !== 'done' && !item.block
-  const canSendBack = canChangeStage && !progress.discussion?.existing && (item.stage === 'audit' || item.stage === 'acceptance')
   return <li className={boardCss.requirementCard} data-excluded={!!item.autoExcluded}
     data-selected={multi && selected}>
     <button ref={card} className={boardCss.item} type="button" aria-pressed={multi ? selected : undefined}
@@ -773,9 +769,8 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
             select(() => { action(() => commands.invoke(item.id, retry.trigger, '', retry.id)) })
           }}>{t(retry.initialAnalysis ? 'boardAnalysisRetry' : 'retry')}</MenuItemButton>}
         {progress.canConfirm && <MenuItemButton disabled={stageDisabled} onSelect={() => {
-          if (item.stage === 'audit') openOperation('reviewAuditResult')
-          else select(() => { action(() => commands.confirm(item.id)) })
-        }}>{t(item.stage === 'audit' ? 'reviewAuditResult' : item.stage === 'acceptance' ? 'boardPassAcceptance' : 'confirm')}</MenuItemButton>}
+          select(() => { setReviewing(progress.latest) })
+        }}>{t(item.stage === 'audit' ? 'reviewAuditResult' : 'reviewResult')}</MenuItemButton>}
         {progress.canRun && !progress.canConfirm && progress.choices.map(choice => <MenuItemButton key={choice} disabled={stageDisabled}
           onSelect={() => { openOperation(choice) }}>{t(choice)}</MenuItemButton>)}
         {canChangeStage && <MenuItemButton separatorBefore disabled={stageDisabled} onSelect={() => { openOperation('block') }}>
@@ -783,7 +778,6 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
         </MenuItemButton>}
         {item.stage !== 'done' && item.block && <MenuItemButton separatorBefore disabled={stageDisabled}
           onSelect={() => { select(() => { action(() => commands.block(item.id, null)) }) }}>{t('unblock')}</MenuItemButton>}
-        {canSendBack && <MenuItemButton disabled={stageDisabled} onSelect={() => { openOperation('back') }}>{t('back')}</MenuItemButton>}
         {item.stage !== 'done' && <MenuItemButton disabled={disabled} separatorBefore onSelect={() => {
           select(() => { action(() => commands.setAutoExcluded(item.id, !item.autoExcluded)) })
         }}>{t(item.autoExcluded ? 'includeAutomatic' : 'excludeAutomatic')}</MenuItemButton>}
@@ -802,10 +796,12 @@ function RequirementCard({ item, progress, runs, diagram, commands, readOnly, mu
       {currentHistory.length ? historyRows(currentHistory) : <p>{t('noRuns')}</p>}
       {earlierHistory.length > 0 && <details><summary>{t('pipelineHistoryEarlier')}</summary>{historyRows(earlierHistory)}</details>}
     </Modal>}
-    {operation && <RequirementOperation item={item} operation={operation.kind} result={progress.latest?.result}
-      disabled={stageDisabled || item.visit !== operation.visit || (operation.kind === 'reviewAuditResult' ? !progress.canConfirm
-        : isTriggerOperation(operation.kind) ? !progress.canRun
-          : !canChangeStage || (operation.kind === 'back' && !canSendBack))}
+    {reviewing && <ReviewDialog item={item} run={reviewing} runs={runs} commands={commands} t={t}
+      disabled={stageDisabled || !progress.canConfirm || progress.latest?.reviewId !== reviewing.reviewId}
+      onClose={() => { setReviewing(undefined) }} />}
+    {operation && <RequirementOperation item={item} operation={operation.kind}
+      disabled={stageDisabled || item.visit !== operation.visit
+        || (isTriggerOperation(operation.kind) ? !progress.canRun : !canChangeStage)}
       commands={commands} t={t} onClose={() => { setOperation(undefined) }} />}
   </li>
 }

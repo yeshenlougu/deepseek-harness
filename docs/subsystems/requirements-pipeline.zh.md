@@ -14,6 +14,8 @@
 
 `RollbackPlan` 提供上一阶段、当前轮次、活动状态及可创建 Git 恢复分支的提交检查点。回滚会创建新轮次，保留旧会话和定档。Git 恢复分支独立创建，当前检出保持原样。
 
+`ReviewRequest` 指定运行、访问序号与复核标识。宿主拒绝过期的决定，并记录操作者、时间、原因和复核时的文档版本。Agent 正常结束时，业务结论仍可能为未通过或未核实。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -199,10 +201,10 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async block(id: RequirementId, reason: string | null): Promise<void>
 
-/** Confirm the current stage and advance the requirement.
- * @param id - Requirement to advance.
+/** Review the exact result and document versions displayed to the owner.
+ * @param request - Current visit, report token, disposition and explanation.
  */
-@Remote async confirm(id: RequirementId): Promise<void>
+@Remote async review(request: ReviewRequest): Promise<void>
 
 /** Preview the previous workflow stage and its available commit recovery points.
  * @param id - Requirement being considered for rollback.
@@ -222,12 +224,6 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param reason - Optional reason shown in the stage history.
  */
 @Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void>
-
-/** Return a requirement from audit or acceptance to development rework.
- * @param id - Requirement to return.
- * @param reason - Changes required before the next audit.
- */
-@Remote async sendBack(id: RequirementId, reason: string): Promise<void>
 
 /** Create a role function, or append a version to it.
  * @param template - Role-function identifier.

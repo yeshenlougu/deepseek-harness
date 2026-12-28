@@ -14,6 +14,8 @@ The [requirements pipeline plugin](../../packages/workflow/requirements-pipeline
 
 `RollbackPlan` shows the previous stage, the current visit, whether there is active work, and the local branches that can be created at recorded Git checkpoints. The pipeline records a rollback as a new visit and preserves older Sessions and archives. Git recovery branches are separate from the workflow change and leave the existing checkout untouched.
 
+`ReviewRequest` identifies one run, visit and review token. The Host rejects outdated decisions and preserves the actor, time, reason and reviewed document versions. A completed Agent turn can still have a failed or unverified business verdict.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -199,10 +201,10 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async block(id: RequirementId, reason: string | null): Promise<void>
 
-/** Confirm the current stage and advance the requirement.
- * @param id - Requirement to advance.
+/** Review the exact result and document versions displayed to the owner.
+ * @param request - Current visit, report token, disposition and explanation.
  */
-@Remote async confirm(id: RequirementId): Promise<void>
+@Remote async review(request: ReviewRequest): Promise<void>
 
 /** Preview the previous workflow stage and its available commit recovery points.
  * @param id - Requirement being considered for rollback.
@@ -222,12 +224,6 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @param reason - Optional reason shown in the stage history.
  */
 @Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void>
-
-/** Return a requirement from audit or acceptance to development rework.
- * @param id - Requirement to return.
- * @param reason - Changes required before the next audit.
- */
-@Remote async sendBack(id: RequirementId, reason: string): Promise<void>
 
 /** Create a role function, or append a version to it.
  * @param template - Role-function identifier.

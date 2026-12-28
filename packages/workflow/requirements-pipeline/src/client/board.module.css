@@ -411,3 +411,8 @@
 
 .rollbackBody { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .rollbackBody p, .rollbackBody ul { margin-block: 0; }
+
+.review { display: grid; gap: 12px; min-inline-size: 0; overflow-wrap: anywhere; }
+.review :is(h3, p) { margin: 0; }
+.review h3 { font: var(--dsw-font-s-strong-14); }
+.reviewActions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

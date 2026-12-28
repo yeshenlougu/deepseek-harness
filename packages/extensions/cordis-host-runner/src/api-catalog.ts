@@ -4395,9 +4395,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'Requirement to update.' }, { name: 'reason', description: 'Blocking reason, or null to unblock.' }],
       },
       {
-        signature: '@Remote async confirm(id: RequirementId): Promise<void>',
-        description: 'Confirm the current stage and advance the requirement.',
-        parameters: [{ name: 'id', description: 'Requirement to advance.' }],
+        signature: '@Remote async review(request: ReviewRequest): Promise<void>',
+        description: 'Review the exact result and document versions displayed to the owner.',
+        parameters: [{ name: 'request', description: 'Current visit, report token, disposition and explanation.' }],
       },
       {
         signature: '@Remote async previewRollback(id: RequirementId): Promise<RollbackPlan>',
@@ -4414,11 +4414,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote async rollbackStage(id: RequirementId, visit: number, reason: string): Promise<void>',
         description: 'Cancel current work and roll the requirement back to its previous stage.',
         parameters: [{ name: 'id', description: 'Requirement to move back.' }, { name: 'visit', description: 'Current visit shown in the rollback preview.' }, { name: 'reason', description: 'Optional reason shown in the stage history.' }],
-      },
-      {
-        signature: '@Remote async sendBack(id: RequirementId, reason: string): Promise<void>',
-        description: 'Return a requirement from audit or acceptance to development rework.',
-        parameters: [{ name: 'id', description: 'Requirement to return.' }, { name: 'reason', description: 'Changes required before the next audit.' }],
       },
       {
         signature: '@Remote async saveTemplate(template: string, prompt: string): Promise<void>',
@@ -8347,6 +8342,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AppCastTarget {\n    readonly sessionId: SessionId;\n    readonly windowId: string;\n    readonly documentId: string;\n}',
   },
   {
+    name: 'ApprovalDecision',
+    declaration: 'export interface ApprovalDecision extends ReviewRequest {\n    actor: \'owner\' | \'automatic\';\n    at: number;\n    revisions: RevisionId[];\n}',
+  },
+  {
     name: 'ApprovalOutcome',
     declaration: 'export type ApprovalOutcome = \'allowed-once\' | \'rejected\' | \'cancelled\' | \'unavailable\';',
   },
@@ -9171,6 +9170,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface Criterion {\n    title: string;\n    criteria: string;\n}',
   },
   {
+    name: 'CriterionOutcome',
+    declaration: 'export interface CriterionOutcome {\n    index: number;\n    verdict: Verdict;\n    evidence: string;\n}',
+  },
+  {
     name: 'CronInput',
     declaration: 'export interface CronInput {\n    readonly expression: string;\n    readonly time_zone: string;\n}',
   },
@@ -9477,6 +9480,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DocumentRenderer',
     declaration: 'export type DocumentRenderer = \'libreoffice\' | \'poppler\';',
+  },
+  {
+    name: 'DocumentRevision',
+    declaration: 'export interface DocumentRevision {\n    id: RevisionId;\n    nodeId: string;\n    at: number;\n    author: \'owner\' | \'agent\';\n    digest: string;\n    original: boolean;\n}',
   },
   {
     name: 'Domain',
@@ -12555,8 +12562,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewDecision = \'approved\' | \'changes-requested\' | \'review-required\' | \'none\';',
   },
   {
+    name: 'ReviewId',
+    declaration: 'export type ReviewId = Branded<\'PipelineReviewId\'>;',
+  },
+  {
+    name: 'ReviewRequest',
+    declaration: 'export interface ReviewRequest {\n    id: RequirementId;\n    visit: number;\n    runId: RunId;\n    reviewId: ReviewId;\n    action: \'approve\' | \'return\' | \'request-info\' | \'waive\';\n    reason: string;\n}',
+  },
+  {
     name: 'ReviewVerdict',
     declaration: 'export type ReviewVerdict = \'approved\' | \'changes-requested\' | \'commented\' | \'dismissed\';',
+  },
+  {
+    name: 'RevisionId',
+    declaration: 'export type RevisionId = Branded<\'PipelineRevisionId\'>;',
   },
   {
     name: 'Role',
@@ -12576,7 +12595,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Run',
-    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n}',
+    declaration: 'export interface Run extends Binding {\n    id: RunId;\n    sessionId: string;\n    item: RequirementId;\n    repo: RepositoryId | null;\n    repositories?: RepositoryId[];\n    initialAnalysis?: true;\n    stage: Stage;\n    visit: number;\n    trigger: Trigger;\n    input: string;\n    started: number;\n    ended: number | null;\n    status: \'running\' | \'success\' | \'blocked\' | \'failed\' | \'interrupted\';\n    outcome: string;\n    result: string;\n    retryOf: RunId | null;\n    criteria?: Criterion[] | undefined;\n    stageResult?: StageResult | undefined;\n    reviewId?: ReviewId | undefined;\n    approval?: \'pending\' | \'approved\' | \'returned\' | \'invalidated\' | undefined;\n    decisions?: ApprovalDecision[] | undefined;\n    revisions?: DocumentRevision[] | undefined;\n    gitCheckpoints?: GitCheckpoint[];\n    discussionOpen?: boolean;\n    drafts?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n    documents?: WorkflowDocument[];\n    archiveTargets?: WorkflowDocument[];\n    documentEdits?: {\n        nodeId: string;\n        markdown: string;\n    }[];\n}',
   },
   {
     name: 'RunId',
@@ -14019,6 +14038,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type StagedAttachment = {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n    readonly encodedBytes: number;\n};',
   },
   {
+    name: 'StageResult',
+    declaration: 'export interface StageResult {\n    verdict: Verdict;\n    summary: string;\n    criteria: CriterionOutcome[];\n    tests: {\n        command: string;\n        exitCode: number;\n        output: string;\n    }[];\n}',
+  },
+  {
     name: 'StageTransition',
     declaration: 'export interface StageTransition {\n    stage: Stage;\n    visit: number;\n    actor?: \'owner\' | ActiveStage;\n    rollback?: true;\n    reason?: string;\n}',
   },
@@ -14971,6 +14994,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UserMessage extends MessageBase {\n    readonly role: \'user\';\n}',
   },
   {
+    name: 'Verdict',
+    declaration: 'export type Verdict = \'pass\' | \'fail\' | \'needs-info\' | \'unverified\';',
+  },
+  {
     name: 'VerifiedWebhookDelivery',
     declaration: 'export interface VerifiedWebhookDelivery<K extends string = string> {\n    readonly kind: K;\n    readonly source: WebhookSourceId;\n    readonly deliveryId: WebhookDeliveryId;\n    readonly event: WebhookEventOf<K>;\n    readonly receivedAt: number;\n}',
   },
@@ -15168,7 +15195,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowDiagramNode',
-    declaration: 'export interface WorkflowDiagramNode {\n    id: string;\n    name: string;\n    roleStages: ActiveStage[];\n    x: number;\n    y: number;\n    documentName?: string | undefined;\n    automatic?: boolean | undefined;\n}',
+    declaration: 'export interface WorkflowDiagramNode {\n    id: string;\n    name: string;\n    roleStages: ActiveStage[];\n    x: number;\n    y: number;\n    documentName?: string | undefined;\n    automatic?: boolean | undefined;\n    approval?: \'manual\' | \'automatic\' | undefined;\n}',
   },
   {
     name: 'WorkflowDiagramRoute',

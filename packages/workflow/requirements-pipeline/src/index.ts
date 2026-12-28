@@ -17,15 +17,15 @@ import { changeCheckout, checkoutCommit, checkoutRoot, createRecoveryBranch, fet
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { closedSession, discussionStage, isDiscussion, openDiscussion } from './discussions.ts'
 import { executeRole } from './execute.ts'
-import { readArchivedFile, writeArchivedFile } from './archive-files.ts'
-import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, returnMilestones, rollbackDestination } from './milestones.ts'
+import { appendRevision, readRevision, recordOriginal, writeArchivedFile } from './archive-files.ts'
+import { advanceMilestones, automaticMilestones, canEditRepositories, defaultPipelineDefaults, rollbackDestination } from './milestones.ts'
 import { archivedDocuments, documentsForStage, workflowDocumentLimit } from './workflow-documents.ts'
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
-import { concurrencySchema, defaultsSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
-import { advance, automaticTrigger, editable, enterStage, initialState, invocable, nextAutomatic, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
-import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
+import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema, workflowDiagramSchema } from './storage.ts'
+import { advance, automaticTrigger, canAutoApprove, decide, decisionFor, editable, enterStage, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve } from './workflow.ts'
+import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger, WorkflowDiagram } from './types.ts'
 
 export type * from './types.ts'
 
@@ -663,23 +663,25 @@ export default class RequirementsPipeline extends TypertRemoteService {
     await this.edit((state) => { editable(state, id).block = reason === null ? '' : text(reason, 1_000) })
   }
 
-  /** Confirm the current stage and advance the requirement.
-   * @param id - Requirement to advance.
+  /** Review the exact result and document versions displayed to the owner.
+   * @param request - Current visit, report token, disposition and explanation.
    */
-  @Remote async confirm(id: RequirementId): Promise<void> {
+  @Remote async review(request: ReviewRequest): Promise<void> {
     await this.edit(async (state) => {
+      const parsed = reviewSchema.safeParse(request)
+      requireCondition(parsed.success, 'invalid', 'Choose a result and a review action.')
+      const { id, runId, action } = parsed.data
       this.requireNoRollback(id)
-      requireCondition(!state.runs.some(run => run.item === id && openDiscussion(run)), 'running', 'Finalize the open discussion in its Session.')
       const item = editable(state, id)
-      const current = state.runs.findLast(run => run.item === id && run.visit === item.visit)
-      if (current?.status === 'success' && current.trigger === automaticTrigger(state, item.stage)) {
-        for (const target of current.archiveTargets ?? documentsForStage(state.workflowDiagram, item.stage)) {
-          const markdown = await readArchivedFile(id, current.id, target)
-            ?? current.documentEdits?.find(entry => entry.nodeId === target.nodeId)?.markdown
-          requireCondition(markdown?.trim(), 'result', 'Save the missing node archive or roll back and run the node again.')
+      const run = state.runs.find(entry => entry.item === id && entry.id === runId)
+      requireCondition(run?.reviewId === request.reviewId && run, 'documentChanged', 'Reopen the current review.')
+      if (action === 'approve' || action === 'waive') {
+        for (const target of run.archiveTargets ?? []) {
+          const markdown = await readRevision(run, target)
+          requireCondition(markdown?.trim(), 'result', 'Save the missing node archive or run the node again.')
         }
       }
-      advance(state, item)
+      decide(state, item, parsed.data, 'owner')
     })
   }
 
@@ -778,26 +780,6 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
-  /** Return a requirement from audit or acceptance to development rework.
-   * @param id - Requirement to return.
-   * @param reason - Changes required before the next audit.
-   */
-  @Remote async sendBack(id: RequirementId, reason: string): Promise<void> {
-    await this.edit((state) => {
-      this.requireNoRollback(id)
-      const item = editable(state, id)
-      const destination = item.stage === 'done' ? undefined : returnMilestones[item.stage]
-      requireCondition(!item.block && destination, 'blocked', 'Only unblocked audit and acceptance requirements can be returned.')
-      requireCondition(!state.runs.some(run => run.item === id && openDiscussion(run)), 'running', 'Return the open discussion from its Session.')
-      item.feedback = text(reason, 4_000)
-      const last = state.runs.findLast(run => run.item === id && run.visit === item.visit)
-      if (last?.stage === item.stage && last.stage !== 'done' && last.status === 'success' && last.trigger === automaticTrigger(state, last.stage)) {
-        last.documents = last.archiveTargets ?? documentsForStage(state.workflowDiagram, last.stage)
-      }
-      enterStage(item, destination, 'owner')
-    })
-  }
-
   /** Create a role function, or append a version to it.
    * @param template - Role-function identifier.
    * @param prompt - New prompt text.
@@ -858,7 +840,8 @@ export default class RequirementsPipeline extends TypertRemoteService {
       await this.available()
       const document = this.resolveDocument(this.state, id, nodeId, runId)
       const run = this.state.runs.find(entry => entry.id === runId)
-      return await readArchivedFile(id, runId, document) ?? run?.documentEdits?.find(edit => edit.nodeId === nodeId)?.markdown ?? null
+      requireCondition(run, 'missing', 'The document invocation was removed.')
+      return readRevision(run, document)
     })
   }
 
@@ -873,11 +856,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
     await this.owner(() => this.transact(async (state) => {
       const document = this.resolveDocument(state, id, nodeId, runId)
       const run = state.runs.find(entry => entry.id === runId)
-      const legacyEdit = run?.documentEdits?.find(edit => edit.nodeId === nodeId)?.markdown
-      const current = await readArchivedFile(id, runId, document) ?? legacyEdit ?? null
-      requireCondition(current === expected, 'documentChanged', 'The file changed after editing began.')
-      await writeArchivedFile(id, runId, document, markdown)
-    }, () => false))
+      requireCondition(run, 'missing', 'The document invocation was removed.')
+      await appendRevision(run, document, expected, markdown)
+      if (run.reviewId) {
+        run.reviewId = randomUUID() as ReviewId
+        run.approval = 'invalidated'
+      }
+    }))
   }
 
   private async attachWorkspace(session: SessionId, cwd: string, title?: string): Promise<void> {
@@ -1011,8 +996,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const run = this.state.runs.findLast(entry => entry.sessionId === sessionId)
       const document = run?.documents?.find(value => value.nodeId === nodeId)
       requireCondition(run && document, 'missing', 'The archived document was not found in this Session.')
-      const legacy = run.documentEdits?.find(value => value.nodeId === nodeId)?.markdown
-      return await readArchivedFile(run.item, run.id, document) ?? legacy ?? null
+      return readRevision(run, document)
     })
   }
 
@@ -1130,20 +1114,25 @@ export default class RequirementsPipeline extends TypertRemoteService {
         const reason = returnReason === null ? null : text(returnReason, 4_000)
         requireCondition(reason === null || stage === 'acceptance', 'invalid', 'Only acceptance can return for rework.')
         for (const [index, { target, markdown }] of drafts.entries()) {
-          await writeArchivedFile(item.id, run.id, target, reason !== null && index === 0 ? `${markdown}
+          const body = reason !== null && index === 0 ? `${markdown}
 
 ## 返工原因
 
 ${reason}
-` : markdown)
+` : markdown
+          await writeArchivedFile(item.id, run.id, target, body)
+          recordOriginal(run, target, body, 'owner')
         }
-        run.documents = targets
+        run.criteria = structuredClone(item.tasks)
+        const verdict = reason === null ? 'pass' : 'fail'
+        run.stageResult = { verdict, summary: reason ?? targets.map(value => value.fileName).join(', '), tests: [],
+          criteria: item.tasks.map((_, index) => ({ index: index + 1, verdict, evidence: targets.map(value => value.fileName).join(', ') })) }
+        openReview(run)
         run.discussionOpen = false
         run.ended = Date.now()
         run.outcome = reason === null ? 'finalized' : 'returned'
         delete run.drafts
-        if (reason !== null) item.feedback = reason
-        enterStage(item, reason === null ? advanceMilestones[stage] : 'rework', stage)
+        decide(state, item, decisionFor(run, reason === null ? 'approve' : 'return', reason ?? ''), 'owner')
       })
       await this.releaseDiscussion(sessionId)
       this.pump()
@@ -1211,7 +1200,7 @@ ${reason}
     const analysis = run.initialAnalysis ? item.analysis : undefined
     let failure: InitialAnalysis['failure']
     let diagnostic: string | undefined
-    let result: Pick<Run, 'status' | 'outcome' | 'result'>
+    let result: Awaited<ReturnType<typeof executeRole>>
     try {
       signal.throwIfAborted()
       let prepared: { cwd: string; ready?: () => Promise<void> } | undefined
@@ -1294,8 +1283,10 @@ ${reason}
         if (diagnostic) currentAnalysis.error = diagnostic
         else delete currentAnalysis.error
       }
-      if (result.status === 'success' && !this.rollingBack.has(item.id) && run.stage !== 'audit' && !isDiscussion(run) && run.trigger === automaticTrigger(state, run.stage)
-        && run.archiveTargets?.length) advance(state, current, true)
+      if (result.status === 'success' && !isDiscussion(run) && run.trigger === automaticTrigger(state, run.stage)) {
+        openReview(saved)
+        if (!this.rollingBack.has(item.id) && canAutoApprove(state, current, saved)) advance(state, current, true)
+      }
     }, undefined, true)
     if (isDiscussion(run) && signal.aborted) await this.releaseDiscussion(run.sessionId as SessionId)
   }
