@@ -25,10 +25,10 @@ Connect prompts, images, and video generation steps on an infinite Workspace can
 <a id="use-this-package"></a>
 ## Use this package
 
-First [install and configure Media generation](../../llm/media-generation/README.md#configure) in the same DSH 0.2.3-alpha.4 Web profile, then install the canvas archive.
+First [install and configure media generation](../../llm/media-generation/README.md#configure) in the DSH `0.4.0-rc.1` Web profile, then install the canvas archive into that profile.
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-media-canvas-0.2.3-alpha.4.tgz
+dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-media-canvas-0.4.0-rc.1.tgz
 ```
 
 Start or restart Web. Open **Infinite canvas** from the sidebar and select a Workspace. The media plugin can keep processing accepted tasks after uninstalling the canvas. Reuse the same Harness home and profile to access saved drafts, runs, and assets after reinstalling.

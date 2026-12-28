@@ -21,10 +21,10 @@ Generate an image or video in a Workspace, then reuse a published image as the s
 <a id="configure"></a>
 ## Configure
 
-Install the archive with the DSH 0.2.3-alpha.4 plugin command and start or restart the Web profile.
+Install the local archive into the Web profile of DSH `0.4.0-rc.1`, then start or restart Web.
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-media-generation-0.2.3-alpha.4.tgz
+dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-media-generation-0.4.0-rc.1.tgz
 ```
 
 Open **Settings → Media generation models → Edit media settings**. Under **Use existing models**, select a provider and a model from **Models**, then choose the image or video operations that the provider supports. The picker offers OpenAI-compatible routes with an explicit configured API key, a base URL at the API origin or `/v1`, and no custom request headers. The media plugin links to the existing key. If the route or key reference changes, review the link before generating again. You can also add a separate BeeAPI-compatible connection with its own key. Choose a default per operation or use the first eligible model. [Infinite canvas](../../workspace/media-canvas/README.md) and Chat tools use the same media settings.

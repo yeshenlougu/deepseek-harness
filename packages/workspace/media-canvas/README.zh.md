@@ -25,10 +25,10 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用此包
 
-先在同一个 DSH 0.2.3-alpha.4 Web profile 中[安装并配置媒体生成插件](../../llm/media-generation/README.zh.md#configure)，再安装画布归档。
+先在 DSH `0.4.0-rc.1` 的 Web profile 中[安装并配置媒体生成插件](../../llm/media-generation/README.zh.md#configure)，再将画布归档安装到同一个 profile。
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-media-canvas-0.2.3-alpha.4.tgz
+dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-media-canvas-0.4.0-rc.1.tgz
 ```
 
 启动或重启 Web。从侧栏打开**无限画布**并选择工作区。卸载画布时，媒体插件可以继续处理已接收的任务。沿用原 Harness 主目录与 profile 可在重装后继续访问画布草稿、运行记录和生成产物。

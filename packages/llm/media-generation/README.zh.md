@@ -21,10 +21,10 @@ kind: "package-bundle"
 <a id="configure"></a>
 ## 配置
 
-使用 DSH 0.2.3-alpha.4 的标准插件命令安装归档，再启动或重启 Web profile。
+将本地归档安装到 DSH `0.4.0-rc.1` 的 Web profile，再启动或重启 Web。
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-media-generation-0.2.3-alpha.4.tgz
+dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-media-generation-0.4.0-rc.1.tgz
 ```
 
 打开**设置 → 媒体生成模型 → 编辑媒体设置**。在**从 DSH 模型选择**中选已有供应商和模型，再勾选供应商支持的文生图、改图、文生视频或图生视频。选择器显示已明确配置 API 密钥、地址为 API 源或 `/v1`、且没有自定义请求头的 OpenAI 兼容供应商。媒体插件引用已有密钥。供应商路由或密钥引用变更后，请核对媒体连接再生成。也可手动添加带独立密钥的 BeeAPI 兼容连接。每项操作可指定默认模型，留空时使用第一个支持该操作的模型。[无限画布](../../workspace/media-canvas/README.zh.md)与聊天工具共用这套媒体配置。
