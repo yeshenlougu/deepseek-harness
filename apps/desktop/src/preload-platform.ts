@@ -17,8 +17,9 @@ export function markDocumentPlatform(): void {
 }
 
 /**
- * Mirror native fullscreen onto the document so CSS can release caption clearance.
- * The main process sends the state on transitions and after each load.
+ * Mirrors fullscreen state on macOS, Windows and Linux onto `<html data-fullscreen>` so
+ * CSS can hide the Linux caption and drop the space reserved for hidden window controls. The main
+ * process sends the state on every transition and after each load.
  */
 export function syncWindowFullscreen(): void {
   ipcRenderer.on(DESKTOP_IPC.windowFullscreen, (_event, fullscreen: boolean) => {
