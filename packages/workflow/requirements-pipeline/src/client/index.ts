@@ -5,7 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -29,6 +30,36 @@ function waitForAbort(signal: AbortSignal): Promise<void> {
   })
 }
 
+async function* followBoard(ctx: Context, signal: AbortSignal): AsyncIterable<RemoteResult<PipelineState>> {
+  const stream = ctx.remote.$stream<RemoteResult<PipelineState>>({
+    name: 'Requirements pipeline',
+    async *open(generation) {
+      try {
+        for await (const value of ctx.remote.requirementsPipeline.followBoard(generation)) yield { ok: true, value }
+      } catch (cause) {
+        // Keep the last snapshot read-only while the Gateway waits for a new connection.
+        if (!generation.aborted && !remoteErrorOf(cause)) {
+          yield { ok: false, error: new RemoteError('gateway/internal', 'Pipeline connection interrupted.', {}, { cause }) }
+        }
+        throw cause
+      }
+    },
+    ended: () => new RemoteError('gateway/internal', 'Pipeline updates stopped.', {}),
+  })
+  const stop = () => { void stream.dispose() }
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    for await (const frame of stream) {
+      if (signal.aborted) break
+      if (frame.value.ok) frame.accept()
+      yield frame.value
+    }
+  } finally {
+    signal.removeEventListener('abort', stop)
+    await stream.dispose()
+  }
+}
+
 function register(ctx: Context): void {
   const api = ctx.remote.requirementsPipeline
   const sessions = ctx.get('sessions') as ISessions
@@ -47,18 +78,12 @@ function register(ctx: Context): void {
         const active = AbortSignal.any([signal, restart.signal])
         refreshers.add(refreshStream)
         try {
-          for await (const value of api.followBoard(active)) {
-            if (active.aborted) break
-            yield { ok: true, value }
-          }
-        } catch (error) {
-          if (!active.aborted) ctx.logger.warn('requirements-pipeline: snapshot stream ended', error)
-        } finally {
-          if (active.aborted) refreshers.delete(refreshStream)
-        }
-        if (active.aborted) continue
-        try {
-          yield { ok: false, error: new RemoteError('gateway/internal', 'Requirements pipeline updates stopped.', {}) }
+          yield* followBoard(ctx, active)
+        } catch (cause) {
+          if (active.aborted) continue
+          ctx.logger.warn('requirements-pipeline: snapshot stream ended', cause)
+          const error = remoteErrorOf(cause) ?? new RemoteError('gateway/internal', 'Pipeline updates stopped.', {}, { cause })
+          yield { ok: false, error }
           await waitForAbort(active)
         } finally {
           refreshers.delete(refreshStream)

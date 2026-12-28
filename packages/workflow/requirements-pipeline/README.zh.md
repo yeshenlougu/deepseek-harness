@@ -60,7 +60,7 @@ dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipe
 
 四套已发布模板分别用于标准流程、快速修复、多仓库并行和研究。需求固定到已发布的不可变版本。发布新版本或停用模板不会改变已有引用。宿主按原版本将配置备份至 `requirements_pipeline_v1_backup` 或 `requirements_pipeline_v2_backup`，再将 `requirements_pipeline` 升级到存储版本 3。备份保留在本地配置的存储目录中，直至手动删除。来自版本 1 的需求等待人工恢复，版本 2 保留已有的工作流引用和队列控制。详见[升级指南](../../../docs/upgrade-guide/v0.4.0-rc.1/requirements-pipeline/guide.zh.md)。
 
-Host 负责流程决策并提交到配置存储。Web Client 通过生成的 Remote API 订阅已提交的修订。接口和订阅生命周期见[需求管道 API](../../../docs/subsystems/requirements-pipeline.zh.md)与 [Client 资源](../../../docs/subsystems/client-resources.zh.md)。
+Host 负责流程决策并提交到配置存储。Web Client 通过生成的 Remote API 订阅已提交的修订。连接中断时，界面保留上次同步的只读看板。网关重连后会恢复订阅，收到新快照后可继续编辑本地工作流草稿。重连不会重新提交操作。宿主拒绝订阅时需手动重试。接口和订阅生命周期见[需求管道 API](../../../docs/subsystems/requirements-pipeline.zh.md)与 [Client 资源](../../../docs/subsystems/client-resources.zh.md)。
 
 <a id="model-experience"></a>
 ## 模型体验

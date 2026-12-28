@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execa } from 'execa'
 import { chromium } from 'playwright'
-import type { Page } from 'playwright'
+import type { Page, WebSocketRoute } from 'playwright'
 import { expect, it } from 'vitest'
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import {
@@ -18,6 +18,74 @@ import { newEnglishPage } from './support.ts'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const name = '@deepseek-ai/dsh-requirements-pipeline'
+
+/** Lose the board connection before the first snapshot, then pause a replacement while inspecting a local draft. */
+async function pipelineConnections(page: Page) {
+  let socket: { client: WebSocketRoute; server: WebSocketRoute } | undefined
+  let first = true
+  let hold = false
+  let release: (() => void) | undefined
+  let received = 0
+  let dropped: Promise<void> | undefined
+  function disconnect(pair: NonNullable<typeof socket>): Promise<void> {
+    return Promise.all([
+      pair.client.close({ code: 1012, reason: 'Connection recovery test' }),
+      pair.server.close({ code: 1012, reason: 'Connection recovery test' }),
+    ]).then(() => undefined)
+  }
+  await page.routeWebSocket('**/api/remote.mux', (client) => {
+    const server = client.connectToServer()
+    const pair = { client, server }
+    const streams = new Set<string>()
+    const pending: (string | Buffer)[] = []
+    client.onMessage((data) => {
+      if (typeof data === 'string') {
+        const frame = JSON.parse(data) as { type: string; streamId: string; endpoint?: string }
+        if (frame.type === 'open' && frame.endpoint === 'requirementsPipeline/followBoard') {
+          streams.add(frame.streamId)
+          socket = pair
+        }
+      }
+      server.send(data)
+    })
+    server.onMessage((data) => {
+      if (typeof data === 'string') {
+        const frame = JSON.parse(data) as { type: string; streamId: string }
+        if (frame.type === 'item' && streams.has(frame.streamId)) {
+          received++
+          if (first) {
+            first = false
+            dropped = disconnect(pair)
+            return
+          }
+          if (hold) {
+            pending.push(data)
+            release = () => {
+              hold = false
+              for (const message of pending.splice(0)) client.send(message)
+            }
+            return
+          }
+        }
+      }
+      client.send(data)
+    })
+  })
+  return {
+    async checkFirst() {
+      expect(first).toBe(false)
+      await dropped
+      expect(received).toBeGreaterThan(1)
+    },
+    async interrupt() {
+      if (!socket) throw new Error('The board subscription is missing')
+      hold = true
+      await disconnect(socket)
+      await expect.poll(() => !!release, { timeout: 30_000 }).toBe(true)
+    },
+    resume() { release?.() },
+  }
+}
 
 /** Pick a repository directory and keep its row under the same pointer after a partial batch update. */
 async function checkRepositoryActions(page: Page, fixtureDirectory: string): Promise<void> {
@@ -129,6 +197,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
     const browser = await chromium.launch()
     try {
       const page = await newEnglishPage(browser)
+      const connection = await pipelineConnections(page)
       const errors: string[] = []
       page.on('pageerror', (error) => { errors.push(error.message) })
       await page.goto(url)
@@ -139,7 +208,8 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await page.getByRole('heading', { name: 'Pipeline Manager', exact: true }).waitFor()
 
       await page.getByRole('tab', { name: 'Workflows', exact: true }).click()
-      await page.getByRole('heading', { name: /^Workflow nodes/u }).waitFor()
+      await page.getByRole('heading', { name: /^Workflow nodes/u }).waitFor({ timeout: 45_000 })
+      await connection.checkFirst()
       const workflows = page.getByRole('tabpanel', { name: 'Workflows', exact: true })
       const canvas = workflows.getByRole('region', { name: 'Workflow canvas', exact: true })
       const designNode = canvas.locator('[data-workflow-node="design"] button')
@@ -162,6 +232,19 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       expect((await steps.allTextContents()).slice(0, 4)).toEqual(['Technical analysis', 'Design', 'Technical analysis', 'Design'])
       await designNode.press('ArrowRight')
       await file.fill('plan.md')
+      const publish = workflows.getByRole('button', { name: 'Publish version', exact: true })
+      const reconnect = page.getByRole('button', { name: 'Reconnect', exact: true })
+      await connection.interrupt()
+      try {
+        await reconnect.waitFor()
+        expect(await publish.isDisabled()).toBe(true)
+        expect(await file.isDisabled()).toBe(true)
+        expect(await file.inputValue()).toBe('plan.md')
+      } finally { connection.resume() }
+      await reconnect.waitFor({ state: 'hidden' })
+      expect(await publish.isEnabled()).toBe(true)
+      expect(await file.inputValue()).toBe('plan.md')
+      expect(await destination.inputValue()).toBe('analysis')
       await workflows.getByRole('button', { name: 'Collapse canvas', exact: true }).click()
       await page.getByRole('button', { name: 'Save draft', exact: true }).click()
       await expect.poll(() => workflows.getByRole('combobox', { name: 'Workflow template', exact: true })
@@ -506,6 +589,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
           tables: {},
         }))
         await writeFile(join(home, 'cordis.patch.yml'), JSON.stringify([
+          { id: 'llm-deepseek', disabled: true },
           { id: 'llm-pi-ai', config: { providers: { 'pipeline-fixture': {
             displayName: 'Pipeline fixture', api: 'anthropic-messages', apiKeyEnv: 'DEEPSEEK_API_KEY', baseURL: model.baseURL,
             models: [{ id: 'fixture-model', contextWindow: 32_000, maxTokens: 4_000 }],

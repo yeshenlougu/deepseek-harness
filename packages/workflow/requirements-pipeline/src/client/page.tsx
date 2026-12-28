@@ -95,6 +95,10 @@ export function PipelinePage({ t, useResource, renderFactorySlot, commands, refr
   const snapshot = useResource<'requirements-pipeline'>('dsh-resource://requirements-pipeline/profile')
   const state = snapshot.value
   const stale = snapshot.status === 'failed'
+  const problem = snapshot.failure
+  let notice = t(state ? 'pipelineStale' : 'snapshotFailed')
+  if (problem?.code === 'requirementsPipeline/refused' && problem.details.reason === 'storage') notice = t('storageUnavailable')
+  if (problem?.code === 'requirementsPipeline/owner-only') notice = t('ownerOnly')
   const view = state && { state, t, commands, action, busy: busy || stale, refresh }
   const selectTab = (next: Tab) => {
     clearFailure()
@@ -137,7 +141,7 @@ export function PipelinePage({ t, useResource, renderFactorySlot, commands, refr
       </div>
     </header>
     {stale && <div className={css.pageNotice} role="alert">
-      <span>{t('pipelineStale')}</span><Button variant="outline" size="sm" onClick={refresh}>{t('pipelineReconnect')}</Button>
+      <span>{notice}</span><Button variant="outline" size="sm" onClick={refresh}>{t('pipelineReconnect')}</Button>
     </div>}
     {failure && !stale && <p className={css.pageNotice} role="alert">{failure}</p>}
     {!view && !stale && <p className={css.pageNotice} role="status">{t('loading')}</p>}

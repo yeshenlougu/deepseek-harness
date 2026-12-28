@@ -57,7 +57,7 @@ export const zh = {
   scanFailed: '无法扫描此目录，请检查路径或缩小扫描范围', storageUnavailable: '需求管道存储不可用，请检查宿主日志',
   conversationUnavailable: '暂时无法打开会话，请稍后重试',
   ownerOnly: '只有配置所有者可使用需求管道', unknownOutcome: '无法确认操作结果，请核对当前状态后再决定是否重试',
-  snapshotFailed: '无法读取最新需求，请重新打开需求管道',
+  snapshotFailed: '暂时无法读取最新需求，请检查连接后重试',
 } as const
 /** Keys accepted by the pipeline locale namespace. */
 export type Key = keyof typeof zh
@@ -111,7 +111,7 @@ export const en: Record<Key, string> = {
   scanFailed: 'Could not scan this directory. Check the path or select a smaller directory.', storageUnavailable: 'Pipeline storage is unavailable. Check the Host log.',
   conversationUnavailable: 'Could not open this conversation. Try again shortly.',
   ownerOnly: 'Only the profile owner can use the requirements pipeline.', unknownOutcome: 'Could not confirm the result. Check the current state before retrying.',
-  snapshotFailed: 'Could not load the latest requirements. Reopen the requirements pipeline.',
+  snapshotFailed: 'Could not load the latest requirements. Check the connection and try again.',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
