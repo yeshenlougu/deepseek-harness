@@ -171,7 +171,6 @@ preview-choice > button::after {
 }
 .choice-menu button { display: flex; align-items: center; overflow-wrap: anywhere; }
 .choice-menu button[aria-checked='true']::after { content: '✓'; margin-inline-start: auto; }
-.role-node .controls > div { flex: 1 1 120px; min-width: 0; }
 #role-version { width: min(100%, 12rem); }
 @media (pointer: coarse) {
   preview-choice > button, .choice-menu button { min-height: 44px; }

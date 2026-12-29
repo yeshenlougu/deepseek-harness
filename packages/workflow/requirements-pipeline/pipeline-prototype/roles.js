@@ -24,7 +24,48 @@
   const prompt = byId('role-prompt-text');
   const feedback = byId('role-prompt-feedback');
   const create = byId('role-edit-dialog');
+  const edit = byId('role-bind-dialog');
   let selected = starterRolePrompts[0].id;
+
+  function editBindings(stage, name, triggers, refresh) {
+    const form = edit.querySelector('form');
+    const save = form.querySelector('button[type="submit"]');
+    byId('role-bind-title').textContent = '编辑' + name + '的绑定';
+    form.elements.role.value = stage;
+    form.elements.stage.value = stageNames[stage];
+    const fields = Object.keys(triggers).map(trigger => {
+      const binding = bindings.get(stage + '/' + trigger);
+      const field = document.createElement('div');
+      field.textContent = triggerNames[trigger];
+      const choices = document.createElement('preview-choice');
+      choices.setAttribute('label', triggerNames[trigger]);
+      choices.setAttribute('placeholder', binding.id + ' · 已固定旧版');
+      choices.items = [...templates].map(([id, versions]) => [id + '/' + versions.length, id + ' · v' + versions.length]);
+      choices.value = binding.id + '/' + binding.version;
+      field.append(choices);
+      return { binding, choices, field };
+    });
+    form.querySelector('.role-bindings').replaceChildren(...fields.map(({ field }) => field));
+    save.disabled = true;
+    form.onchange = () => {
+      save.disabled = fields.every(({ binding, choices }) => choices.value === binding.id + '/' + binding.version);
+    };
+    byId('role-bind-cancel').onclick = () => edit.close();
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      for (const { binding, choices } of fields) {
+        const [id, selectedVersion] = choices.value.split('/');
+        binding.id = id;
+        binding.version = Number(selectedVersion);
+      }
+      refresh();
+      edit.close();
+      byId('roles-feedback').textContent = '已保存' + name + '的绑定';
+    };
+    edit.showModal();
+    fields[0].choices.focus();
+  }
 
   function renderCatalog() {
     byId('role-node-count').textContent = roleNodes.length;
@@ -34,35 +75,27 @@
       node.className = 'role-card role-node';
       const heading = document.createElement('strong');
       heading.textContent = name;
-      node.append(heading);
-      for (const trigger of Object.keys(triggers)) {
-        const key = `${stage}/${trigger}`;
-        const label = document.createElement('div');
-        label.textContent = triggerNames[trigger];
-        const binding = bindings.get(key);
-        const choices = document.createElement('preview-choice');
-        choices.setAttribute('label', name + ' · ' + triggerNames[trigger]);
-        choices.setAttribute('placeholder', binding.id + ' · 已固定旧版');
-        choices.items = [...templates].map(([id, versions]) => [id + '/' + versions.length, id + ' · v' + versions.length]);
-        choices.value = binding.id + '/' + binding.version;
-        const save = document.createElement('button');
-        save.type = 'button';
-        save.textContent = '保存绑定';
-        save.disabled = true;
-        choices.onchange = () => { save.disabled = choices.value === `${binding.id}/${binding.version}`; };
-        save.onclick = () => {
-          const [id, selectedVersion] = choices.value.split('/');
-          binding.id = id;
-          binding.version = Number(selectedVersion);
-          save.disabled = true;
-          byId('roles-feedback').textContent = `已保存${name}的${triggerNames[trigger]}绑定`;
-        };
-        label.append(choices);
-        const row = document.createElement('div');
-        row.className = 'controls';
-        row.append(label, save);
-        node.append(row);
-      }
+      const code = document.createElement('code');
+      code.textContent = stage;
+      const summary = document.createElement('div');
+      summary.className = 'role-chips';
+      const refresh = () => {
+        summary.replaceChildren(...Object.keys(triggers).map(trigger => {
+          const binding = bindings.get(stage + '/' + trigger);
+          const chip = document.createElement('span');
+          chip.className = 'role-badge';
+          chip.textContent = triggerNames[trigger] + ' · ' + binding.id + ' · v' + binding.version;
+          return chip;
+        }));
+      };
+      refresh();
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'catalog-edit';
+      button.textContent = '编辑绑定';
+      button.setAttribute('aria-label', '编辑' + name + '的绑定');
+      button.onclick = () => editBindings(stage, name, triggers, refresh);
+      node.append(heading, code, summary, button);
       return node;
     }));
     roleList.replaceChildren(...[...templates].map(([id, versions]) => {
@@ -104,8 +137,8 @@
     feedback.textContent = `已保存 v${versions.length}，当前触发项保留所选版本`;
   };
   byId('role-add').onclick = () => {
-    create.innerHTML = `<form><h2 id="role-edit-dialog-title">新增角色</h2>
-      <label>角色 ID <input name="id" required pattern="[a-z][a-z0-9\\-]*" maxlength="80"></label>
+    create.innerHTML = `<form><h2 id="role-edit-dialog-title">新增提示词</h2>
+      <label>提示词 ID <input name="id" required pattern="[a-z][a-z0-9\\-]*" maxlength="80"></label>
       <label>提示词 <textarea name="prompt" required maxlength="16000" rows="7"></textarea></label>
       <p id="role-create-error" role="alert"></p>
       <div class="controls"><button type="button" id="role-create-close">取消</button><button type="submit">创建</button></div></form>`;
@@ -116,7 +149,7 @@
       const id = values.get('id').trim();
       const text = values.get('prompt').trim();
       if (templates.has(id) || !text) {
-        byId('role-create-error').textContent = templates.has(id) ? '此角色 ID 已存在' : '请输入提示词';
+        byId('role-create-error').textContent = templates.has(id) ? '此提示词 ID 已存在' : '请输入提示词';
         return;
       }
       templates.set(id, [text]);

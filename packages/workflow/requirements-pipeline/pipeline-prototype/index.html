@@ -163,27 +163,37 @@
 
     <section aria-labelledby="role-nodes-heading">
       <header class="role-toolbar catalog-header">
-        <h2 id="role-nodes-heading">角色节点（<span id="role-node-count"></span>）</h2>
-        <button type="button" class="button primary" disabled title="角色节点由 Host 阶段定义">新增角色节点</button>
+        <h2 id="role-nodes-heading">执行角色（<span id="role-node-count"></span>）</h2>
       </header>
       <ul class="role-grid" id="role-nodes"></ul>
     </section>
 
     <section aria-labelledby="role-list-heading">
       <header class="role-toolbar catalog-header">
-        <h2 id="role-list-heading">角色（<span id="role-count"></span>）</h2>
-        <button type="button" class="button primary" id="role-add">新增角色</button>
+        <h2 id="role-list-heading">角色提示词（<span id="role-count"></span>）</h2>
+        <button type="button" class="button primary" id="role-add">新增提示词</button>
       </header>
       <ul class="role-grid" id="role-list"></ul>
     </section>
 
     <dialog class="catalog-dialog" id="role-edit-dialog" aria-labelledby="role-edit-dialog-title"></dialog>
 
-    <section class="role-model-panel" aria-labelledby="role-model-title">
-      <h2 id="role-model-title">模型配置</h2>
-      <label><input type="checkbox" disabled> 启用模型分级</label>
-      <p class="muted">阶段调用使用配置当前选择的模型和 Agent 预设。</p>
-    </section>
+    <dialog class="catalog-dialog" id="role-bind-dialog" aria-labelledby="role-bind-title">
+      <form>
+        <h2 id="role-bind-title"></h2>
+        <div class="role-identity">
+          <label>角色 ID<input name="role" readonly></label>
+          <label>所属阶段<input name="stage" readonly></label>
+        </div>
+        <div class="role-bindings"></div>
+        <p class="muted">仅列出最新版本。已有运行和重试保留原版本。</p>
+        <p class="muted">离线演示只保存本页的提示词绑定。请在插件中配置模型和工具限制。</p>
+        <div class="controls dialog-actions">
+          <button type="button" id="role-bind-cancel">取消</button>
+          <button type="submit" class="button primary">保存执行角色</button>
+        </div>
+      </form>
+    </dialog>
 
     <form class="role-prompt" id="role-prompt-form" aria-labelledby="role-prompt-title">
       <h2 id="role-prompt-title" tabindex="-1"></h2>
