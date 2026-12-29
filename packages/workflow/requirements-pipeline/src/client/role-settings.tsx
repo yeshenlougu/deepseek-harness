@@ -3,58 +3,58 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActiveStage, PipelineModelCatalog, PipelineModel, RoleProfile } from '../types.ts'
+import { SelectField, selectItem } from './select-field.tsx'
 import { latestBindings, PromptSelect } from './prompt-select.tsx'
 import { stages, triggers, usePipelineAction } from './view.ts'
 import type { Commands, T, View } from './view.ts'
 import css from './workflows.module.css'
 
+function modelKey(model: PipelineModel): string {
+  return JSON.stringify([model.provider, model.model])
+}
+
 /** Discover providers on request and retain a saved unavailable selection for repair.
  * @param props - Optional override, inherited selection label and owner commands.
  * @returns A provider/model selector and its supported reasoning efforts.
  */
-export function ModelPicker({ commands, t, value, change, node = false }: {
+export function ModelPicker({ commands, t, value, change, node = false, disabled }: {
   commands: Pick<Commands, 'modelCatalog'>
   t: T
   value: PipelineModel | undefined
   change: (value: PipelineModel | undefined) => void
   node?: boolean
+  disabled: boolean
 }) {
   const [catalog, setCatalog] = useState<PipelineModelCatalog>()
   const { action, busy, failure } = usePipelineAction(t)
   const request = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => { request.current?.abort() }, [])
   const options = catalog?.options ?? []
-  const index = options.findIndex(option => option.provider === value?.provider && option.model === value.model)
-  const effort = options[index]?.efforts ?? []
+  const active = options.find(option => option.provider === value?.provider && option.model === value.model)
+  const efforts = active?.efforts ?? []
+  const inherited = t(node ? 'roleModelInherited' : 'roleModelDefault') + (!node && catalog ? ' · ' + catalog.current.model : '')
+  const models = options.map(entry => ({
+    id: modelKey(entry), label: entry.provider + ' / ' + entry.name + ' · ' + entry.model,
+    value: { provider: entry.provider, model: entry.model },
+  }))
+  if (value && !active) models.unshift({ id: modelKey(value), label: value.provider + ' / ' + value.model, value })
+  const effortItems = efforts.map(option => selectItem(option.id, option.name))
+  if (value?.reasoningEffort && !efforts.some(option => option.id === value.reasoningEffort)) {
+    effortItems.unshift(selectItem(value.reasoningEffort, value.reasoningEffort))
+  }
   return <div className={css.summary}>
     <div className={css.bar}>
-      <label className={css.field}>{t('roleSelectModel')}
-        <select value={value ? index : ''} disabled={busy} onChange={(event) => {
-          const selected = event.currentTarget.value
-          const option = selected ? options[Number(selected)] : undefined
-          change(option ? { provider: option.provider, model: option.model } : undefined)
-        }}>
-          <option value="">{t(node ? 'roleModelInherited' : 'roleModelDefault')}{!node && catalog && ` · ${catalog.current.model}`}</option>
-          {value && index < 0 && <option value={-1}>{value.provider} / {value.model}</option>}
-          {options.map((entry, i) => <option key={i} value={i}>{entry.provider} / {entry.name} · {entry.model}</option>)}
-        </select>
-      </label>
-      <Button variant="outline" disabled={busy} onClick={() => {
+      <SelectField<PipelineModel | undefined> t={t} className={css.field} label={t('roleSelectModel')} selectedId={value ? modelKey(value) : ''}
+        disabled={busy || disabled} change={change} items={[{ id: '', label: inherited, value: undefined }, ...models]} />
+      <Button variant="outline" disabled={busy || disabled} onClick={() => {
         const controller = new AbortController()
         request.current = controller
         action(() => commands.modelCatalog(controller.signal), setCatalog)
       }}>{t('roleCatalog')}</Button>
     </div>
-    {value && (!!effort.length || value.reasoningEffort) && <label className={css.field}>{t('roleEffort')}
-      <select value={value.reasoningEffort ?? ''} onChange={(event) => {
-        change({ ...value, reasoningEffort: event.currentTarget.value || undefined })
-      }}>
-        <option value="">{t('roleEffortDefault')}</option>
-        {value.reasoningEffort && !effort.some(option => option.id === value.reasoningEffort)
-          && <option value={value.reasoningEffort}>{value.reasoningEffort}</option>}
-        {effort.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-      </select>
-    </label>}
+    {value && effortItems.length > 0 && <SelectField t={t} label={t('roleEffort')} selectedId={value.reasoningEffort ?? ''}
+      items={[selectItem('', t('roleEffortDefault')), ...effortItems]} disabled={busy || disabled}
+      change={(reasoningEffort) => { change({ ...value, reasoningEffort: reasoningEffort || undefined }) }} />}
     {!!catalog?.unavailable.length && <p className={css.error}>{t('roleCatalogFailure', { providers: catalog.unavailable.join(', ') })}</p>}
     {failure && <p className={css.error} role="alert">{failure}</p>}
   </div>
@@ -103,13 +103,10 @@ export function RoleSettings({ commands, state, t, busy: unavailable }: View) {
     </header>
     <p className={css.subtle}>{t('roleSelectionHint')}</p>
     <div className={css.fields}>
-      {!creating && <label className={css.field}>{t('roleProfileSelect')}
-        <select value={id} disabled={disabled || !!draft} onChange={(event) => { setId(event.currentTarget.value); setSaved(false) }}>
-          {[...profiles.values()].map(profile => <option key={profile.id} value={profile.id}>
-            {profile.name === profile.stage ? t(profile.stage) : profile.name} · {profile.id}
-          </option>)}
-        </select>
-      </label>}
+      {!creating && <SelectField t={t} label={t('roleProfileSelect')} selectedId={id} disabled={disabled || !!draft}
+        items={[...profiles.values()].map(profile => selectItem(profile.id,
+          (profile.name === profile.stage ? t(profile.stage) : profile.name) + ' · ' + profile.id))}
+        change={(next) => { setId(next); setSaved(false) }} />}
       <label className={css.field}>{t('roleProfileId')}
         <input value={value.id} disabled={!creating || disabled} maxLength={80}
           onChange={(event) => { change({ id: event.currentTarget.value }) }} />
@@ -118,12 +115,9 @@ export function RoleSettings({ commands, state, t, busy: unavailable }: View) {
         <input value={value.name} disabled={disabled} maxLength={100}
           onChange={(event) => { change({ name: event.currentTarget.value }) }} />
       </label>
-      <label className={css.field}>{t('flowRole')}
-        <select value={value.stage} disabled={!creating || disabled} onChange={(event) => {
-          const stage = roles.find(role => role === event.currentTarget.value)
-          if (stage) change({ stage, calls: newCalls(stage) })
-        }}>{roles.map(role => <option key={role} value={role}>{t(role)}</option>)}</select>
-      </label>
+      <SelectField t={t} label={t('flowRole')} selectedId={value.stage} disabled={!creating || disabled}
+        items={roles.map(role => selectItem(role, t(role)))}
+        change={(stage) => { change({ stage, calls: newCalls(stage) }) }} />
       {triggers.map((trigger) => {
         const binding = value.calls[trigger]
         if (!binding) return null
@@ -131,7 +125,7 @@ export function RoleSettings({ commands, state, t, busy: unavailable }: View) {
           change={(next) => { change({ calls: { ...value.calls, [trigger]: next } }) }} />
       })}
     </div>
-    <ModelPicker commands={commands} t={t} value={value.model} change={(model) => { change({ model }) }} />
+    <ModelPicker commands={commands} t={t} disabled={disabled} value={value.model} change={(model) => { change({ model }) }} />
     <label className={css.field}>{t('roleDeny')}
       <textarea value={value.deniedTools.join('\n')} rows={2} disabled={disabled}
         onChange={(event) => { change({ deniedTools: event.currentTarget.value.split('\n') }) }} />

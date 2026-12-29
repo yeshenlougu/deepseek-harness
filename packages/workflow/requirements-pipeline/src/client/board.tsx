@@ -18,6 +18,7 @@ import type {
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
 import { automaticEnabled, configurableStage, executionRole, offersDesign, standardDelivery } from '../workflow-policy.ts'
+import { SelectField, selectItem } from './select-field.tsx'
 import { BoardSchedule } from './board-schedule.tsx'
 import { Activity, FullHistory } from './activity.tsx'
 import { ChangeRequestLink } from './delivery.tsx'
@@ -137,11 +138,12 @@ interface RepositorySelection {
   related: RepositoryId[]
 }
 
-function RepositoryFields({ repositories, selection, onChange, analysis, t }: {
+function RepositoryFields({ repositories, selection, onChange, analysis, disabled, t }: {
   repositories: readonly Repository[]
   selection: RepositorySelection
   onChange: (selection: RepositorySelection) => void
   analysis?: boolean
+  disabled: boolean
   t: T
 }) {
   const id = useId()
@@ -163,15 +165,9 @@ function RepositoryFields({ repositories, selection, onChange, analysis, t }: {
       {repositories.map(repo => <Checkbox key={repo.id} className={css.formChoice} label={repo.path}
         checked={repo.id === primary || related.includes(repo.id)} onChange={(checked) => { toggle(repo.id, checked) }} />)}
     </div>}
-    {selected.length > 1 && <div className={css.createField}>
-      <label htmlFor={`${id}-primary`}>{t('repository')}</label>
-      <select id={`${id}-primary`} value={primary ?? ''} onChange={(event) => {
-        const next = selected.find(repo => repo.id === event.currentTarget.value)
-        if (next) onChange({ primary: next.id, related: selected.filter(repo => repo !== next).map(repo => repo.id) })
-      }}>
-        {selected.map(repo => <option value={repo.id} key={repo.id}>{repo.path}</option>)}
-      </select>
-    </div>}
+    {selected.length > 1 && <SelectField t={t} disabled={disabled} label={t('repository')} selectedId={primary ?? undefined} placeholder={t('select')}
+      items={selected.map(repo => selectItem(repo.id, repo.path))}
+      change={(next) => { onChange({ primary: next, related: selected.filter(repo => repo.id !== next).map(repo => repo.id) }) }} />}
   </fieldset>
 }
 
@@ -368,16 +364,10 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
             {markdownError && <p className={css.notice} role="alert">{t(markdownError)}</p>}
           </div>
         </div>
-        <div className={boardCss.formRow}>
-          <label htmlFor={`${formId}-priority`}>{t('priority')}</label>
-          <select id={`${formId}-priority`} value={priority} onChange={(event) => {
-            const next = priorities.find(value => value === event.currentTarget.value)
-            if (next !== undefined) setPriority(next)
-          }}>
-            {priorities.map(value => <option value={value} key={value}>{t(value)}</option>)}
-          </select>
-        </div>
-        <RepositoryFields repositories={repositories} selection={selection} onChange={setSelection} analysis={flow.analysis} t={t} />
+        <SelectField t={t} disabled={busy || readOnly} label={t('priority')} className={boardCss.formRow} selectedId={priority}
+          items={priorities.map(value => selectItem(value, t(value)))} change={setPriority} />
+        <RepositoryFields repositories={repositories} selection={selection} onChange={setSelection}
+          analysis={flow.analysis} disabled={busy || readOnly} t={t} />
         {requiresRelated && <p className={css.notice}>{t('relatedRequired')}</p>}
         {flow.analysis && <AnalysisWorkspaceFields workspace={workspace} directoryName={directoryName}
           setDirectoryName={setDirectoryName} t={t} />}
@@ -437,7 +427,8 @@ function EditRepositories({ item, repositories, commands, t, locked, readOnly, o
     }}>
       {item.repo === null && item.stage === 'design' && <p className={css.meta}>{t('pipelineBind')}</p>}
       <fieldset className={css.formFields} disabled={busy || disabled}>
-        <RepositoryFields repositories={repositories} selection={selection} onChange={setSelection} analysis={changingPlan} t={t} />
+        <RepositoryFields repositories={repositories} selection={selection} onChange={setSelection}
+          analysis={changingPlan} disabled={busy || disabled} t={t} />
         {changingPlan && <AnalysisWorkspaceFields workspace={workspace} directoryName={directoryName}
           setDirectoryName={setDirectoryName} t={t} />}
       </fieldset>
@@ -886,6 +877,10 @@ function RequirementCard({ item, progress, runs, commands, readOnly, multi, sele
 }
 
 const laneLimits = ['30', '10', 'all'] as const
+const statusLabels = {
+  all: 'activityAll', review: 'activityPending', active: 'running', blocked: 'blocked',
+  failed: 'runFailed', manual: 'boardWaitManual', checkout: 'repositoryBusy',
+} as const satisfies Record<string, Key>
 const automationOrder = stages
 const monitorOrder = [...automationOrder].reverse()
 
@@ -1041,7 +1036,8 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
         {design && <DesignChoice mode={designMode} change={setDesignMode} state={state} t={t} disabled={busy || readOnly} />}
         <label>{t('boardImportTitles')}<textarea name="titles" value={titles} onChange={(event) => { setTitles(event.currentTarget.value) }}
           maxLength={importLimit * 201} required rows={6} /></label>
-        <RepositoryFields repositories={state.repositories} selection={selection} onChange={setSelection} analysis={false} t={t} />
+        <RepositoryFields repositories={state.repositories} selection={selection} onChange={setSelection}
+          analysis={false} disabled={busy || readOnly} t={t} />
         {requiresRelated && <p className={css.notice}>{t('relatedRequired')}</p>}
         <Checkbox className={css.formChoice} label={t('boardImportSchedule')} checked={start} onChange={setStart} />
       </fieldset>}
@@ -1164,27 +1160,15 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
   return <div className={boardCss.workspace}>
     <section className={boardCss.toolbar} aria-label={t('boardTools')}>
       <div className={boardCss.controls}>
-        <select className={boardCss.select} aria-label={t('activityFilter')} value={statusFilter}
-          onChange={(event) => { setStatusFilter(event.currentTarget.value) }}>
-          <option value="all">{t('activityAll')}</option>
-          <option value="review">{t('activityPending')}</option>
-          <option value="active">{t('running')}</option>
-          <option value="blocked">{t('blocked')}</option>
-          <option value="failed">{t('runFailed')}</option>
-          <option value="manual">{t('boardWaitManual')}</option>
-          <option value="checkout">{t('repositoryBusy')}</option>
-        </select>
-        <select className={boardCss.select} aria-label={t('boardLimit')} value={limit} onChange={(event) => {
-          setLimit(laneLimits.find(entry => entry === event.currentTarget.value) ?? '30')
-        }}>
-          {laneLimits.map(value => <option key={value} value={value}>{value === 'all' ? t('boardLimitAll') : t('boardPerLane', { count: value })}</option>)}
-        </select>
+        <SelectField t={t} compact hideLabel label={t('activityFilter')} selectedId={statusFilter}
+          items={Object.entries(statusLabels).map(([value, key]) => selectItem(value, t(key)))} change={setStatusFilter} />
+        <SelectField t={t} compact hideLabel label={t('boardLimit')} selectedId={limit}
+          items={laneLimits.map(value => selectItem(value, value === 'all' ? t('boardLimitAll') : t('boardPerLane', { count: value })))}
+          change={setLimit} />
         <Input ref={search} className={boardCss.search ?? ''} type="search" aria-label={t('search')} placeholder={t('boardSearchPlaceholder')}
           value={query} onChange={(event) => { setQuery(event.currentTarget.value) }} icon={<IconSearchOutlineRegular size={14} />} />
-        <select className={boardCss.select} aria-label={t('boardSort')} value={sort}
-          onChange={(event) => { setSort(event.currentTarget.value === 'latest' ? 'latest' : 'execution') }}>
-          <option value="execution">{t('boardExecutionOrder')}</option><option value="latest">{t('boardLastInvocation')}</option>
-        </select>
+        <SelectField t={t} compact hideLabel label={t('boardSort')} selectedId={sort}
+          items={[selectItem('execution', t('boardExecutionOrder')), selectItem('latest', t('boardLastInvocation'))]} change={setSort} />
         <Button variant="outline" size="sm" disabled={!onRefresh || refreshing} onClick={onRefresh}
           icon={<IconRefreshOutlineRegular size={14} />}>{t('boardRefresh')}</Button>
         <Button variant="primary" size="sm" disabled={readOnly} onClick={() => { setDialog('create') }}

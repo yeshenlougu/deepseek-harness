@@ -9,6 +9,7 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { closedSession, isDiscussion, openDiscussion } from '../discussions.ts'
 import { nodeFor, previewDecision, publishedWorkflow } from '../graph.ts'
+import { SelectField, selectItem } from './select-field.tsx'
 import { nodeTitle } from './workflow-editor.ts'
 import type { PipelineState, Requirement, Run, Stage } from '../types.ts'
 import { workflowDocumentLimit } from '../workflow-documents.ts'
@@ -166,10 +167,9 @@ function Preview({ state, id, run, item, api, readOnly, t, previous }: {
   if (!target) return <p className={css.empty}>{t('boardDocumentMissing')}</p>
   return <section className={css.preview} aria-label={previewLabel(t, run.stage)}>
     <header className={css.previewHeader}>
-      {targets.length === 1 ? <code>{target.fileName}</code> : <select aria-label={t('boardDocumentTabs')} value={target.nodeId}
-        disabled={busy || editing} onChange={(event) => { setSelected(event.currentTarget.value) }}>
-        {targets.map(doc => <option key={doc.nodeId} value={doc.nodeId}>{doc.fileName}</option>)}
-      </select>}
+      {targets.length === 1 ? <code>{target.fileName}</code> : <SelectField t={t} compact hideLabel label={t('boardDocumentTabs')}
+        selectedId={target.nodeId} disabled={busy || editing} change={setSelected}
+        items={targets.map(doc => selectItem(doc.nodeId, doc.fileName))} />}
       <span className={archived ? css.archived : css.draft}>{t(archived ? 'pipelineArchived' : 'pipelineDraft')}</span>
       {allowed && !editing && <Button size="sm" onClick={() => { setEdit({ nodeId: target.nodeId, expected: saved, value: saved ?? '' }) }}>{t('boardEditDocument')}</Button>}
     </header>

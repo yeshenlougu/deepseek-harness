@@ -3,6 +3,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
   font: var(--dsw-font-xs-13);
 }
 .field .choice {
@@ -12,6 +13,11 @@
   gap: 8px;
   font: var(--dsw-font-s-14);
 }
+.field[data-compact='true'] .choice { font: inherit; }
+.searchMenu[data-match-anchor-width][data-anchor-side] {
+  min-width: min(max(216px, anchor-size(width)), calc(100vw - 24px));
+}
+.option { white-space: normal; overflow-wrap: anywhere; }
 .choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choice > svg { flex: none; width: 16px; height: 16px; color: var(--dsw-alias-label-secondary); }
 

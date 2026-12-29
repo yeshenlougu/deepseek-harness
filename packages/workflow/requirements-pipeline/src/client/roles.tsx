@@ -3,6 +3,7 @@
 import { useId, useRef, useState } from 'react'
 import { Button, Input, Modal, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActiveStage, Binding, PipelineState, Template, Trigger } from '../types.ts'
+import { SelectField, selectItem } from './select-field.tsx'
 import { RoleSettings } from './role-settings.tsx'
 import { configurableStage } from '../workflow-policy.ts'
 import type { Key } from './locale.ts'
@@ -173,15 +174,9 @@ function PromptEditor({ template, draft, setDraft, panelId, state, t, commands, 
       </form>
     </div>
     <div id={`${panelId}-source-view`} role="tabpanel" aria-labelledby={`${panelId}-source`} hidden={mode !== 'source'} className={css.editorPane}>
-      <label className={css.versionField}>
-        {t('roleVersionChoice')}
-        <select className={css.control} value={source.version}
-          onChange={(event) => { setSourceVersion(Number(event.currentTarget.value)) }}>
-          {template.versions.slice().reverse().map(version => <option key={version.version} value={version.version}>
-            {t('roleVersion', { version: version.version })}
-          </option>)}
-        </select>
-      </label>
+      <SelectField t={t} className={css.versionField} label={t('roleVersionChoice')} selectedId={String(source.version)}
+        items={template.versions.toReversed().map(({ version }) => selectItem(version, t('roleVersion', { version })))}
+        change={setSourceVersion} />
       <textarea className={css.prompt} aria-label={t('roleMarkdown')} readOnly spellCheck={false} rows={13} value={source.prompt} />
       <Button variant="outline" className={css.startAction} disabled={busy} onClick={() => {
         if (!draft) setEditingVersion(source.version)

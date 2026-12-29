@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Requirement, RollbackPlan } from '../types.ts'
 import type { Commands, T } from './view.ts'
+import { SelectField, selectItem } from './select-field.tsx'
 import { usePipelineAction } from './view.ts'
 import css from './board.module.css'
 
@@ -45,11 +46,9 @@ export function RollbackDialog({ item, visit, commands, t, onClose }: {
     {!plan && !loadFailed && <p role="status">{t('loading')}</p>}
     {plan && <div className={css.rollbackBody}>
       <p>{t('boardRollbackFlow', { from: t(plan.from), to: t(plan.to) })}</p>
-      {(plan.predecessors?.length ?? 0) > 1 && <label className={css.operationField}>{t('flowMapped')}
-        <select value={target ?? plan.predecessors?.[0]?.visit} onChange={(event) => { setTarget(Number(event.currentTarget.value)) }}>
-          {plan.predecessors?.map(entry => <option key={entry.visit} value={entry.visit}>{entry.nodeId} · {t(entry.stage)}</option>)}
-        </select>
-      </label>}
+      {plan.predecessors && plan.predecessors.length > 1 && <SelectField t={t} label={t('flowMapped')} disabled={busy || stale}
+        selectedId={String(target ?? plan.predecessors[0]?.visit)} change={setTarget}
+        items={plan.predecessors.map(entry => selectItem(entry.visit, entry.nodeId + ' · ' + t(entry.stage)))} />}
       {plan.running && <p>{t('boardRollbackStopsWork')}</p>}
       <label className={css.operationField}>{t('boardRollbackReason')}
         <textarea rows={3} maxLength={4000} disabled={busy} value={reason} onChange={(event) => { setReason(event.currentTarget.value) }} />

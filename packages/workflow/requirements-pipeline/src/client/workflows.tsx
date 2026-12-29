@@ -2,7 +2,7 @@
 /** Published workflow selection and node editor for the owner's profile. */
 import { useState } from 'react'
 import { Button, Checkbox } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { SelectField } from './select-field.tsx'
+import { SelectField, selectItem } from './select-field.tsx'
 import { ModelPicker } from './role-settings.tsx'
 import { simulateWorkflow, starterWorkflows, workNode } from '../graph.ts'
 import { approvalPolicy } from '../results.ts'
@@ -55,6 +55,14 @@ export function useWorkflowSelection(state: WorkflowCatalog) {
   return [available ? selected : undefined, change] as const
 }
 
+function publishedChoices(workflow: WorkflowTemplate, preferred: WorkflowReference | undefined, t: T) {
+  return workflow.versions.toReversed().map(({ version }) => {
+    const isDefault = workflow.id === preferred?.template && version === preferred.version
+    const label = t('roleVersion', { version }) + (isDefault ? ' · ' + t('flowDefaultMark') : '')
+    return { id: String(version), label, value: { template: workflow.id, version } }
+  })
+}
+
 /** Offer each enabled workflow once and expose a version choice only when needed.
  * @param props - Profile, selected workflow, labels and form controls.
  * @returns Workflow menu and optional published version menu.
@@ -73,16 +81,12 @@ export function WorkflowPicker({ state, t, selected, change, disabled }: {
     return [{ id: workflow.id, label: workflowTitle(workflow, t), value: { template: workflow.id, version } }]
   }) ?? []
   const current = state.workflows?.find(workflow => workflow.id === selected?.template)
-  const versions = current?.versions.toReversed().map(({ version }) => {
-    const isDefault = current.id === state.defaultWorkflow?.template && version === state.defaultWorkflow.version
-    const label = t('roleVersion', { version }) + (isDefault ? ' · ' + t('flowDefaultMark') : '')
-    return { id: String(version), label, value: { template: current.id, version } }
-  }) ?? []
+  const versions = current ? publishedChoices(current, state.defaultWorkflow, t) : []
   return <div className={css.picker}>
-    <SelectField label={t('flowChoose')} items={workflows} selectedId={selected?.template} placeholder={t('select')}
+    <SelectField t={t} label={t('flowChoose')} items={workflows} selectedId={selected?.template} placeholder={t('select')}
       disabled={disabled} change={change} />
     {!selected && <span role="alert" className={css.error}>{t('flowChooseAgain')}</span>}
-    {versions.length > 1 && <SelectField label={t('flowVersion')} items={versions} selectedId={String(selected?.version)}
+    {versions.length > 1 && <SelectField t={t} label={t('flowVersion')} items={versions} selectedId={String(selected?.version)}
       placeholder={t('select')} disabled={disabled} change={change} />}
   </div>
 }
@@ -96,12 +100,8 @@ function Choice<Value extends string>({ caption, options, value, change, t, disa
   t: T
 }) {
   const keys = Object.keys(options) as Value[]
-  return <label className={css.field}>{t(caption)}
-    <select value={value} disabled={disabled} onChange={(event) => {
-      const selected = keys.find(key => key === event.currentTarget.value)
-      if (selected) change(selected)
-    }}>{keys.map(key => <option key={key} value={key}>{t(options[key])}</option>)}</select>
-  </label>
+  return <SelectField t={t} label={t(caption)} className={css.field} selectedId={value} disabled={disabled} change={change}
+    items={keys.map(key => selectItem(key, t(options[key])))} />
 }
 
 function Documents({ node, t, update }: {
@@ -145,7 +145,8 @@ function Documents({ node, t, update }: {
   </div>
 }
 
-function NodeFields({ node, graph, update, t, state, commands }: {
+function NodeFields({ node, graph, update, t, state, commands, disabled }: {
+  disabled: boolean
   state: PipelineState
   commands: WorkflowCommands
   node: WorkflowNode
@@ -176,36 +177,25 @@ function NodeFields({ node, graph, update, t, state, commands }: {
       <label className={css.field}>{t('flowNodeName')}
         <input value={node.name} maxLength={100} onChange={(event) => { update({ name: event.currentTarget.value }) }} />
       </label>
-      <Choice caption="flowKind" options={kinds} value={node.kind} change={changeKind} t={t} />
-      {workNode(node) && <label className={css.field}>{t('flowRole')}
-        <select value={node.stage} onChange={(event) => {
-          update({ stage: roles.find(value => value === event.currentTarget.value), role: undefined })
-        }}>
-          {roles.filter(role => node.kind === 'human' || (node.kind === 'discussion') === (role === 'design' || role === 'acceptance'))
-            .map(role => <option value={role} key={role}>{t(role)}</option>)}
-        </select>
-      </label>}
+      <Choice disabled={disabled} caption="flowKind" options={kinds} value={node.kind} change={changeKind} t={t} />
+      {workNode(node) && <SelectField t={t} disabled={disabled} label={t('flowRole')} selectedId={node.stage}
+        items={roles.filter(role => node.kind === 'human' || (node.kind === 'discussion') === (role === 'design' || role === 'acceptance'))
+          .map(role => selectItem(role, t(role)))}
+        change={(stage) => { update({ stage, role: undefined }) }} />}
       {designNode(node) && <p className={css.designHelp}>{t('flowDesignHelp')}</p>}
-      {node.kind === 'end' && <label className={css.field}>{t('flowCompletion')}
-        <select value={node.completionRole ?? ''} onChange={(event) => {
-          const completionRole = roles.find(value => value === event.currentTarget.value)
+      {node.kind === 'end' && <SelectField t={t} disabled={disabled} label={t('flowCompletion')} selectedId={node.completionRole ?? ''}
+        items={[{ id: '', value: undefined, label: t('flowUnbound') }, ...roles.map(role => selectItem(role, t(role)))]}
+        change={(completionRole) => {
           update({ completionRole, automatic: !!completionRole && !!node.automatic,
             documents: completionRole ? node.documents ?? [defaultNames.done] : undefined })
-        }}>
-          <option value="">{t('flowUnbound')}</option>
-          {roles.map(role => <option value={role} key={role}>{t(role)}</option>)}
-        </select>
-      </label>}
-      {node.kind === 'condition' && <Choice caption="flowPredicate" options={predicates} value={node.condition ?? 'has-repository'}
+        }} />}
+      {node.kind === 'condition' && <Choice disabled={disabled} caption="flowPredicate" options={predicates} value={node.condition ?? 'has-repository'}
         change={(condition) => { update({ condition }) }} t={t} />}
-      {(node.kind === 'split' || node.kind === 'join') && <label className={css.field}>{t('flowPair')}
-        <select value={node.pair ?? ''} onChange={(event) => { update({ pair: event.currentTarget.value || undefined }) }}>
-          <option value="">{t('select')}</option>
-          {graph.nodes.filter(value => value.kind === (node.kind === 'split' ? 'join' : 'split')).map(value =>
-            <option key={value.id} value={value.id}>{nodeTitle(value, t)}</option>)}
-        </select>
-      </label>}
-      {executable && <Choice caption="flowWorkspace" options={workspaces} value={node.workspace ?? 'primary'} t={t}
+      {(node.kind === 'split' || node.kind === 'join') && <SelectField t={t} disabled={disabled} label={t('flowPair')} selectedId={node.pair ?? ''}
+        items={[selectItem('', t('select')), ...graph.nodes.filter(value => value.kind === (node.kind === 'split' ? 'join' : 'split'))
+          .map(value => selectItem(value.id, nodeTitle(value, t)))]}
+        change={(pair) => { update({ pair: pair || undefined }) }} />}
+      {executable && <Choice disabled={disabled} caption="flowWorkspace" options={workspaces} value={node.workspace ?? 'primary'} t={t}
         change={(workspace) => { update({ workspace, relatedIndex: workspace === 'related' ? 0 : undefined }) }} />}
       {executable && node.workspace === 'related' && <label className={css.field}>{t('flowIndex')}
         <input type="number" min={1} max={50} value={(node.relatedIndex ?? 0) + 1}
@@ -217,15 +207,13 @@ function NodeFields({ node, graph, update, t, state, commands }: {
       <Documents node={node} t={t} update={update} />
     </>}
     {executable && <>
-      <label className={css.field}>{t('roleProfileSelect')}
-        <select value={node.role ?? ''} onChange={(event) => { update({ role: event.currentTarget.value || undefined }) }}>
-          <option value="">{t('flowBuiltIn')}</option>
-          {state.roleProfiles?.filter(profile => profile.stage === node.stage && profile.id !== profile.stage).map(profile =>
-            <option key={profile.id} value={profile.id}>{profile.name}</option>)}
-        </select>
-      </label>
+      <SelectField t={t} disabled={disabled} label={t('roleProfileSelect')} selectedId={node.role ?? ''}
+        items={[selectItem('', t('flowBuiltIn')), ...(state.roleProfiles ?? [])
+          .filter(profile => profile.stage === node.stage && profile.id !== profile.stage)
+          .map(profile => selectItem(profile.id, profile.name))]}
+        change={(role) => { update({ role: role || undefined }) }} />
       <Documents node={node} t={t} update={update} />
-      <ModelPicker commands={commands} t={t} value={node.model} node change={(model) => { update({ model }) }} />
+      <ModelPicker disabled={disabled} commands={commands} t={t} value={node.model} node change={(model) => { update({ model }) }} />
       <label className={css.field}>{t('roleDeny')}
         <textarea rows={2} value={node.deniedTools?.join('\n') ?? ''} onChange={(event) => {
           update({ deniedTools: event.currentTarget.value.split('\n') })
@@ -249,7 +237,12 @@ function NodeFields({ node, graph, update, t, state, commands }: {
   </>
 }
 
-function RouteFields({ graph, node, update, t }: {
+function nodeChoices(nodes: WorkflowNode[], t: T) {
+  return nodes.map(node => selectItem(node.id, nodeTitle(node, t) + ' · ' + node.id))
+}
+
+function RouteFields({ graph, node, update, t, disabled }: {
+  disabled: boolean
   graph: WorkflowDefinition
   node: WorkflowNode
   update: (routes: WorkflowRoute[]) => void
@@ -263,18 +256,14 @@ function RouteFields({ graph, node, update, t }: {
     <h3>{t('flowRoutes')}</h3>
     {options.map((port, index) => {
       const current = port === 'branch' ? outgoing[index] : outgoing.find(value => value.port === port)
-      return <label key={index} className={css.field}>{t(ports[port])}{port === 'branch' && ` ${index + 1}`}
-        <select value={current?.target ?? ''} onChange={(event) => {
-          const target = event.currentTarget.value
+      const destinations = graph.nodes.filter(value => canConnect(value, node.id, port)
+        && (port !== 'branch' || value.id === current?.target || !outgoing.some(route => route.target === value.id)))
+      return <SelectField t={t} disabled={disabled} key={index} label={t(ports[port]) + (port === 'branch' ? ` ${index + 1}` : '')}
+        selectedId={current?.target ?? ''} items={[selectItem('', t('select')), ...nodeChoices(destinations, t)]}
+        change={(target) => {
           const routes = connect(graph, { source: node.id, target, port }, current?.target)
           if (routes !== graph.routes) update(routes)
-        }}>
-          <option value="">{t('select')}</option>
-          {graph.nodes.filter(value => canConnect(value, node.id, port)
-            && (port !== 'branch' || value.id === current?.target || !outgoing.some(route => route.target === value.id))).map(value =>
-            <option key={value.id} value={value.id}>{nodeTitle(value, t)} · {value.id}</option>)}
-        </select>
-      </label>
+        }} />
     })}
   </>
 }
@@ -374,29 +363,22 @@ export function Workflows({ state, commands, t, readOnly }: {
       </div>
     </header>
     <div className={css.bar}>
-      <label className={css.field}>{t('flowSelect')}
-        <select value={edit.template ?? ''} disabled={!!draft || busy} onChange={(event) => { open(event.currentTarget.value as WorkflowId) }}>
-          {edit.template === null && <option value="">{t('flowNew')}</option>}
-          {catalog.map(value => <option key={value.id} value={value.id}>
-            {workflowTitle(value, t)}{value.disabled && ` · ${t('flowDisabled')}`}{value.id === state.defaultWorkflow?.template && ` · ${t('flowDefaultMark')}`}
-          </option>)}
-        </select>
-      </label>
-      <label className={css.field}>{t('flowVersion')}
-        <select disabled={!!draft || busy} value={viewingDraft ? 0 : selectedVersion} onChange={(event) => {
-          setVersion(Number(event.currentTarget.value) || undefined)
+      <SelectField t={t} label={t('flowSelect')} className={css.field} selectedId={edit.template ?? undefined}
+        placeholder={t('flowNew')} disabled={!!draft || busy} change={open}
+        items={catalog.map(value => selectItem(value.id, workflowTitle(value, t)
+          + (value.disabled ? ' · ' + t('flowDisabled') : '')
+          + (value.id === state.defaultWorkflow?.template ? ' · ' + t('flowDefaultMark') : '')))} />
+      <SelectField t={t} label={t('flowVersion')} className={css.field} disabled={!!draft || busy}
+        selectedId={viewingDraft ? '0' : String(selectedVersion)}
+        items={[...(draft || current.draft ? [selectItem(0, t(draft ? 'flowUnsaved' : 'flowDraftVersion'))] : []),
+          ...publishedChoices(current, state.defaultWorkflow, t).map(({ value, label }) => selectItem(value.version, label))]}
+        change={(next) => {
+          setVersion(next || undefined)
           setInput({ ...input, fail: [] })
           clearFailure()
           setSaved(false)
           setFocus('')
-        }}>
-          {(draft || current.draft) && <option value={0}>{t(draft ? 'flowUnsaved' : 'flowDraftVersion')}</option>}
-          {current.versions.toReversed().map(entry => <option key={entry.version} value={entry.version}>
-            {t('roleVersion', { version: entry.version })}
-            {current.id === state.defaultWorkflow?.template && entry.version === state.defaultWorkflow.version && ` · ${t('flowDefaultMark')}`}
-          </option>)}
-        </select>
-      </label>
+        }} />
       <Button variant="outline" disabled={disabled || !!draft || isDefault || !selectedVersion || current.disabled || (!!current.draft && !version)}
         onClick={() => {
           if (selectedVersion) action(() => commands.setDefaultWorkflow({ template: current.id, version: selectedVersion }))
@@ -437,14 +419,10 @@ export function Workflows({ state, commands, t, readOnly }: {
             setFocus('')
           }}>{t('flowRemove')}</Button>
         </header>
-        <label className={css.field}>{t('flowSelectNode')}
-          <select value={node.id} onChange={(event) => { setFocus(event.currentTarget.value) }}>
-            {graph.nodes.map(value => <option value={value.id} key={value.id}>{nodeTitle(value, t)} · {value.id}</option>)}
-          </select>
-        </label>
+        <SelectField t={t} label={t('flowSelectNode')} selectedId={node.id} items={nodeChoices(graph.nodes, t)} change={setFocus} />
         <fieldset disabled={locked} className={css.properties}>
-          <RouteFields node={node} graph={graph} t={t} update={(routes) => { changeGraph({ routes }) }} />
-          <NodeFields node={node} graph={graph} state={state} commands={commands} t={t} update={(fields) => {
+          <RouteFields disabled={locked} node={node} graph={graph} t={t} update={(routes) => { changeGraph({ routes }) }} />
+          <NodeFields disabled={locked} node={node} graph={graph} state={state} commands={commands} t={t} update={(fields) => {
             const nodes = graph.nodes.map(value => value === node ? { ...node, ...fields } : value)
             const routes = fields.kind ? graph.routes.filter(value => value.source !== node.id) : graph.routes
             changeGraph({ nodes, routes })
@@ -467,12 +445,9 @@ export function Workflows({ state, commands, t, readOnly }: {
           <Checkbox label={t('flowPriority')} checked={input.priority === 'high'}
             onChange={(high) => { setInput({ ...input, priority: high ? 'high' : 'normal' }) }} />
         </div>
-        <label className={css.field}>{t('flowFail')}
-          <select value={input.fail[0] ?? ''} onChange={(event) => { setInput({ ...input, fail: [event.currentTarget.value].filter(Boolean) }) }}>
-            <option value="">{t('select')}</option>
-            {graph.nodes.filter(workNode).map(value => <option key={value.id} value={value.id}>{nodeTitle(value, t)}</option>)}
-          </select>
-        </label>
+        <SelectField t={t} label={t('flowFail')} selectedId={input.fail[0] ?? ''}
+          items={[selectItem('', t('select')), ...graph.nodes.filter(workNode).map(value => selectItem(value.id, nodeTitle(value, t)))]}
+          change={(id) => { setInput({ ...input, fail: id ? [id] : [] }) }} />
         {issue ? <p className={css.subtle}>{t('flowInvalidPreview')}</p> :
           <ol className={css.trace}>{simulation.steps.map((id, index) => {
             const entry = graph.nodes.find(value => value.id === id)

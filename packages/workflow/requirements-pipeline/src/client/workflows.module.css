@@ -74,7 +74,7 @@
 .fields { grid-template-columns: repeat(auto-fit, minmax(min(200px,100%), 1fr)); }
 .designHelp { grid-column: 1 / -1; color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xs-13); }
 .field { gap: 5px; font: var(--dsw-font-xs-13); }
-.field :is(select, input, textarea) {
+.field :is(input, textarea) {
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
@@ -105,6 +105,6 @@
   .view .bar button:nth-last-child(3) { grid-column: 1 / -1; }
 }
 @media (pointer: coarse) {
-  .field :is(input, select, textarea) { font-size: 16px; }
+  .field :is(input, textarea) { font-size: 16px; }
   .view .bar button, .trace button { min-block-size: 44px; }
 }

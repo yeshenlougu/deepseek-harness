@@ -33,17 +33,6 @@
 .phaseFilters { gap: 6px 8px; }
 .toolbar h2, .monitor h2 { font: var(--dsw-font-s-strong-14); }
 .search { inline-size: 11rem; max-inline-size: 100%; height: 28px; box-sizing: border-box; }
-.select {
-  min-height: 28px;
-  max-width: 100%;
-  border: 0.5px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-sm);
-  padding: 4px 8px;
-  background: var(--dsw-alias-card-fill);
-  color: inherit;
-  font: inherit;
-}
-.select:disabled { color: var(--dsw-alias-label-tertiary); opacity: 0.65; }
 .toolbar .notice { flex: 1 0 100%; color: var(--dsw-alias-state-error-primary); }
 .toggle[aria-pressed='true'] {
   color: var(--dsw-alias-state-business-primary);
@@ -410,8 +399,8 @@
 }
 
 @media (pointer: coarse) {
-  .toolbar button, .phasePill, .select, .search { min-height: 36px; }
-  .select, .search input { font-size: 16px; }
+  .toolbar button, .phasePill, .search { min-height: 36px; }
+  .search input { font-size: 16px; }
   .laneSchedule { width: 36px; min-height: 36px; }
   .requirementCard { --card-action-size: 44px; }
 }

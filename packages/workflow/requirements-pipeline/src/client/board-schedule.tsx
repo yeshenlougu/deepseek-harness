@@ -4,6 +4,7 @@ import { useId, useRef, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PipelineState, Stage } from '../types.ts'
 import type { Key } from './locale.ts'
+import { SelectField, selectItem } from './select-field.tsx'
 import { stages, usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
 import css from './board-schedule.module.css'
@@ -69,7 +70,7 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
   t: T
 }) {
   const id = useId()
-  const filterInput = useRef<HTMLSelectElement>(null)
+  const filterInput = useRef<HTMLButtonElement>(null)
   const [filter, setFilter] = useState<Filter>(initialStage)
   const [stage, setStage] = useState<Stage>(initialStage === 'all' ? 'analysis' : initialStage)
   const [kind, setKind] = useState<Rule['action']>('start')
@@ -86,6 +87,7 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
   const [expanded, setExpanded] = useState(true)
   const [status, setStatus] = useState<Key>()
   const { action, busy, failure, clearFailure } = usePipelineAction(t)
+  const stageItems = stages.map(entry => selectItem(entry, t(entry)))
   const shown = filter === 'all' ? rules : rules.filter(rule => rule.stage === filter)
   const locked = readOnly || busy
   const disabled = locked
@@ -94,13 +96,8 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
   return <Modal open title={t('boardScheduleTitle')} closeLabel={t('close')} className={css.dialog ?? ''}
     contentClassName={css.content ?? ''} onClose={() => { if (!busy) onClose() }}>
     <div className={css.body}>
-      <select className={css.filter} ref={filterInput} data-modal-autofocus aria-label={t('boardScheduleFilter')}
-        value={filter} onChange={(event) => {
-          setFilter(stages.find(entry => entry === event.currentTarget.value) ?? 'all')
-        }}>
-        <option value="all">{t('boardScheduleFilter')}</option>
-        {stages.map(entry => <option key={entry} value={entry}>{t(entry)}</option>)}
-      </select>
+      <SelectField t={t} compact hideLabel label={t('boardScheduleFilter')} className={css.filter} triggerRef={filterInput}
+        modalAutofocus selectedId={filter} change={setFilter} items={[selectItem('all', t('allStages')), ...stageItems]} />
       <div className={css.rules}>
         {shown.length > 0 && <ul className={css.list}>
           {shown.map(rule => <ScheduleRule key={rule.id} rule={rule} disabled={locked} t={t} remove={(button) => {
@@ -137,14 +134,8 @@ export function BoardSchedule({ initialStage, rules, commands, readOnly, onClose
           })
         }}>
           <div className={css.row}>
-            <label className={css.field}>{t('boardScheduleStage')}
-              <select className={css.stage} value={stage} disabled={locked} onChange={(event) => {
-                const next = stages.find(entry => entry === event.currentTarget.value)
-                if (next !== undefined) setStage(next)
-              }}>
-                {stages.map(entry => <option key={entry} value={entry}>{t(entry)}</option>)}
-              </select>
-            </label>
+            <SelectField t={t} compact label={t('boardScheduleStage')} className={css.stage} selectedId={stage} disabled={locked}
+              items={stageItems} change={(next) => { setStage(next); clearFeedback() }} />
             <fieldset className={css.field} disabled={disabled}>
               <span>{t('boardScheduleAction')}</span>
               <Segments label={t('boardScheduleAction')} name={`${id}-action`} value={kind} change={setKind}

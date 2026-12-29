@@ -5,6 +5,8 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { publishedWorkflow, workNode } from '../graph.ts'
 import { holdsCheckout, openDiscussion } from '../discussions.ts'
 import type { PipelineState, Requirement, Run } from '../types.ts'
+import { SelectField, selectItem } from './select-field.tsx'
+import { nodeTitle } from './workflow-editor.ts'
 import { Delivery } from './delivery.tsx'
 import { ReviewDialog } from './review-dialog.tsx'
 import { useWorkflowSelection, WorkflowPicker, workflowTitle } from './workflows.tsx'
@@ -94,12 +96,8 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
         <summary>{t('flowSwitch')}</summary>
         <div className={css.summary}>
           <WorkflowPicker state={state} selected={target} t={t} disabled={disabled} change={(reference) => { setTarget(reference); setNodeId('') }} />
-          <label className={css.field}>{t('flowMapped')}
-            <select value={nodeId} onChange={(event) => { setNodeId(event.currentTarget.value) }}>
-              <option value="">{t('select')}</option>
-              {candidates?.map(node => <option key={node.id} value={node.id}>{node.name} · {node.id}</option>)}
-            </select>
-          </label>
+          <SelectField t={t} label={t('flowMapped')} selectedId={nodeId} disabled={disabled || !target} change={setNodeId}
+            items={[selectItem('', t('select')), ...(candidates ?? []).map(node => selectItem(node.id, nodeTitle(node, t) + ' · ' + node.id))]} />
           <label className={css.field}>{t('reason')}
             <textarea rows={2} maxLength={4_000} value={reason} onChange={(event) => { setReason(event.currentTarget.value) }} />
           </label>

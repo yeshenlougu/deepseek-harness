@@ -13,7 +13,7 @@
 .body :is(p, h3) { margin: 0; overflow-wrap: anywhere; }
 .body :is(strong, h3) { font-weight: 500; }
 
-.filter, .stage, .date, .time {
+.date, .time {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
@@ -27,9 +27,10 @@
   font: inherit;
 }
 
-.stage:disabled, .date:disabled, .time:disabled { opacity: 0.55; }
+.date:disabled, .time:disabled { opacity: 0.55; }
 .filter { width: 12rem; }
-.stage, .date { width: 10rem; }
+.stage { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; width: 12rem; }
+.date { width: 10rem; }
 .time { width: 8rem; }
 
 .rules {
@@ -106,6 +107,6 @@
 }
 
 @media (pointer: coarse) {
-  .filter, .stage, .date, .time { min-height: 36px; font-size: 16px; }
+  .date, .time { min-height: 36px; font-size: 16px; }
   .segments span, .body button { min-height: 36px; }
 }

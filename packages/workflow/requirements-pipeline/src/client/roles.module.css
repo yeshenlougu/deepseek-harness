@@ -103,7 +103,7 @@
 .promptLabel { justify-self: start; }
 .promptTabs { flex: 0 1 auto; max-width: 100%; }
 .promptTabs button { white-space: normal; overflow-wrap: anywhere; }
-.editorPane .prompt, .dialogBody .control, .editorPane .control {
+.editorPane .prompt, .dialogBody .control {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
@@ -127,8 +127,8 @@
 .editorPane .prompt[readonly] { background: transparent; }
 .editorPane .prompt[aria-invalid='true'], .dialogBody .control[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary); }
 .startAction, .versionField { justify-self: start; }
-.field, .versionField { display: grid; min-width: 0; gap: 4px; }
-.versionField { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.field { display: grid; min-width: 0; gap: 4px; }
+.versionField { width: min(100%, 12rem); }
 .dialog { width: min(100%, 520px); max-height: 100%; }
 .dialogContent { min-height: 0; overflow-y: auto; }
 .dialogBody { font: var(--dsw-font-s-14); }
@@ -146,5 +146,5 @@
 }
 @media (pointer: coarse) {
   .view .touchAction, .view .nodeAction, .bindingRow > button { min-height: 44px; }
-  .editorPane .prompt, .editorPane .control, .dialogBody .control { font-size: 16px; }
+  .editorPane .prompt, .dialogBody .control { font-size: 16px; }
 }

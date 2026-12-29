@@ -1,23 +1,30 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { en } from '../src/client/locale.ts'
 import { Workflows } from '../src/client/workflows.tsx'
+import { ModelPicker } from '../src/client/role-settings.tsx'
 import { connect } from '../src/client/workflow-editor.ts'
 import { nodeWidth, outputPoint, placeNodes } from '../src/client/workflow-layout.ts'
 import { initialState } from './profile.client.ts'
 import { simulateWorkflow, standardWorkflow } from '../src/graph.ts'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { T } from '../src/client/view.ts'
-import type { PipelineState, WorkflowDefinition, WorkflowEdit, WorkflowId } from '../src/types.ts'
+import type { Commands, T } from '../src/client/view.ts'
+import type { PipelineModel, PipelineState, WorkflowDefinition, WorkflowEdit, WorkflowId } from '../src/types.ts'
 
 afterEach(cleanup)
 
 const t: T = (key, params) => en[key].replace(/\{(\w+)\}/gu, (token, name: string) => String(params?.[name] ?? token))
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 const input = (name: string) => screen.getByRole<HTMLInputElement>('textbox', { name })
-const select = (name: string) => screen.getByRole<HTMLSelectElement>('combobox', { name })
+const select = (label: string) => screen.getByRole<HTMLButtonElement>('button', {
+  name: name => name.startsWith(label + ' '),
+})
+const choose = (label: string, name: string) => {
+  fireEvent.click(select(label))
+  fireEvent.click(screen.getByRole('menuitem', { name }))
+}
 const node = (id: string) => within(screen.getByRole('region', { name: en.flowCanvas })).getByRole('button', { name: new RegExp(', ' + id + '$', 'u') })
 const trace = () => within(screen.getByRole('region', { name: en.flowPreview })).queryAllByRole('listitem').map(value => value.textContent)
 const check = (name: string) => screen.getByRole('checkbox', { name })
@@ -32,6 +39,61 @@ function editor(state: PipelineState = initialState(), readOnly = false) {
   return { ...view, save, commands }
 }
 
+it('switches templates and versions through the shared menu without altering the default', () => {
+  const state = initialState()
+  const standard = state.workflows![0]!
+  const quick = state.workflows![1]!
+  standard.versions.push({ ...standard.versions[0]!, version: 2, definition: quick.versions[0]!.definition })
+  standard.draft = state.workflows![3]!.versions[0]!.definition
+  quick.disabled = true
+  const { container } = editor(state)
+  expect(container.querySelector('select')).toBeNull()
+  expect(select(en.flowVersion).textContent).toBe(en.flowDraftVersion)
+  choose(en.flowVersion, 'v1 · ' + en.flowDefaultMark)
+  expect(trace()[0]).toBe(en.analysis)
+  choose(en.flowVersion, 'v2')
+  expect(trace()[0]).toBe(en.development)
+  choose(en.flowSelect, en.flowQuick + ' · ' + en.flowDisabled)
+  expect(select(en.flowKind).matches(':disabled')).toBe(true)
+  expect(select(en.flowSelect).disabled).toBe(false)
+  choose(en.flowSelect, en.flowStandard + ' · ' + en.flowDefaultMark)
+  fireEvent.click(button(en.flowClone))
+  expect(select(en.flowSelect).disabled).toBe(true)
+  expect(select(en.flowVersion).textContent).toBe(en.flowUnsaved)
+  expect(state.defaultWorkflow).toEqual({ template: standard.id, version: 1 })
+})
+
+it('filters a long model catalog and keeps saved unavailable selections visible until replaced', async () => {
+  const current = { provider: 'local', model: 'standard' }
+  const options = Array.from({ length: 10 }, (_, index) => ({
+    provider: `demo-${index}`, model: 'shared', name: 'Writer', efforts: [{ id: 'low', name: 'Low' }],
+  }))
+  const modelCatalog = vi.fn<Commands['modelCatalog']>().mockResolvedValue({
+    ok: true, value: { current, options, unavailable: [] },
+  })
+  const change = vi.fn<(value: PipelineModel | undefined) => void>()
+  const props = { commands: { modelCatalog }, change, t, disabled: false }
+  const previous = { provider: 'archived', model: 'saved', reasoningEffort: 'custom' }
+  const view = render(<ModelPicker {...props} value={previous} />)
+  await act(async () => { fireEvent.click(button(en.roleCatalog)) })
+  expect(select(en.roleSelectModel).textContent).toBe('archived / saved')
+  expect(select(en.roleEffort).textContent).toBe('custom')
+  fireEvent.keyDown(select(en.roleSelectModel), { key: 'ArrowDown' })
+  const search = await screen.findByRole('searchbox', { name: en.searchOptions })
+  fireEvent.change(search, { target: { value: 'missing' } })
+  expect(screen.getByText(en.noOptions)).toBeTruthy()
+  fireEvent.change(search, { target: { value: 'DEMO-8' } })
+  expect(screen.getAllByRole('menuitem')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('menuitem', { name: 'demo-8 / Writer · shared' }))
+  const next = { provider: 'demo-8', model: 'shared' }
+  expect(change).toHaveBeenCalledWith(next)
+  view.rerender(<ModelPicker {...props} value={next} />)
+  choose(en.roleEffort, 'Low')
+  expect(change).toHaveBeenLastCalledWith({ ...next, reasoningEffort: 'low' })
+  choose(en.roleSelectModel, en.roleModelDefault + ' · ' + current.model)
+  expect(change).toHaveBeenLastCalledWith(undefined)
+})
+
 it('uses one draft for keyboard movement, form connections, simulation and publication', async () => {
   const state = initialState()
   const original = structuredClone(state)
@@ -42,14 +104,14 @@ it('uses one draft for keyboard movement, form connections, simulation and publi
   const x = Number(box.getAttribute('x'))
   fireEvent.keyDown(design, { key: 'ArrowRight', shiftKey: true })
   expect(Number(box.getAttribute('x'))).toBe(x + 40)
-  expect(select(en.flowSelectNode).value).toBe('design')
+  expect(select(en.flowSelectNode).textContent).toBe(en.design + ' · design')
   expect(input(en.flowOutput).value).toBe('design.md')
   change(input(en.flowOutput), 'handoff.md')
   expect(screen.queryByLabelText(en.flowStartAuto)).toBeNull()
   expect(screen.getByText(en.flowDesignHelp)).toBeTruthy()
   fireEvent.click(check(en.flowApproveAuto))
-  change(select(en.flowReturn), 'analysis')
-  change(select(en.flowFail), 'design')
+  choose(en.flowReturn, en.analysis + ' · analysis')
+  choose(en.flowFail, en.design)
   expect(trace()).toEqual([en.analysis, en.design, en.analysis, en.design, en.development, en.audit, en.acceptance, en.flowEnd])
   fireEvent.click(button(en.flowCollapse))
   expect(node('design').getAttribute('aria-pressed')).toBe('true')
@@ -71,11 +133,11 @@ it('validates routing and filenames, retains rejected edits and discards them on
   const { save } = editor()
   save.mockResolvedValueOnce({ ok: false, error: new RemoteError('requirementsPipeline/refused', 'Stale', { reason: 'documentChanged' }) })
   fireEvent.click(node('analysis'))
-  change(select(en.flowPass), '')
+  choose(en.flowPass, en.select)
   expect(button(en.flowPublish).disabled).toBe(true)
   expect(trace()).toEqual([])
   expect(screen.getByRole('alert').textContent).toContain(en.flowRouteError)
-  change(select(en.flowPass), 'design')
+  choose(en.flowPass, en.design + ' · design')
   change(input(en.flowOutput), '../bad.md')
   expect(button(en.flowPublish).disabled).toBe(true)
   fireEvent.click(button(en.flowResetOutput))
@@ -100,8 +162,8 @@ it('retains migrated document IDs and publishes a single optional completion rol
   fireEvent.click(node('design'))
   change(input(t('flowOutputIndex', { number: 1 })), 'summary.md')
   fireEvent.click(node('done'))
-  expect(select(en.flowCompletion).value).toBe('')
-  change(select(en.flowCompletion), 'acceptance')
+  expect(select(en.flowCompletion).textContent).toBe(en.flowUnbound)
+  choose(en.flowCompletion, en.acceptance)
   fireEvent.click(check(en.flowStartAuto))
   expect(input(en.flowOutput).value).toBe('completion.md')
   fireEvent.click(button(en.flowPublish))
@@ -116,11 +178,11 @@ it('retains migrated document IDs and publishes a single optional completion rol
 it('keeps inspection and simulation available on a stale profile while blocking all edits', () => {
   const { save } = editor(initialState(), true)
   fireEvent.click(node('audit'))
-  expect(select(en.flowSelectNode).value).toBe('audit')
+  expect(select(en.flowSelectNode).textContent).toBe(en.audit + ' · audit')
   expect(input(en.flowOutput).matches(':disabled')).toBe(true)
   expect(button(en.flowAdd).disabled).toBe(true)
   expect(button(en.flowPublish).disabled).toBe(true)
-  change(select(en.flowFail), 'audit')
+  choose(en.flowFail, en.audit)
   expect(trace()).toContain(en.rework)
   fireEvent.keyDown(node('audit'), { key: 'ArrowLeft' })
   expect(screen.queryByText(en.flowUnsaved)).toBeNull()
@@ -172,12 +234,12 @@ it('pairs a split with its join and edits branches without changing the other br
   const join = layout.find(value => value.id === 'join')!
   expect(outputPoint(first, 'pass', join).x).toBe(first.x + nodeWidth)
   editor(state)
-  change(select(en.flowSelect), 'multi-repo')
+  choose(en.flowSelect, en.flowParallel)
   fireEvent.click(node('split'))
-  expect(select(en.flowPair).value).toBe('join')
-  expect(select(en.flowBranch + ' 2').value).toBe('related')
-  change(select(en.flowBranch + ' 2'), '')
+  expect(select(en.flowPair).textContent).toBe(en.flowJoin)
+  expect(select(en.flowBranch + ' 2').textContent).toBe(en.flowOne + ' · related')
+  choose(en.flowBranch + ' 2', en.select)
   expect(button(en.flowPublish).disabled).toBe(true)
-  change(select(en.flowBranch + ' 2'), 'related')
+  choose(en.flowBranch + ' 2', en.flowOne + ' · related')
   expect(button(en.flowPublish).disabled).toBe(false)
 })

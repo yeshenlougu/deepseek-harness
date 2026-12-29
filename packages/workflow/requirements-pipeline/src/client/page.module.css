@@ -68,15 +68,11 @@
 .boardFilters { flex: 1 1 16rem; }
 .boardFilters > .boardSearch { flex: 1 1 9rem; min-width: 0; height: 36px; box-sizing: border-box; }
 .boardToolbar > .createButton { margin-inline-start: auto; }
-.boardFilters > .stageFilter { flex: 0 1 auto; }
 
-.stageFilter,
 .stageFields textarea,
 .createForm textarea,
-.createForm select,
 .supportingView button,
 .supportingView input:not([type='checkbox']),
-.supportingView select,
 .supportingView textarea {
   box-sizing: border-box;
   min-width: 0;
@@ -90,7 +86,6 @@
   font: inherit;
 }
 .stageFields textarea, .createForm textarea, .supportingView textarea { resize: vertical; }
-.stageFilter, .createForm select { color-scheme: inherit; }
 
 .boardScroll {
   flex: 1 1 0;
@@ -216,7 +211,6 @@
 .formChoice { min-height: 32px; min-width: 0; overflow-wrap: anywhere; }
 .relatedRepositories { margin: 0; padding-inline-start: 1.5rem; color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xs-13); overflow-wrap: anywhere; }
 .createForm, .formFields, .creationCriteria, .criterionDraft { display: grid; align-content: start; gap: 12px; min-width: 0; }
-.createField { display: grid; gap: 4px; min-width: 0; }
 .createForm { font: var(--dsw-font-s-14); }
 .createDialog { width: min(100%, 520px); max-height: 100%; }
 .createContent { min-height: 0; overflow-y: auto; }
@@ -271,6 +265,6 @@
 }
 
 @media (pointer: coarse) {
-  .stageFilter, .stageFields textarea, .createForm select, .createForm textarea,
-  .supportingView input:not([type='checkbox']), .supportingView select, .supportingView textarea { font-size: 16px; }
+  .stageFields textarea, .createForm textarea,
+  .supportingView input:not([type='checkbox']), .supportingView textarea { font-size: 16px; }
 }

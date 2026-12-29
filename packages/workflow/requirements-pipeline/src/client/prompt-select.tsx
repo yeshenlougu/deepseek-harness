@@ -48,6 +48,6 @@ export function PromptSelect({ label, value, options, change, disabled, t }: {
     id: option.template, value: option,
     label: t('templateVersion', { template: templateName(t, option.template), version: option.version }),
   }))
-  return <SelectField label={label} items={items} selectedId={selected?.template} disabled={disabled} change={change}
+  return <SelectField t={t} label={label} items={items} selectedId={selected?.template} disabled={disabled} change={change}
     placeholder={t('rolePinnedPrompt', { template: templateName(t, value.template) })} />
 }

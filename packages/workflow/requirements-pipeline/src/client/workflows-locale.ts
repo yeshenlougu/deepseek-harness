@@ -18,7 +18,7 @@ export const flowZh = {
   flowRoutes: '连线', flowAdd: '新增节点', flowRemove: '删除节点', flowKind: '节点类型', flowStart: '起点', flowEnd: '终点',
   flowAgent: 'Agent 执行', flowChat: '人工聊天 / AI 定稿', flowHuman: '人工审批', flowCondition: '条件判断', flowSplit: '并行分支', flowJoin: '全部汇合',
   flowDesignChoice: '按需求选择', flowDesignHelp: '新建需求时选择人工聊天或 AI 自动设计。自动设计由看板或定时启动。',
-  flowNodeName: '节点名称', flowIdentifier: '节点 ID', flowRole: '执行角色', flowWorkspace: '工作目录', flowNone: '无仓库',
+  flowNodeName: '节点名称', flowIdentifier: '节点 ID', flowRole: '所属阶段', flowWorkspace: '工作目录', flowNone: '无仓库',
   flowAll: '全部关联仓库', flowOne: '指定关联仓库', flowIndex: '关联仓库序号（从 1 开始）', flowDocNames: '交付文档',
   flowStartAuto: '允许自动启动', flowApproveAuto: '证据通过后自动审批', flowReturnAuto: '明确失败时自动返工', flowLimit: '自动返工上限',
   flowEvidence: '必需证据', flowTest: '测试命令', flowCommit: '新提交', flowPR: '合并请求', flowCI: '持续集成检查',

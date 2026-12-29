@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { beginWorkflow, starterWorkflows, standardWorkflow } from '../src/graph.ts'
 import { initialState } from './profile.client.ts'
 import { Board } from '../src/client/board.tsx'
+import { RollbackDialog } from '../src/client/rollback-dialog.tsx'
+import { Roles } from '../src/client/roles.tsx'
 import { en } from '../src/client/locale.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { Commands, T } from '../src/client/view.ts'
@@ -61,6 +63,50 @@ function refusal(reason: 'workspace' | 'invalid' | 'running') {
 
 afterEach(cleanup)
 
+it('filters, limits and sorts cards independently with the board menus', () => {
+  const state = initialState()
+  state.requirements = Array.from({ length: 11 }, (_, index) => ({
+    id: `requirement-${index}` as RequirementId, title: `Checkout ${index}`, description: '', repo: null,
+    tasks: [], stage: 'design', workflow: visit('design'), visit: 1, block: '', feedback: '', automaticMilestones: [],
+    waiting: index === 0 ? 'review' : 'manual', priority: index === 10 ? 'urgent' : 'normal',
+  }))
+  const view = render(<Board state={state} t={t} commands={fixture()} readOnly={false} />)
+  const lane = within(view.getByRole('region', { name: en.design }))
+  const choose = (label: string, value: string) => {
+    fireEvent.click(view.getByRole('button', { name: name => name.startsWith(label + ' ') }))
+    fireEvent.click(view.getByRole('menuitem', { name: value }))
+  }
+  expect(lane.getAllByRole('listitem')[0]!.textContent).toContain('Checkout 10')
+  choose(en.boardLimit, t('boardPerLane', { count: 10 }))
+  expect(lane.getAllByRole('listitem')).toHaveLength(10)
+  choose(en.activityFilter, en.activityPending)
+  expect(lane.getAllByRole('listitem')).toHaveLength(1)
+  expect(lane.getByRole('button', { name: 'Checkout 0' })).toBeTruthy()
+  choose(en.activityFilter, en.activityAll)
+  choose(en.boardSort, en.boardLastInvocation)
+  expect(lane.getAllByRole('listitem')[0]!.textContent).toContain('Checkout 0')
+  choose(en.boardLimit, en.boardLimitAll)
+  expect(lane.getAllByRole('listitem')).toHaveLength(11)
+})
+
+it('keeps older prompts available only for reading history when selecting role bindings', () => {
+  const state = initialState()
+  state.templates = [{ id: 'technical-analysis', versions: [
+    { version: 1, prompt: 'First draft' }, { version: 2, prompt: 'Second draft' },
+  ] }]
+  const view = render(<Roles state={state} commands={fixture()} t={t} busy={false} action={vi.fn()} refresh={vi.fn()} />)
+  fireEvent.click(view.getByRole('tab', { name: en.roleSource }))
+  const source = within(view.getByRole('tabpanel', { name: en.roleSource }))
+  fireEvent.click(source.getByRole('button', { name: en.roleVersionChoice + ' v2' }))
+  fireEvent.click(view.getByRole('menuitem', { name: 'v1' }))
+  expect(source.getByRole('textbox')).toHaveProperty('value', 'First draft')
+  const bindings = t('roleBindingTitle', { stage: en.roleAnalysisName })
+  fireEvent.click(view.getByRole('button', { name: bindings }))
+  const dialog = within(view.getByRole('dialog', { name: bindings }))
+  fireEvent.click(dialog.getByRole('button', { name: name => name.startsWith(en.run + ' ') }))
+  expect(view.getAllByRole('menuitem').map(entry => entry.textContent)).toEqual([en.roleAnalysisName + ' · v2'])
+})
+
 it('previews single and linked checkouts and keeps the directory draft when hidden or rejected', async () => {
   const state = { ...initialState(), repositories }
   delete state.defaults
@@ -106,6 +152,39 @@ it('previews single and linked checkouts and keeps the directory draft when hidd
   expect(createWithAnalysis).toHaveBeenCalledWith({ workflow: state.defaultWorkflow, designMode: 'interactive', title: 'Deploy preview', description: 'Retain the draft.', repo: repoA,
     relatedRepos: [repoB, repoC], priority: 'normal', tasks: [], directoryName: 'preview',
   })
+})
+
+it('uses the chosen primary checkout and priority without submitting on a menu click', async () => {
+  const state = { ...initialState(), repositories, defaults: { analysis: false, audit: true } }
+  const createWithAnalysis = vi.fn<Commands['createWithAnalysis']>().mockResolvedValue({ ok: true, value: itemId })
+  const view = render(<Board state={state} t={t} commands={fixture({ createWithAnalysis })} readOnly={false} />)
+  const dialog = openCreation(view)
+  expect(view.getByRole('dialog').querySelector('select')).toBeNull()
+  fireEvent.change(dialog.getByLabelText(en.title), { target: { value: 'Check routing' } })
+  for (const repo of repositories.slice(0, 2)) fireEvent.click(dialog.getByRole('checkbox', { name: repo.path }))
+  fireEvent.click(dialog.getByRole('button', { name: en.repository + ' ' + repositories[0]!.path }))
+  fireEvent.click(view.getByRole('menuitem', { name: repositories[1]!.path }))
+  fireEvent.click(dialog.getByRole('button', { name: en.priority + ' ' + en.normal }))
+  fireEvent.click(view.getByRole('menuitem', { name: en.urgent }))
+  expect(createWithAnalysis).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: en.createSubmit })) })
+  expect(createWithAnalysis.mock.calls[0]![0]).toMatchObject({ repo: repoB, relatedRepos: [repoA], priority: 'urgent' })
+})
+
+it('maps a selected rollback branch to its numeric predecessor visit', async () => {
+  const item = { id: itemId, title: 'Review both branches', description: '', repo: null, tasks: [],
+    stage: 'audit' as const, visit: 4, block: '', feedback: '', automaticMilestones: [] }
+  const previewRollback = vi.fn<Commands['previewRollback']>().mockResolvedValue({ ok: true, value: {
+    from: 'audit', to: 'development', visit: 4, running: false, branches: [],
+    predecessors: [{ visit: 2, nodeId: 'main', stage: 'development' }, { visit: 3, nodeId: 'related', stage: 'development' }],
+  } })
+  const rollbackStage = vi.fn<Commands['rollbackStage']>().mockResolvedValue({ ok: true, value: undefined })
+  const commands = fixture({ previewRollback, rollbackStage })
+  const view = render(<RollbackDialog item={item} visit={4} commands={commands} t={t} onClose={vi.fn()} />)
+  fireEvent.click(await view.findByRole('button', { name: en.flowMapped + ' main · ' + en.development }))
+  fireEvent.click(view.getByRole('menuitem', { name: 'related · ' + en.development }))
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: en.boardRollback })) })
+  expect(rollbackStage).toHaveBeenCalledWith(itemId, 4, '', 3)
 })
 
 it('uses profile settings for new requirements and cancels previews when analysis is disabled there', async () => {
@@ -201,16 +280,18 @@ it('clears the mapped node when switching the migration target version', async (
   fireEvent.click(view.getByRole('button', { name: 'Review transfer' }))
   const progress = within(view.getByRole('region', { name: en.flowCurrent }))
   fireEvent.click(progress.getByText(en.flowSwitch))
-  const node = progress.getByRole<HTMLSelectElement>('combobox', { name: en.flowMapped })
+  const node = progress.getByRole('button', { name: en.flowMapped + ' ' + en.select })
   const apply = progress.getByRole<HTMLButtonElement>('button', { name: en.flowConfirm })
-  fireEvent.change(node, { target: { value: 'design' } })
+  fireEvent.click(node)
+  fireEvent.click(view.getByRole('menuitem', { name: en.design + ' · design' }))
   fireEvent.change(progress.getByLabelText(en.reason), { target: { value: 'Updated design approval' } })
   expect(apply.disabled).toBe(false)
   fireEvent.click(progress.getByRole('button', { name: new RegExp(en.flowVersion, 'u') }))
   fireEvent.click(view.getByRole('menuitem', { name: 'v2' }))
-  expect(node.value).toBe('')
+  expect(node.textContent).toBe(en.select)
   expect(apply.disabled).toBe(true)
-  fireEvent.change(node, { target: { value: 'design' } })
+  fireEvent.click(node)
+  fireEvent.click(view.getByRole('menuitem', { name: en.design + ' · design' }))
   await act(async () => { fireEvent.click(apply) })
   expect(migrateWorkflow).toHaveBeenCalledWith({
     id: itemId, visit: 1, nodeId: 'design', reason: 'Updated design approval', target: { template: standard.id, version: 2 },
@@ -388,8 +469,8 @@ it('opens every stage clock and gives the toolbar an independent all-stage sched
     const clock = lanes.getByRole('button', { name: t('boardStageSchedule', { stage }) })
     fireEvent.click(clock)
     const dialog = within(view.getByRole('dialog', { name: en.boardScheduleTitle }))
-    const selected = dialog.getAllByRole<HTMLOptionElement>('option', { name: stage, selected: true })
-    expect(selected).toHaveLength(2)
+    expect(dialog.getByRole('button', { name: en.boardScheduleFilter + ' ' + stage })).toBeTruthy()
+    expect(dialog.getByRole('button', { name: en.boardScheduleStage + ' ' + stage })).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: en.close }))
   }
   fireEvent.click(within(view.getByRole('navigation', { name: en.stageFilter })).getByRole('button', { name: new RegExp(en.design, 'u') }))
@@ -397,11 +478,12 @@ it('opens every stage clock and gives the toolbar an independent all-stage sched
   toolbar.focus()
   fireEvent.click(toolbar)
   const dialog = within(view.getByRole('dialog', { name: en.boardScheduleTitle }))
-  const filter = dialog.getByRole<HTMLSelectElement>('combobox', { name: en.boardScheduleFilter })
+  const filter = dialog.getByRole('button', { name: en.boardScheduleFilter + ' ' + en.allStages })
   expect(document.activeElement).toBe(filter)
-  expect(Array.from(filter.options, option => option.text)).toEqual([en.boardScheduleFilter, ...stageLabels])
-  expect(filter.value).toBe('all')
-  expect(dialog.getByRole('combobox', { name: en.boardScheduleStage })).toHaveProperty('value', 'analysis')
+  fireEvent.click(filter)
+  expect(view.getAllByRole('menuitem').map(item => item.textContent)).toEqual([en.allStages, ...stageLabels])
+  fireEvent.click(view.getByRole('menuitem', { name: en.allStages }))
+  expect(dialog.getByRole('button', { name: en.boardScheduleStage + ' ' + en.analysis })).toBeTruthy()
   expect(dialog.getAllByRole('listitem')).toHaveLength(2)
   const scheduled = within(dialog.getAllByRole('listitem')[0]!)
   expect(scheduled.getByText('Time zone: Asia/Shanghai')).toBeTruthy()
@@ -420,13 +502,15 @@ it('keeps schedule drafts across toggles and sends Host action, frequency, time 
   const view = render(<Board state={initialState()} t={t} commands={fixture({ addSchedule })} readOnly={false} />)
   fireEvent.click(view.getByRole('button', { name: t('boardStageSchedule', { stage: en.design }) }))
   const dialog = within(view.getByRole('dialog', { name: en.boardScheduleTitle }))
-  const filter = dialog.getByRole('combobox', { name: en.boardScheduleFilter })
-  const stage = dialog.getByRole('combobox', { name: en.boardScheduleStage })
+  const filter = dialog.getByRole('button', { name: en.boardScheduleFilter + ' ' + en.design })
+  const stage = dialog.getByRole('button', { name: en.boardScheduleStage + ' ' + en.design })
   const time = dialog.getByLabelText(en.boardScheduleTime)
   const submit = dialog.getByRole('button', { name: en.boardScheduleAdd })
   expect(submit).toHaveProperty('disabled', false)
   expect(time).toHaveProperty('disabled', false)
-  fireEvent.change(stage, { target: { value: 'development' } })
+  fireEvent.click(stage)
+  fireEvent.click(view.getByRole('menuitem', { name: en.development }))
+  expect(filter.textContent).toBe(en.design)
   expect(time).toHaveProperty('value', '21:00')
   fireEvent.change(time, { target: { value: '22:30' } })
   fireEvent.click(dialog.getByRole('radio', { name: en.boardScheduleDrain }))
@@ -438,8 +522,13 @@ it('keeps schedule drafts across toggles and sends Host action, frequency, time 
   await act(async () => { fireEvent.click(submit) })
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   expect(addSchedule).toHaveBeenNthCalledWith(1, { stage: 'development', action: 'start', frequency: 'daily', time: '22:30', timeZone })
-  expect(filter).toHaveProperty('value', 'development')
+  expect(filter.textContent).toBe(en.development)
   expect(dialog.getByRole('status').textContent).toBe(en.boardScheduleAdded)
+  fireEvent.click(stage)
+  fireEvent.click(view.getByRole('menuitem', { name: en.design }))
+  expect(dialog.queryByRole('status')).toBeNull()
+  fireEvent.click(stage)
+  fireEvent.click(view.getByRole('menuitem', { name: en.development }))
   fireEvent.click(dialog.getByRole('radio', { name: en.boardScheduleDrain }))
   fireEvent.click(dialog.getByRole('radio', { name: en.boardScheduleOnce }))
   const date = dialog.getByLabelText(en.boardScheduleDate)
