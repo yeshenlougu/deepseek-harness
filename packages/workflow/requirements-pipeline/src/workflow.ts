@@ -6,7 +6,8 @@ import { approvalPolicy, matchingCriteria, missingEvidence, verdictFor } from '.
 import { defaultPipelineConcurrency, defaultPipelineDefaults } from './milestones.ts'
 import { atVisit, selectActive } from './workflows.ts'
 import { starterRolePrompts } from './starter-role-prompts.ts'
-import { automaticEnabled, designNode, executionRole } from './workflow-policy.ts'
+import { automaticEnabled, designNode } from './workflow-policy.ts'
+import { nodeRole } from './role-bindings.ts'
 import { discussionStage, holdsCheckout, openDiscussion } from './discussions.ts'
 import { nodeDocuments } from './workflow-files.ts'
 import type { ActiveStage, ApprovalDecision, PipelineState, Priority, RepositoryId, Requirement, RequirementId, ReviewId, ReviewRequest, Run, RunId, Stage, Trigger, WaitingReason } from './types.ts'
@@ -260,10 +261,10 @@ export function nextAutomatic(state: PipelineState, eligible: (item: Requirement
  * @returns Finalize for a discussion role, run for an execution role, or undefined for an unbound milestone.
  */
 export function automaticTrigger(state: PipelineState, item: Requirement): 'finalize' | 'run' | undefined {
-  const role = executionRole(nodeFor(state, item))
+  const role = nodeRole(state, nodeFor(state, item))
   if (role === undefined) return undefined
-  if (state.roles[role].calls.finalize) return 'finalize'
-  if (state.roles[role].calls.run) return 'run'
+  if (role.calls.finalize) return 'finalize'
+  if (role.calls.run) return 'run'
 }
 
 /** Publish terminal documents and issue a fresh token for the exact evidence under review.
@@ -450,7 +451,8 @@ export function reserve(
   requireCondition(!previous?.reviewId || previous.approval === 'invalidated', 'result', 'Resolve the current review before rerunning.')
   requireCondition(node, 'missing', 'Restore the published workflow for this visit.')
   requireCondition(node.kind !== 'human', 'invalid', 'This node requires owner review.')
-  const role = executionRole(node)
+  const role = nodeRole(state, node)
+  requireCondition(!node.role || role, 'missing', 'Restore the role pinned by this workflow before invoking it.')
   requireCondition(role, 'invalid', 'The published workflow has finished.')
   const discussion = discussionStage(item.stage) && trigger === 'chat'
   requireCondition(trigger !== 'chat' || (discussion && node.kind === 'discussion'), 'invalid', 'Choose the configured node trigger.')
@@ -466,12 +468,8 @@ export function reserve(
   const repositories = reservedRepositories(state, item, earlier)
   requireCondition(!repositories.some(id => repositoryBusy(state, id)), 'running', 'A repository has an active invocation.')
   requireCondition(hasCapacity(state, item.stage), 'running', 'Wait for an active invocation to finish before running this stage.')
-  const profile = state.roleProfiles?.find(value => value.id === (node.role ?? role))
-  const bound = state.roles[role]
-  requireCondition(!node.role || profile, 'missing', 'Restore the role pinned by this workflow before invoking it.')
-  const currentBinding = (profile ?? bound).calls[trigger]
-  requireCondition(currentBinding, 'invalid', 'This trigger is unavailable in the current stage.')
-  const binding = earlier ?? currentBinding
+  requireCondition(role.calls[trigger], 'invalid', 'This trigger is unavailable in the current stage.')
+  const binding = earlier ?? node.promptBindings?.[trigger] ?? role.calls[trigger]
   const template = state.templates.find(entry => entry.id === binding.template)
   const version = template?.versions.find(entry => entry.version === binding.version)
   requireCondition(version, 'invalid', 'The bound role function version is unavailable.')

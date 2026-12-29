@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { PipelineError, requireCondition } from './errors.ts'
 import { nodeFor } from './graph.ts'
-import { executionRole } from './workflow-policy.ts'
+import { executionRole, promptChoices } from './role-bindings.ts'
 import { roleSettingsSchema } from './storage.ts'
 import type { Binding, PipelineModelCatalog, PipelineModel, PipelineModelOption, PipelineState, Requirement, RoleProfile, Run } from './types.ts'
 
@@ -86,9 +86,11 @@ export function storeRoleProfile(state: PipelineState, request: RoleProfile): vo
   requireCondition(!Object.hasOwn(state.roles, profile.id) || profile.id === profile.stage, 'invalid', 'This ID belongs to a different stage.')
   const current = existing ?? (profile.id === profile.stage ? state.roles[profile.stage] : undefined)
   for (const trigger of ['run', 'chat', 'finalize'] as const) {
-    const binding = profile.calls[trigger]
-    const pinned = current?.calls[trigger]
-    if (binding && (binding.template !== pinned?.template || binding.version !== pinned.version)) requireLatestPrompt(state, binding)
+    const pins = new Map(current && promptChoices(current, trigger).map(binding => [binding.template, binding.version]))
+    for (const binding of promptChoices(profile, trigger)) {
+      const promoted = binding === profile.calls[trigger] && binding.template !== current?.calls[trigger]?.template
+      if (promoted || pins.get(binding.template) !== binding.version) requireLatestPrompt(state, binding)
+    }
   }
   if (profile.id === profile.stage) state.roles[profile.stage].calls = structuredClone(profile.calls)
   const saved = { ...profile, revision: profile.revision + 1 }

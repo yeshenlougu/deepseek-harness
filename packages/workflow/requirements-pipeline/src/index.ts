@@ -808,7 +808,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
    * @returns Ordered node activations or a validation issue.
    */
   @Remote async simulateWorkflow(definition: WorkflowDefinition, input: SimulationInput): Promise<SimulationResult> {
-    return this.owner(() => simulateWorkflow(definition, input, this.state.roleProfiles?.map(role => role.id)))
+    return this.owner(() => simulateWorkflow(definition, input, { state: this.state, source: 'draft' }))
   }
 
   /** Map an idle requirement to a compatible published node and hold for manual resumption.
@@ -1127,7 +1127,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     })
   }
 
-  /** Bind a role trigger to a prompt version.
+  /** Set a stage's default prompt. Choosing an alternative moves the previous default into its place.
    * @param stage - Stage whose role is configured.
    * @param trigger - Trigger to configure.
    * @param binding - Latest version of the selected prompt.
@@ -1137,9 +1137,15 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const role = Object.hasOwn(state.roles, stage) ? state.roles[stage] : undefined
       requireCondition(role && Object.hasOwn(role.calls, trigger), 'invalid', 'This role trigger is unavailable.')
       requireLatestPrompt(state, binding)
-      role.calls[trigger] = { ...binding }
       const profile = state.roleProfiles?.find(value => value.id === stage)
+      role.calls[trigger] = { ...binding }
       if (profile) {
+        const alternatives = profile.alternatives?.[trigger]
+        const previous = profile.calls[trigger]
+        if (alternatives && previous) {
+          const index = alternatives.findIndex(entry => entry.template === binding.template)
+          if (index !== -1) alternatives[index] = previous
+        }
         profile.calls[trigger] = { ...binding }
         profile.revision++
       }

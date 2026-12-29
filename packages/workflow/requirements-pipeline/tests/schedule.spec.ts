@@ -322,6 +322,27 @@ it('accepts only current prompt selections and preserves unchanged older pins on
   await expect(service.saveRole({ ...profile, revision: 2 })).rejects.toMatchObject(stale)
 })
 
+it('changes defaults without duplicating alternatives and keeps existing candidates at their chosen versions', async () => {
+  const { service } = await mount()
+  const first = { template: 'technical-analysis', version: 1 }
+  const extra = { template: 'audit', version: 1 }
+  const profile = { id: 'analysis', stage: 'analysis' as const, name: 'Analysis', revision: 0,
+    calls: { run: first }, alternatives: { run: [extra] }, deniedTools: [] }
+  await service.saveRole(profile)
+  await service.saveTemplate('audit', 'New audit prompt')
+  await expect(service.saveRole({ ...profile, id: 'another' })).rejects.toMatchObject({ details: { reason: 'documentChanged' } })
+  await expect(service.saveRole({ ...profile, revision: 1, calls: { run: extra }, alternatives: { run: [first] } }))
+    .rejects.toMatchObject({ details: { reason: 'documentChanged' } })
+  await service.saveRole({ ...profile, revision: 1, name: 'Renamed' })
+  expect((await service.snapshot()).roleProfiles?.[0]).toMatchObject({ revision: 2, alternatives: { run: [extra] } })
+  const revised = { ...extra, version: 2 }
+  await service.bindRole('analysis', 'run', revised)
+  const snapshot = await service.snapshot()
+  expect(snapshot.roleProfiles?.[0]).toMatchObject({ revision: 3, calls: { run: revised }, alternatives: { run: [first] } })
+  expect(snapshot.roles.analysis.calls.run).toEqual(revised)
+  expect(stateSchema.safeParse(snapshot).success).toBe(true)
+})
+
 it('starts design and acceptance after opt-in and holds both reports for manual review', async () => {
   const state = initialState()
   const design = addRequirement(state, { stage: 'design' })

@@ -19,7 +19,14 @@ it('adds an updated factory prompt and keeps custom bindings and prior prompt ve
   analysis.versions = [{ version: 1, prompt: original }]
   rework.versions = [{ version: 1, prompt: 'Custom rework instructions' }]
 
+  const extras = { run: [{ template: 'audit', version: 1 }] }
+  const pinned = { template: 'technical-analysis', version: 1 }
+  state.roleProfiles = ['analysis', 'custom'].map(id => ({
+    id, name: id, stage: 'analysis', revision: 1, calls: { run: pinned }, alternatives: extras, deniedTools: [],
+  }))
   expect(upgradeStarterRolePrompts(state)).toBe(true)
+  expect(state.roleProfiles[0]).toMatchObject({ revision: 2, calls: state.roles.analysis.calls, alternatives: extras })
+  expect(state.roleProfiles[1]).toMatchObject({ revision: 1, calls: { run: pinned }, alternatives: extras })
   expect(state.roles.analysis.calls.run).toEqual({ template: 'technical-analysis', version: 2 })
   expect(analysis.versions).toEqual([
     { version: 1, prompt: original },

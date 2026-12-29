@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
 import { beginWorkflow, previewDecision, routeDecision, simulateWorkflow, starterWorkflows, validateGraph } from '../src/graph.ts'
 import { archivedDocuments } from '../src/workflow-documents.ts'
-import { stateSchema } from '../src/storage.ts'
+import { roleSettingsSchema, stateSchema } from '../src/storage.ts'
+import { storeRoleProfile } from '../src/models.ts'
 import { definitionSchema } from '../src/graph-storage.ts'
-import { advance, canAutoReturn, nextAutomatic, decide, decisionFor, initialState, openReview, reserve, reviewHuman } from '../src/workflow.ts'
+import { advance, automaticTrigger, canAutoReturn, nextAutomatic, decide, decisionFor, initialState, openReview, reserve, reviewHuman } from '../src/workflow.ts'
 import { atVisit, pinWorkflow, predecessors, reopenVisit, saveWorkflow, selectedWorkflow } from '../src/workflows.ts'
-import type { RepositoryId, Requirement, RequirementId, SimulationInput } from '../src/types.ts'
+import type { RepositoryId, Requirement, RequirementId, RoleProfile, SimulationInput } from '../src/types.ts'
 
 const input: SimulationInput = { repository: true, related: true, criteria: true, priority: 'normal', fail: [] }
 const template = (id: string) => starterWorkflows().find(value => value.id === id)!
@@ -74,6 +75,170 @@ function sampleItem(): Requirement {
   return { id: randomUUID() as RequirementId, title: 'Graph', description: '', repo: randomUUID() as RepositoryId,
     tasks: [{ title: 'Build', criteria: 'Compiles' }], stage: 'analysis', visit: 1, automaticMilestones: [], block: '', feedback: '' }
 }
+
+it('follows a changed role default only for nodes that did not pin the original default', () => {
+  const state = initialState()
+  const first = state.roles.analysis.calls.run!
+  const second = { template: 'audit', version: 1 }
+  const profile: RoleProfile = { id: 'analysis', name: 'Analyst', stage: 'analysis', revision: 0,
+    calls: { run: first }, alternatives: { run: [second] }, deniedTools: [] }
+  storeRoleProfile(state, profile)
+  const definition = graph('research')
+  const follow = sampleItem()
+  const pinned = sampleItem()
+  pinWorkflow(state, follow, { template: template('research').id, version: 1 })
+  definition.nodes[1]!.promptBindings = { run: first }
+  const id = saveWorkflow(state, { name: 'Pinned', template: null, revision: 0, definition, publish: true })
+  pinWorkflow(state, pinned, { template: id, version: 1 })
+  storeRoleProfile(state, { ...profile, revision: 1, calls: { run: second }, alternatives: { run: [first] } })
+  const inherited = reserve(state, follow, 'run', '', null).run
+  expect(inherited).toMatchObject(second)
+  inherited.status = 'success'
+  expect(reserve(state, pinned, 'run', '', null).run).toMatchObject(first)
+})
+
+it('selects one bound prompt per parallel node and preserves the published choice after removal and restart', () => {
+  const state = initialState()
+  const definition = graph('multi-repo')
+  const item = sampleItem()
+  const related = randomUUID() as RepositoryId
+  item.relatedRepos = [related]
+  state.repositories = [{ id: item.repo!, path: '/primary' }, { id: related, path: '/secondary' }]
+  state.requirements.push(item)
+  state.stageAutomation = ['development']
+  state.concurrency = { ...state.concurrency!, development: 2 }
+  const first = { template: 'write-code', version: 1 }
+  const second = { template: 'write-tests', version: 1 }
+  for (const choice of [first, second]) state.templates.push({ id: choice.template, versions: [{ version: 1, prompt: choice.template }] })
+  const profile: RoleProfile = { id: 'development', stage: 'development', name: 'Builder', revision: 0,
+    calls: state.roles.development.calls, alternatives: { run: [first, second] }, deniedTools: [] }
+  storeRoleProfile(state, profile)
+  definition.nodes.find(node => node.id === 'development')!.promptBindings = { run: first }
+  definition.nodes.find(node => node.id === 'related')!.promptBindings = { run: second }
+  const edit = { name: 'Two assignments', definition, template: null, revision: 0, publish: true }
+  const id = saveWorkflow(state, edit)
+  pinWorkflow(state, item, { template: id, version: 1 })
+  const design = reserve(state, item, 'finalize', '', null).run
+  design.status = 'success'
+  design.stageResult = { verdict: 'pass', summary: 'Approved', tests: [], criteria: [{ index: 1, verdict: 'pass', evidence: 'Design' }] }
+  openReview(design)
+  advance(state, item)
+  state.templates.at(-1)!.versions.push({ version: 2, prompt: 'Newer tests' })
+  expect(() => saveWorkflow(state, { ...edit, name: 'Outdated choice' })).toThrow('binding')
+  expect(validateGraph(definition, { state, source: 'published' })).toBeUndefined()
+  storeRoleProfile(state, { ...profile, revision: 1, alternatives: { run: [first] } })
+  expect(() => saveWorkflow(state, { ...edit, name: 'Removed choice' })).toThrow('binding')
+  expect(simulateWorkflow(definition, input, { state, source: 'draft' }).issue).toEqual({ reason: 'binding', nodeId: 'related' })
+  const restored = stateSchema.parse(JSON.parse(JSON.stringify(state)))
+  const left = nextAutomatic(restored)!
+  const work = reserve(restored, left, 'run', '', null)
+  expect(work.prompt).toBe('write-code')
+  expect(work.run).toMatchObject({ ...first, nodeId: 'development' })
+  const right = nextAutomatic(restored)!
+  const test = reserve(restored, right, 'run', 'Original', null)
+  expect(test.prompt).toBe('write-tests')
+  expect(test.run).toMatchObject({ ...second, nodeId: 'related' })
+  test.run.status = 'failed'
+  const retry = reserve(restored, right, 'run', 'Changed', test.run.id)
+  expect(retry.run).toMatchObject({ ...second, input: 'Original', retryOf: test.run.id })
+  expect(retry.prompt).toBe('write-tests')
+  expect(restored.runs).toHaveLength(4)
+  restored.templates.at(-1)!.versions.shift()
+  expect(stateSchema.safeParse(restored).success).toBe(false)
+})
+
+it('keeps discussion and finalization choices independent for a custom role and rejects incompatible selections', () => {
+  const state = initialState()
+  const definition = graph('multi-repo')
+  const design = definition.nodes.find(node => node.id === 'design')!
+  const chat = { template: 'acceptance-chat', version: 1 }
+  const finalize = { template: 'acceptance-finalize', version: 1 }
+  const custom: RoleProfile = { id: 'design-review', name: 'Design review', stage: 'design', revision: 0, deniedTools: [],
+    calls: state.roles.design.calls, alternatives: { chat: [chat], finalize: [finalize] } }
+  storeRoleProfile(state, custom)
+  const full = { chat, finalize }
+  const edit = { name: 'Review design', definition, template: null, revision: 0, publish: true }
+  design.promptBindings = full
+  expect(() => saveWorkflow(state, edit)).toThrow('binding')
+  design.role = custom.id
+  const context = { state, source: 'draft' } as const
+  for (const invalid of [{ chat: finalize }, { run: chat }, { finalize: { ...finalize, version: 2 } }, {}]) {
+    design.promptBindings = invalid
+    expect(validateGraph(definition, context)).toEqual({ reason: 'binding', nodeId: 'design' })
+    expect(() => saveWorkflow(state, edit)).toThrow('binding')
+  }
+  design.promptBindings = full
+  const id = saveWorkflow(state, edit)
+  const item = sampleItem()
+  pinWorkflow(state, item, { template: id, version: 1 })
+  const discussion = reserve(state, item, 'chat', '', null)
+  expect(discussion.run).toMatchObject(chat)
+  expect(discussion.prompt).toBe(state.templates.find(entry => entry.id === chat.template)!.versions[0]!.prompt)
+  discussion.run.status = 'success'
+  discussion.run.discussionOpen = false
+  expect(automaticTrigger(state, item)).toBe('finalize')
+  const report = reserve(state, item, 'finalize', '', null)
+  expect(report.run).toMatchObject(finalize)
+  expect(report.prompt).toBe(state.templates.find(entry => entry.id === finalize.template)!.versions[0]!.prompt)
+  expect(state.runs).toHaveLength(2)
+})
+
+it('rejects duplicate, unsupported and missing role alternatives and invalid end or human selections', () => {
+  const state = initialState()
+  const primary = state.roles.analysis.calls.run!
+  const extra = { template: 'audit', version: 1 }
+  const role: RoleProfile = { id: 'analysis', name: 'Analyst', stage: 'analysis', revision: 0, deniedTools: [],
+    calls: { run: primary }, alternatives: { run: [extra] } }
+  for (const alternatives of [{ run: [primary] }, { run: [extra, extra] }, { chat: [extra] }, { run: [] }]) {
+    expect(roleSettingsSchema.safeParse({ ...role, alternatives }).success).toBe(false)
+  }
+  expect(() => {
+    storeRoleProfile(state, { ...role, alternatives: { run: [{ ...extra, template: 'missing' }] } })
+  }).toThrow('available prompt')
+  storeRoleProfile(state, role)
+  const definition = graph('research')
+  const end = definition.nodes.at(-1)!
+  const context = { state, source: 'draft' } as const
+  const human = definition.nodes.find(node => node.kind === 'human')!
+  human.promptBindings = { run: extra }
+  expect(validateGraph(definition, context)?.reason).toBe('binding')
+  delete human.promptBindings
+  end.promptBindings = { run: extra }
+  expect(validateGraph(definition, context)?.reason).toBe('binding')
+  end.completionRole = 'analysis'
+  end.documents = ['completion.md']
+  expect(validateGraph(definition, context)).toBeUndefined()
+  end.completionRole = 'design'
+  end.promptBindings = { chat: state.roles.design.calls.chat! }
+  expect(validateGraph(definition, context)?.reason).toBe('binding')
+  end.promptBindings = { finalize: state.roles.design.calls.finalize! }
+  expect(validateGraph(definition, context)).toBeUndefined()
+  state.templates = state.templates.filter(entry => entry.id !== extra.template)
+  expect(stateSchema.safeParse(state).success).toBe(false)
+})
+
+it('selects the terminal prompt of a custom completion role and ignores the discussion prompt', () => {
+  const state = initialState()
+  const definition = graph('research')
+  const end = definition.nodes.at(-1)!
+  const final = { template: 'design-finalize', version: 1 }
+  const custom: RoleProfile = { id: 'delivery-report', name: 'Delivery report', stage: 'acceptance', revision: 0, deniedTools: [],
+    calls: state.roles.acceptance.calls, alternatives: { finalize: [final] } }
+  storeRoleProfile(state, custom)
+  end.completionRole = custom.stage
+  end.role = custom.id
+  end.documents = ['report.md']
+  end.promptBindings = { finalize: final }
+  const id = saveWorkflow(state, { name: 'Completion report', definition, template: null, revision: 0, publish: true })
+  const item = sampleItem()
+  item.stage = 'done'
+  item.workflow = beginWorkflow(definition, { template: id, version: 1 }, input, 'done')
+  expect(automaticTrigger(state, item)).toBe('finalize')
+  expect(() => reserve(state, item, 'chat', '', null)).toThrow('trigger')
+  expect(reserve(state, item, 'finalize', '', null).run).toMatchObject({ ...final, stage: 'done' })
+  end.completionRole = 'design'
+  expect(validateGraph(definition, { state, source: 'draft' })?.reason).toBe('binding')
+})
 
 it('uses the published canvas routes for pass and return while preserving older requirements', () => {
   const state = initialState()

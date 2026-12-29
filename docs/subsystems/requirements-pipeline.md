@@ -14,7 +14,7 @@ A `WorkflowTemplate` owns one optional draft and its published versions. Each `W
 
 A requirement pins a `WorkflowReference`. Its active visits determine its board lanes, role calls, documents, automatic starts and approvals. The board switch, pause, drain and individual exclusions still control reservations. Changing the default selects a version for future requirements. Explicit migration maps an idle visit and pauses the requirement.
 
-`ActiveStage` identifies the stages that define roles. `AutomaticMilestone` includes every runtime stage, including completed requirements. A `Trigger` selects the role's run, chat, or finalize operation. Each `Binding` pins that operation to a specific template version.
+`ActiveStage` identifies the stages that define roles. `AutomaticMilestone` includes every runtime stage, including completed requirements. A `Trigger` selects the role's run, chat, or finalize operation. Each `Binding` identifies a template and version. `RoleProfile.calls` holds the defaults. `RoleProfile.alternatives` lists other bindings by trigger. Each `WorkflowNode.promptBindings` entry selects one of those bindings, including the default, for its trigger. Publishing checks that the role still offers the latest version of the selected prompt and pins that version. An omitted entry follows the role default when the Host reserves a run. A retry reuses the original run’s binding.
 
 `RollbackPlan` shows the previous stage, the current visit, whether there is active work, and the local branches that can be created at recorded Git checkpoints. The pipeline records a rollback as a new visit and preserves older Sessions and archives. Git recovery branches are separate from the workflow change and leave the existing checkout untouched.
 
@@ -341,7 +341,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>
 
-/** Bind a role trigger to a prompt version.
+/** Set a stage's default prompt. Choosing an alternative moves the previous default into its place.
  * @param stage - Stage whose role is configured.
  * @param trigger - Trigger to configure.
  * @param binding - Latest version of the selected prompt.

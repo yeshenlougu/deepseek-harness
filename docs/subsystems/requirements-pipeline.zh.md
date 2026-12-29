@@ -14,7 +14,7 @@
 
 需求固定到一个 `WorkflowReference`，活动节点决定看板阶段、角色调用、文档、自动启动和审批策略。看板开关、暂停、排空和单条排除仍控制任务领取。修改默认版本只影响后续新建的需求。显式迁移会映射空闲节点并暂停该需求。
 
-`ActiveStage` 标识定义角色的阶段。`AutomaticMilestone` 包含所有实际阶段，包括已完成。`Trigger` 选择角色的执行、讨论或定稿操作。每项 `Binding` 将该操作绑定到特定模板版本。
+`ActiveStage` 标识定义角色的阶段。`AutomaticMilestone` 包含所有实际阶段，包括已完成。`Trigger` 选择角色的执行、讨论或定稿操作。每项 `Binding` 指定模板和版本。`RoleProfile.calls` 保存默认绑定，`RoleProfile.alternatives` 按操作列出其他绑定。节点可通过 `WorkflowNode.promptBindings` 为每项操作选定一个绑定，包括默认绑定。发布时检查绑定是否属于该角色及操作、是否为最新版，并固定所选版本。未指定的操作在宿主预留运行时使用角色默认值。重试沿用原运行的绑定。
 
 `RollbackPlan` 提供上一阶段、当前轮次、活动状态及可创建 Git 恢复分支的提交检查点。回滚会创建新轮次，保留旧会话和定档。Git 恢复分支独立创建，当前检出保持原样。
 
@@ -341,7 +341,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
  */
 @Remote async setStageAutomatic(stage: AutomaticMilestone, enabled: boolean): Promise<void>
 
-/** Bind a role trigger to a prompt version.
+/** Set a stage's default prompt. Choosing an alternative moves the previous default into its place.
  * @param stage - Stage whose role is configured.
  * @param trigger - Trigger to configure.
  * @param binding - Latest version of the selected prompt.

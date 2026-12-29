@@ -1,7 +1,11 @@
 /** Validation for profile data loaded from local storage. */
 import { z } from 'zod'
 import { automaticMilestones, defaultAutomaticMilestones, isValidPipelineConcurrency } from './milestones.ts'
-import { deniedToolsSchema, modelSchema, instanceSchema, validWorkflowReferences, workflowReferenceSchema, workflowsSchema } from './graph-storage.ts'
+import {
+  bindingSchema as binding, deniedToolsSchema, modelSchema, instanceSchema, triggerSchema as trigger,
+  validWorkflowReferences, workflowReferenceSchema, workflowsSchema,
+} from './graph-storage.ts'
+import { discussionStage } from './discussions.ts'
 import { schedulesSchema } from './schedule.ts'
 import type { PipelineState, RepositoryId, RequirementId, ReviewId, RevisionId, RunId, WorkflowDiagram } from './types.ts'
 import { workflowDocumentLimit } from './workflow-documents.ts'
@@ -28,18 +32,28 @@ export const reviewSchema = z.object({
 })
 const active = z.enum(['analysis', 'design', 'development', 'audit', 'acceptance', 'rework'])
 const stage = active.or(z.literal('done'))
-const trigger = z.enum(['run', 'chat', 'finalize'])
 const version = z.int().positive()
-const binding = z.object({ template: z.string(), version })
 const roleProfileSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u), name: z.string().trim().min(1).max(100), stage: active, revision: z.int().nonnegative(),
+  alternatives: z.partialRecord(trigger, z.array(binding.strict()).min(1)).optional(),
   calls: z.partialRecord(trigger, binding), model: modelSchema.optional(), deniedTools: deniedToolsSchema,
 }).strict()
 /** Validated owner role profile. */
 export const roleSettingsSchema = roleProfileSchema.refine((value) => {
-  const chat = value.stage === 'design' || value.stage === 'acceptance'
-  return chat ? !!value.calls.chat && !!value.calls.finalize && !value.calls.run
-    : !!value.calls.run && !value.calls.chat && !value.calls.finalize
+  const discussion = discussionStage(value.stage)
+  return trigger.options.every((operation) => {
+    const primary = value.calls[operation]
+    const additional = value.alternatives?.[operation]
+    const supported = discussion ? operation !== 'run' : operation === 'run'
+    if (!supported) return !primary && !additional
+    if (!primary) return false
+    const templates = new Set([primary.template])
+    for (const entry of additional ?? []) {
+      if (templates.has(entry.template)) return false
+      templates.add(entry.template)
+    }
+    return true
+  })
 })
 const role = z.object({ auto: z.boolean().optional(), calls: z.partialRecord(trigger, binding) })
 const enabledMilestones = z.array(z.enum(automaticMilestones))

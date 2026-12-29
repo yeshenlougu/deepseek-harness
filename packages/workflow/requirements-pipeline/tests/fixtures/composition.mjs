@@ -512,18 +512,30 @@ try {
     await assert.rejects(rpc('saveRole', { profile: { ...profile, model: { provider: 'fixture', model: 'absent' } } }),
       { code: 'requirementsPipeline/refused', details: { reason: 'modelUnavailable' } })
     await rpc('saveRole', { profile })
-    const custom = { ...profile, id: 'analysis-secondary', name: 'Secondary', revision: 0, deniedTools: ['write_file', 'edit_file'] }
+    const selectedPrompt = { template: 'checkout-notes', version: 1 }
+    const selectedText = 'Summarize the checkout without editing files.'
+    await rpc('saveTemplate', { template: selectedPrompt.template, prompt: selectedText })
+    const custom = { ...profile, id: 'analysis-secondary', name: 'Secondary', revision: 0, deniedTools: ['write_file', 'edit_file'],
+      alternatives: { run: [selectedPrompt, { template: 'review-checkout', version: 1 }] } }
     await rpc('saveRole', { profile: custom })
     const research = factory.workflows.find(flow => flow.id === 'research').versions[0].definition
     const evaluate = structuredClone(research)
-    Object.assign(evaluate.nodes[1], { role: custom.id, model: { provider: 'fixture', model: 'fixture' }, deniedTools: ['apply_patch'] })
+    Object.assign(evaluate.nodes[1], { role: custom.id, model: { provider: 'fixture', model: 'fixture' },
+      promptBindings: { run: selectedPrompt }, deniedTools: ['apply_patch'] })
     const customFlow = await rpc('saveWorkflow', { edit: { name: 'Node override', template: null, revision: 0, definition: evaluate, publish: true } })
     const researchItem = await rpc('createWithAnalysis', { request: {
       title: 'Read-only research', description: '', repo: null, relatedRepos: [], tasks: [criterion], priority: 'normal',
       workflow: { template: customFlow, version: 1 },
     } })
+    const firstPrompt = adapter.prompts.length
     await invoke(researchItem, 'run')
     const evaluated = (await waitForRun('analysis', 1, researchItem)).record
+    assert.equal(evaluated.template, selectedPrompt.template)
+    assert.equal(evaluated.version, selectedPrompt.version)
+    const sent = adapter.prompts.slice(firstPrompt)
+    assert.ok(sent.length > 0)
+    assert.ok(sent.every(text => text.startsWith(selectedText + '\n\n')
+      && !text.includes('Report the audit findings.') && !text.includes('# 技术分析')))
     assert.equal(evaluated.execution.source, 'node')
     assert.equal(evaluated.execution.model.model, 'fixture')
     assert.equal(evaluated.execution.role, custom.id)
@@ -747,6 +759,9 @@ try {
     assert.equal(upgradedProfile.events.at(-1).operation, 'recovery')
     expected.events = upgradedProfile.events
     expected.roles.analysis.calls.run.version = 2
+    const analyst = expected.roleProfiles.find(role => role.id === 'analysis')
+    analyst.calls.run.version = 2
+    analyst.revision++
     expected.templates.find(template => template.id === 'technical-analysis').versions.push({ version: 2, prompt: updatedAnalysis })
     assert.deepEqual(upgradedProfile, expected)
   } finally {

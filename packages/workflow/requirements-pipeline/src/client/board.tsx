@@ -17,7 +17,8 @@ import type {
   Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger,
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
-import { automaticEnabled, configurableStage, executionRole, offersDesign, standardDelivery } from '../workflow-policy.ts'
+import { nodeRole } from '../role-bindings.ts'
+import { automaticEnabled, configurableStage, offersDesign, standardDelivery } from '../workflow-policy.ts'
 import { SelectField, selectItem } from './select-field.tsx'
 import { BoardSchedule } from './board-schedule.tsx'
 import { Activity, FullHistory } from './activity.tsx'
@@ -86,8 +87,7 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
     || ((item.stage === 'analysis' || item.stage === 'design') && item.relatedRepos?.some(repo => busyRepositories.has(repo))))
   const node = nodeFor(state, item)
   const human = node?.kind === 'human'
-  const roleStage = executionRole(node)
-  const role = roleStage === undefined ? undefined : state.roles[roleStage]
+  const role = nodeRole(state, node)
   const analysis = item.stage === 'analysis' ? item.analysis : undefined
   const analysisOwnsStage = analysis !== undefined && (analysisPending(analysis) || latest?.initialAnalysis === true)
   const manualInitial = (item.stage === 'analysis' && item.manualResume === true && analysis === undefined)

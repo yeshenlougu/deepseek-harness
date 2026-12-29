@@ -4516,7 +4516,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>',
-        description: 'Bind a role trigger to a prompt version.',
+        description: 'Set a stage\'s default prompt. Choosing an alternative moves the previous default into its place.',
         parameters: [{ name: 'stage', description: 'Stage whose role is configured.' }, { name: 'trigger', description: 'Trigger to configure.' }, { name: 'binding', description: 'Latest version of the selected prompt.' }],
       },
       {
@@ -12771,7 +12771,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RoleProfile',
-    declaration: 'export interface RoleProfile extends Role {\n    id: string;\n    name: string;\n    stage: ActiveStage;\n    model?: PipelineModel | undefined;\n    deniedTools: string[];\n    revision: number;\n}',
+    declaration: 'export interface RoleProfile extends Role {\n    id: string;\n    name: string;\n    stage: ActiveStage;\n    alternatives?: Partial<Record<Trigger, Binding[]>> | undefined;\n    model?: PipelineModel | undefined;\n    deniedTools: string[];\n    revision: number;\n}',
   },
   {
     name: 'RollbackPlan',
@@ -15427,7 +15427,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowNode',
-    declaration: 'export interface WorkflowNode {\n    id: string;\n    name: string;\n    kind: \'start\' | \'end\' | \'agent\' | \'discussion\' | \'human\' | \'condition\' | \'split\' | \'join\';\n    stage?: ActiveStage | undefined;\n    role?: string | undefined;\n    model?: PipelineModel | undefined;\n    deniedTools?: string[] | undefined;\n    workspace?: \'none\' | \'primary\' | \'all\' | \'related\' | undefined;\n    relatedIndex?: number | undefined;\n    automatic?: boolean | undefined;\n    approval?: \'manual\' | \'automatic\' | undefined;\n    autoRework?: boolean | undefined;\n    reworkLimit?: number | undefined;\n    evidence?: EvidenceKind[] | undefined;\n    documents?: (string | WorkflowDocument)[] | undefined;\n    completionRole?: ActiveStage | undefined;\n    position?: {\n        x: number;\n        y: number;\n    } | undefined;\n    condition?: RouteCondition | undefined;\n    pair?: string | undefined;\n}',
+    declaration: 'export interface WorkflowNode {\n    id: string;\n    name: string;\n    kind: \'start\' | \'end\' | \'agent\' | \'discussion\' | \'human\' | \'condition\' | \'split\' | \'join\';\n    stage?: ActiveStage | undefined;\n    role?: string | undefined;\n    promptBindings?: Partial<Record<Trigger, Binding>> | undefined;\n    model?: PipelineModel | undefined;\n    deniedTools?: string[] | undefined;\n    workspace?: \'none\' | \'primary\' | \'all\' | \'related\' | undefined;\n    relatedIndex?: number | undefined;\n    automatic?: boolean | undefined;\n    approval?: \'manual\' | \'automatic\' | undefined;\n    autoRework?: boolean | undefined;\n    reworkLimit?: number | undefined;\n    evidence?: EvidenceKind[] | undefined;\n    documents?: (string | WorkflowDocument)[] | undefined;\n    completionRole?: ActiveStage | undefined;\n    position?: {\n        x: number;\n        y: number;\n    } | undefined;\n    condition?: RouteCondition | undefined;\n    pair?: string | undefined;\n}',
   },
   {
     name: 'WorkflowReference',

@@ -72,6 +72,7 @@
   .trace button:hover { color: var(--dsw-alias-state-business-primary); }
 }
 .fields { grid-template-columns: repeat(auto-fit, minmax(min(200px,100%), 1fr)); }
+.promptChoices { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .designHelp { grid-column: 1 / -1; color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xs-13); }
 .field { gap: 5px; font: var(--dsw-font-xs-13); }
 .field :is(input, textarea) {

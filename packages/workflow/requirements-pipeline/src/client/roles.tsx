@@ -2,13 +2,14 @@
 /** Role catalog and versioned prompt editor backed by the committed pipeline snapshot. */
 import { useId, useRef, useState } from 'react'
 import { Button, Input, Modal, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ActiveStage, Binding, PipelineState, RoleProfile, Template, Trigger } from '../types.ts'
+import type { ActiveStage, PipelineState, RoleProfile, Template } from '../types.ts'
 import { SelectField, selectItem } from './select-field.tsx'
 import { RoleSettingsDialog, roleIdPattern } from './role-settings.tsx'
+import { promptChoices } from '../role-bindings.ts'
 import { configurableStage } from '../workflow-policy.ts'
 import type { Key } from './locale.ts'
 import { field, stages, submit, triggers, usePipelineAction } from './view.ts'
-import { templateName } from './prompt-select.tsx'
+import { promptLabel, templateName } from './prompt-select.tsx'
 import type { T, View } from './view.ts'
 import css from './roles.module.css'
 
@@ -33,11 +34,10 @@ function roleName(t: T, profile: RoleProfile): string {
   return profile.id === profile.stage && profile.name === profile.stage ? t(nodeNames[profile.stage]) : profile.name
 }
 
-function roleBindings(profile: RoleProfile): { trigger: Trigger; binding: Binding }[] {
-  return triggers.flatMap((trigger) => {
-    const binding = profile.calls[trigger]
-    return binding ? [{ trigger, binding }] : []
-  })
+function roleBindings(profile: RoleProfile) {
+  return triggers.flatMap(trigger => promptChoices(profile, trigger).map((binding, index) => ({
+    trigger, binding, primary: index === 0,
+  })))
 }
 
 function CreateDialog({ state, t, commands, busy: unavailable, close, created }: View & {
@@ -95,8 +95,8 @@ function PromptEditor({ template, draft, setDraft, panelId, profiles, t, command
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<Key>()
   const latest = template.versions.at(-1)
-  const pinned = profiles.flatMap(profile => roleBindings(profile).flatMap(({ trigger, binding }) =>
-    binding.template === template.id ? [{ profile, trigger, version: binding.version }] : [],
+  const pinned = profiles.flatMap(profile => roleBindings(profile).flatMap(({ trigger, binding, primary }) =>
+    binding.template === template.id ? [{ profile, trigger, version: binding.version, primary }] : [],
   ))
   const basis = draft?.version ?? editingVersion ?? pinned[0]?.version
   const effective = template.versions.find(version => version.version === basis) ?? latest
@@ -126,7 +126,9 @@ function PromptEditor({ template, draft, setDraft, panelId, profiles, t, command
       <form className={css.editorPane} onSubmit={(event) => { event.preventDefault(); save() }}>
         <div id={helpId} className={css.meta}>
           {pinned.length ? <div className={css.chips}>{t('rolePinned')}{pinned.map(entry => <Tag key={`${entry.profile.id}:${entry.trigger}`} tone="neutral">
-            {t('rolePinnedEntry', { stage: roleName(t, entry.profile), trigger: t(entry.trigger), version: entry.version })}
+            {t(entry.primary ? 'rolePinnedEntry' : 'roleAlternativeEntry', {
+              stage: roleName(t, entry.profile), trigger: t(entry.trigger), version: entry.version,
+            })}
           </Tag>)}</div> : <p>{t('roleUnbound')}</p>}
           <p>{t('roleDraftBasis', { version: effective.version })}</p>
         </div>
@@ -215,8 +217,9 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
               <Tag tone={enabled ? 'success' : 'neutral'}>{t(enabled ? 'roleAutoEnabled' : manual)}</Tag>
             </div>
             <div className={css.chips}><span className={css.meta}>{t('roleNodeBindingLabel')}</span>
-              {bindings.length ? bindings.map(({ trigger, binding }) => <Tag key={trigger} tone="neutral">
-                {t('templateVersion', { template: templateName(t, binding.template), version: binding.version })}
+              {bindings.length ? bindings.map(({ trigger, binding, primary }) => <Tag
+                key={trigger + '/' + binding.template} tone="neutral">
+                {t(primary ? 'rolePrimaryLabel' : 'roleCandidateLabel', { trigger: t(trigger), prompt: promptLabel(t, binding) })}
               </Tag>) : <span className={css.meta}>{t('roleNoBindings')}</span>}
             </div>
             <Button className={css.nodeAction} variant="outline" size="sm" disabled={busy || !bindings.length}

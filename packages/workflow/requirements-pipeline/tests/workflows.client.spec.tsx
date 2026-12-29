@@ -129,6 +129,77 @@ it('uses one draft for keyboard movement, form connections, simulation and publi
   expect(state).toEqual(original)
 })
 
+it('offers only role-specific bindings, drops incompatible choices and publishes one prompt per operation', async () => {
+  const state = initialState()
+  state.templates = ['technical-analysis', 'design-chat', 'design-finalize', 'chat-notes', 'report', 'another'].map(id => ({
+    id, versions: [{ version: 1, prompt: id }],
+  }))
+  const chat = { template: 'chat-notes', version: 1 }
+  const finalize = { template: 'report', version: 1 }
+  state.roleProfiles = [{
+    id: 'custom', stage: 'design', name: 'Custom', calls: state.roles.design.calls,
+    alternatives: { chat: [chat], finalize: [finalize] }, revision: 1, deniedTools: [],
+  }]
+  const { save } = editor(state)
+  fireEvent.click(node('design'))
+  choose(en.roleProfileSelect, 'Custom')
+  fireEvent.click(select(en.flowChatPrompt))
+  expect(screen.getAllByRole('menuitem').map(entry => entry.textContent)).toEqual([
+    t('flowRoleDefault', { template: en.roleDesignChatName }), en.roleDesignChatName + ' · v1', 'chat-notes · v1',
+  ])
+  fireEvent.click(screen.getByRole('menuitem', { name: 'chat-notes · v1' }))
+  choose(en.flowFinalizePrompt, 'report · v1')
+  choose(en.roleProfileSelect, en.flowBuiltIn)
+  expect(select(en.flowChatPrompt).textContent).toBe(t('flowRoleDefault', { template: en.roleDesignChatName }))
+  expect(select(en.flowFinalizePrompt).textContent).toBe(t('flowRoleDefault', { template: en.roleDesignFinalizeName }))
+  choose(en.roleProfileSelect, 'Custom')
+  choose(en.flowChatPrompt, 'chat-notes · v1')
+  choose(en.flowFinalizePrompt, 'report · v1')
+  fireEvent.click(node('analysis'))
+  choose(en.flowRunPrompt, en.roleAnalysisName + ' · v1')
+  choose(en.flowRunPrompt, t('flowRoleDefault', { template: en.roleAnalysisName }))
+  fireEvent.click(button(en.flowPublish))
+  await screen.findByText(en.flowSaved)
+  const nodes = save.mock.calls[0]![0].definition.nodes
+  expect(nodes.find(entry => entry.id === 'design')).toMatchObject({ role: 'custom', promptBindings: { chat, finalize } })
+  expect(nodes.find(entry => entry.id === 'analysis')?.promptBindings).toBeUndefined()
+})
+
+it('offers the role default but excludes older bindings from new node selections', () => {
+  const state = initialState()
+  state.templates = ['technical-analysis', 'older', 'current'].map(id => ({
+    id, versions: [{ version: 1, prompt: id }, { version: 2, prompt: id + ' updated' }],
+  }))
+  state.roleProfiles = [{ id: 'analysis', stage: 'analysis', name: 'Analysis', revision: 1, deniedTools: [],
+    calls: state.roles.analysis.calls, alternatives: { run: [{ template: 'older', version: 1 }, { template: 'current', version: 2 }] } }]
+  editor(state)
+  fireEvent.click(select(en.flowRunPrompt))
+  expect(screen.getAllByRole('menuitem').map(entry => entry.textContent)).toEqual([
+    t('flowRoleDefault', { template: en.roleAnalysisName }), 'current · v2',
+  ])
+})
+
+it('retains a published selection after removal but requires a new choice to republish it', () => {
+  const state = initialState()
+  const entry = { template: 'removed', version: 1 }
+  state.templates = ['technical-analysis', 'removed'].map(id => ({ id, versions: [{ version: 1, prompt: id }] }))
+  state.workflows![0]!.versions[0]!.definition.nodes[1]!.promptBindings = { run: entry }
+  editor(state)
+  expect(select(en.flowRunPrompt).textContent).toBe(t('flowPinnedPrompt', { prompt: 'removed · v1' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  change(input(en.flowName), 'Revised')
+  expect(screen.getByRole('alert').textContent).toContain(en.flowBinding)
+  expect(screen.getByText(en.flowPromptUnavailable)).toBeTruthy()
+  expect(button(en.flowPublish).disabled).toBe(true)
+  choose(en.flowRunPrompt, t('flowRoleDefault', { template: en.roleAnalysisName }))
+  expect(screen.queryByText(en.flowPromptUnavailable)).toBeNull()
+  expect(button(en.flowPublish).disabled).toBe(false)
+  choose(en.flowRunPrompt, en.roleAnalysisName + ' · v1')
+  choose(en.flowRole, en.audit)
+  expect(button(en.flowPublish).disabled).toBe(false)
+  expect(select(en.flowRunPrompt).textContent).toBe(t('flowRoleDefault', { template: en.roleAnalysisName }))
+})
+
 it('validates routing and filenames, retains rejected edits and discards them only on request', async () => {
   const { save } = editor()
   save.mockResolvedValueOnce({ ok: false, error: new RemoteError('requirementsPipeline/refused', 'Stale', { reason: 'documentChanged' }) })
@@ -173,6 +244,24 @@ it('retains migrated document IDs and publishes a single optional completion rol
   expect(nodes.find(value => value.id === 'design')?.documents).toEqual([
     { nodeId: 'shared', name: 'Notes', fileName: 'summary.md' }, { nodeId: 'design', name: 'Handoff', fileName: 'handoff.md' },
   ])
+})
+
+it('applies a custom completion binding only to the terminal operation and clears it when unbinding', () => {
+  const state = initialState()
+  const finalize = { template: 'report', version: 1 }
+  state.templates.push({ id: finalize.template, versions: [{ version: 1, prompt: 'Report' }] })
+  state.roleProfiles = [{ id: 'end-review', stage: 'acceptance', name: 'End review', revision: 1,
+    calls: state.roles.acceptance.calls, deniedTools: [], alternatives: { finalize: [finalize] } }]
+  editor(state)
+  fireEvent.click(node('done'))
+  choose(en.flowCompletion, en.acceptance)
+  choose(en.roleProfileSelect, 'End review')
+  expect(screen.queryByText(en.flowChatPrompt)).toBeNull()
+  choose(en.flowFinalizePrompt, 'report · v1')
+  expect(button(en.flowPublish).disabled).toBe(false)
+  choose(en.flowCompletion, en.flowUnbound)
+  expect(screen.queryByText(en.flowFinalizePrompt)).toBeNull()
+  expect(button(en.flowPublish).disabled).toBe(false)
 })
 
 it('keeps inspection and simulation available on a stale profile while blocking all edits', () => {

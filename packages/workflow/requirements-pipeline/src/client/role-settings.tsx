@@ -2,9 +2,9 @@
 /** Profile-owned role settings and provider-advertised model options. */
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ActiveStage, PipelineModelCatalog, PipelineModel, RoleProfile } from '../types.ts'
+import type { ActiveStage, Binding, PipelineModelCatalog, PipelineModel, RoleProfile, Trigger } from '../types.ts'
 import { SelectField, selectItem } from './select-field.tsx'
-import { latestBindings, PromptSelect } from './prompt-select.tsx'
+import { latestBindings, PromptSelect, templateName, updatePromptChoice } from './prompt-select.tsx'
 import { stages, triggers, usePipelineAction } from './view.ts'
 import type { Commands, T, View } from './view.ts'
 import css from './workflows.module.css'
@@ -61,6 +61,47 @@ export function ModelPicker({ commands, t, value, change, node = false, disabled
   </div>
 }
 
+function TriggerBindings({ primary, alternatives, trigger, versions, t, disabled, change }: {
+  primary: Binding
+  alternatives: Binding[]
+  trigger: Trigger
+  versions: Binding[]
+  t: T
+  disabled: boolean
+  change: (primary: Binding, alternatives: Binding[]) => void
+}) {
+  const selected = new Set([primary.template, ...alternatives.map(binding => binding.template)])
+  const available = versions.filter(option => !selected.has(option.template))
+  const choicesFor = (binding: Binding) => versions.filter(option => option.template === binding.template || !selected.has(option.template))
+  const operation = t(trigger)
+  return <div className={styles.promptGroup} role="group" aria-label={operation}>
+    <div className={styles.primaryBinding}>
+      <PromptSelect label={alternatives.length ? t('roleDefaultBinding', { trigger: operation }) : operation}
+        value={primary} options={choicesFor(primary)} disabled={disabled} t={t}
+        change={(next) => { change(next, alternatives) }} />
+      <PromptSelect label={t('roleAddBinding', { trigger: operation })} value={undefined} options={available}
+        hideLabel disabled={disabled} t={t} change={(next) => { change(primary, [...alternatives, next]) }} />
+    </div>
+    {alternatives.map((binding, index) => {
+      const label = templateName(t, binding.template)
+      const current = versions.some(option => option.template === binding.template && option.version === binding.version)
+      return <div className={styles.alternative} key={binding.template}>
+        <PromptSelect label={t('roleAlternative', { trigger: operation, number: index + 1 })}
+          value={binding} options={choicesFor(binding)} hideLabel disabled={disabled} t={t}
+          change={(next) => { change(primary, alternatives.with(index, next)) }} />
+        <div className={styles.actions}>
+          <Button size="sm" variant="ghost" disabled={disabled || !current}
+            aria-label={t('rolePromoteBinding', { trigger: operation, template: label })}
+            onClick={() => { change(binding, alternatives.with(index, primary)) }}>{t('roleMakeDefault')}</Button>
+          <Button size="sm" variant="ghost" disabled={disabled}
+            aria-label={t('roleRemoveBinding', { trigger: operation, template: label })}
+            onClick={() => { change(primary, alternatives.toSpliced(index, 1)) }}>{t('roleRemove')}</Button>
+        </div>
+      </div>
+    })}
+  </div>
+}
+
 const roles = stages.filter((stage): stage is ActiveStage => stage !== 'done')
 
 type RoleEditorProps = Pick<View, 'state' | 'commands' | 't' | 'busy'> & {
@@ -102,6 +143,10 @@ export function RoleSettingsDialog({ commands, state, t, busy: unavailable, prof
     clearFailure()
     setDraft({ ...value, ...fields })
   }
+  const setBindings = (trigger: Trigger, primary: Binding, extra: Binding[]) => {
+    const alternatives = updatePromptChoice(value.alternatives, trigger, extra.length ? extra : undefined)
+    change({ calls: { ...value.calls, [trigger]: primary }, alternatives })
+  }
   const disabled = unavailable || busy
   const closeWhenIdle = () => { if (!busy) close() }
   const taken = !profile && (Object.hasOwn(state.roles, value.id) || state.roleProfiles?.some(entry => entry.id === value.id))
@@ -133,18 +178,16 @@ export function RoleSettingsDialog({ commands, state, t, busy: unavailable, prof
         </label>
         <SelectField t={t} label={t('flowRole')} selectedId={value.stage} disabled={!!profile || disabled}
           items={roles.map(role => selectItem(role, t(role)))}
-          change={(stage) => { change({ stage, calls: newCalls(stage) }) }} />
+          change={(stage) => { change({ stage, calls: newCalls(stage), alternatives: undefined }) }} />
       </div>
       {idError && <p id={formId + '-id-error'} className={styles.error} role="alert">{t(idError)}</p>}
       <div className={styles.bindingFields}>
-        <div className={styles.profileFields}>
-          {triggers.map((trigger) => {
-            const binding = value.calls[trigger]
-            if (!binding) return null
-            return <PromptSelect key={trigger} label={t(trigger)} value={binding} options={versions} disabled={disabled} t={t}
-              change={(next) => { change({ calls: { ...value.calls, [trigger]: next } }) }} />
-          })}
-        </div>
+        {triggers.map((trigger) => {
+          const primary = value.calls[trigger]
+          return primary && <TriggerBindings key={trigger} t={t} primary={primary} trigger={trigger} versions={versions}
+            alternatives={value.alternatives?.[trigger] ?? []} disabled={disabled}
+            change={(next, extra) => { setBindings(trigger, next, extra) }} />
+        })}
         <p className={styles.meta}>{t('roleBindingHelp')}</p>
       </div>
       <div className={styles.bindingFields}>

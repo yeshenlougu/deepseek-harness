@@ -2,11 +2,16 @@
 import { z } from 'zod'
 import { workflowLimits } from './workflow-files.ts'
 import { publishedWorkflow, validateGraph } from './graph.ts'
+import { promptChoices } from './role-bindings.ts'
 import type { PipelineState, RunId, WorkflowDefinition, WorkflowId } from './types.ts'
 
 const id = z.string().regex(/^[\w-]{1,80}$/u)
 const template = id.transform(value => value as WorkflowId)
 const positive = z.int().positive()
+/** Named operations supported by role and node prompt lists. */
+export const triggerSchema = z.enum(['run', 'chat', 'finalize'])
+/** An immutable template version used by one operation. */
+export const bindingSchema = z.object({ template: z.string(), version: positive })
 /** Only registered model coordinates belong to a profile. */
 export const modelSchema = z.object({
   provider: z.string().min(1).max(200), model: z.string().min(1).max(300), reasoningEffort: z.string().min(1).max(100).optional(),
@@ -22,6 +27,7 @@ const node = z.object({
   kind: z.enum(['start', 'end', 'agent', 'discussion', 'human', 'condition', 'split', 'join']),
   stage: stage.optional(), completionRole: stage.optional(),
   position: z.object({ x: coordinate, y: coordinate }).strict().optional(),
+  promptBindings: z.partialRecord(triggerSchema, bindingSchema.strict()).optional(),
   role: id.optional(), model: modelSchema.optional(), deniedTools: deniedToolsSchema.optional(),
   workspace: z.enum(['none', 'primary', 'all', 'related']).optional(), relatedIndex: z.int().min(0).max(49).optional(),
   automatic: z.boolean().optional(), approval: z.enum(['manual', 'automatic']).optional(),
@@ -77,16 +83,15 @@ export function validWorkflowReferences(state: PipelineState): boolean {
   const ids = roles.map(role => role.id)
   if (new Set(ids).size !== ids.length) return false
   for (const role of roles) {
-    for (const binding of Object.values(role.calls)) {
+    for (const binding of triggerSchema.options.flatMap(trigger => promptChoices(role, trigger))) {
       if (!state.templates.some(template => template.id === binding.template
         && template.versions.some(value => value.version === binding.version))) return false
     }
   }
   for (const workflow of workflows) {
     if (workflow.disabled && workflow.id === state.defaultWorkflow.template) return false
-    if (workflow.versions.some((value, index) => value.version !== index + 1 || validateGraph(value.definition, ids)
-      || value.definition.nodes.some(node => node.role && !roles.some(role =>
-        role.id === node.role && role.stage === node.stage)))) return false
+    if (workflow.versions.some((value, index) => value.version !== index + 1
+      || validateGraph(value.definition, { state, source: 'published' }))) return false
   }
   const repositories = new Set(state.repositories.map(value => value.id))
   const requirements = new Map(state.requirements.map(item => [item.id, item]))

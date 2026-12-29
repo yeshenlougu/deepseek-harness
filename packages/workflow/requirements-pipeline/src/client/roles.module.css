@@ -123,6 +123,21 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
   gap: 12px;
 }
+.promptGroup { display: grid; min-width: 0; gap: 6px; }
+.promptGroup + .promptGroup { margin-block-start: 6px; }
+.primaryBinding, .alternative {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 184px;
+  align-items: end;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.alternative { align-items: center; }
+.alternative .actions { justify-content: space-between; gap: 2px; }
+@media (max-width: 520px) {
+  .primaryBinding, .alternative { grid-template-columns: minmax(0, 1fr); }
+  .alternative .actions { justify-content: end; }
+}
 .profileBody .field { font: var(--dsw-font-xs-13); }
 .profileBody .control { font: var(--dsw-font-s-14); }
 .profileBody input[readonly] { color: var(--dsw-alias-label-secondary); }

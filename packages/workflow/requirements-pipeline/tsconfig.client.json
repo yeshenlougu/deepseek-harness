@@ -1,7 +1,7 @@
 {
   "extends": "../../../tsconfig.base.client.json",
   "compilerOptions": { "rootDir": "src", "outDir": "lib/types", "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo" },
-  "include": ["src/client", "src/types.ts", "src/results.ts", "src/graph.ts", "src/errors.ts", "src/discussions.ts", "src/milestones.ts", "src/workflow-files.ts", "src/workflow-policy.ts", "src/workflow-documents.ts"],
+  "include": ["src/client", "src/types.ts", "src/results.ts", "src/graph.ts", "src/errors.ts", "src/discussions.ts", "src/milestones.ts", "src/workflow-files.ts", "src/workflow-policy.ts", "src/role-bindings.ts", "src/workflow-documents.ts"],
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../../api/remotes/tsconfig.client.json" },

@@ -166,6 +166,13 @@ async function checkRoleEditor(page: Page, readPipeline: () => Promise<{ global:
   expect(await page.getByRole('menuitem', { name: /Technical analyst/u }).count()).toBe(1)
   if (process.env.DSH_PIPELINE_BINDING_SCREENSHOT) await page.screenshot({ animations: 'disabled', path: process.env.DSH_PIPELINE_BINDING_SCREENSHOT })
   await latest.click()
+  const add = bindings.getByRole('button', { name: 'Add binding for Run', exact: true })
+  await add.click()
+  await page.getByRole('menuitem', { name: 'Developer · v1', exact: true }).waitFor()
+  expect(await page.getByRole('menuitem', { name: /Technical analyst/u }).count()).toBe(0)
+  await page.getByRole('menuitem', { name: 'Developer · v1', exact: true }).click()
+  await add.click()
+  await page.getByRole('menuitem', { name: 'Automated auditor · v1', exact: true }).click()
   await bindings.getByRole('button', { name: 'Load model catalog', exact: true }).click()
   await bindings.getByRole('button', { name: /^Model .*fixture-model/u }).click()
   await page.getByRole('menuitem', { name: /pipeline-fixture .*fixture-model/u }).click()
@@ -178,6 +185,7 @@ async function checkRoleEditor(page: Page, readPipeline: () => Promise<{ global:
   expect(global.roles.analysis.calls.run).toEqual({ template: 'technical-analysis', version: 2 })
   expect(global.roleProfiles?.find(profile => profile.id === 'analysis')).toMatchObject({
     revision: 1, calls: global.roles.analysis.calls, deniedTools: ['example_tool'],
+    alternatives: { run: [{ template: 'development', version: 1 }, { template: 'audit', version: 1 }] },
     model: { provider: 'pipeline-fixture', model: 'fixture-model' },
   })
 }
@@ -372,6 +380,24 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       expect(await destination.textContent()).toBe('Select an option')
       await checkRoleEditor(page, readPipeline)
       await page.getByRole('tab', { name: 'Workflows', exact: true }).click()
+      await templatePicker.click()
+      await page.getByRole('menuitem', { name: 'Confirmed review', exact: true }).click()
+      const runPrompt = workflows.getByRole('button', { name: /^Run prompt /u })
+      await runPrompt.click()
+      const auditor = page.getByRole('menuitem', { name: 'Automated auditor · v1', exact: true })
+      await auditor.waitFor()
+      expect(await page.getByRole('menuitem').allTextContents()).toEqual([
+        'Role default · Technical analyst', 'Technical analyst · v2', 'Developer · v1', 'Automated auditor · v1',
+      ])
+      await auditor.click()
+      await publish.click()
+      await expect.poll(() => workflows.getByRole('button', { name: /^Published version /u }).textContent()).toBe('v2')
+      const versions = (await readPipeline()).global.workflows!.at(-1)!.versions
+      const analysis = versions.map(version => version.definition.nodes.find(node => node.id === 'analysis'))
+      expect(analysis.map(node => node?.promptBindings)).toEqual([undefined, { run: { template: 'audit', version: 1 } }])
+      await templatePicker.click()
+      await page.getByRole('menuitem', { name: 'Standard delivery · Default', exact: true }).click()
+      await designNode.click()
       if (process.env.DSH_PIPELINE_EDITOR_SCREENSHOT) await page.screenshot({ path: process.env.DSH_PIPELINE_EDITOR_SCREENSHOT })
       await templatePicker.click()
       await page.getByRole('menuitem', { name: 'Parallel repositories', exact: true }).click()

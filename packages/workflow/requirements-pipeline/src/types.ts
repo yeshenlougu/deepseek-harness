@@ -355,6 +355,8 @@ export interface WorkflowNode {
   kind: 'start' | 'end' | 'agent' | 'discussion' | 'human' | 'condition' | 'split' | 'join'
   stage?: ActiveStage | undefined
   role?: string | undefined
+  /** Explicit choices pin one version per trigger. Omitted triggers use the role default at invocation. */
+  promptBindings?: Partial<Record<Trigger, Binding>> | undefined
   model?: PipelineModel | undefined
   deniedTools?: string[] | undefined
   workspace?: 'none' | 'primary' | 'all' | 'related' | undefined
@@ -463,6 +465,8 @@ export interface RoleProfile extends Role {
   id: string
   name: string
   stage: ActiveStage
+  /** Additional templates available to nodes, distinct from each trigger's default in calls. */
+  alternatives?: Partial<Record<Trigger, Binding[]>> | undefined
   model?: PipelineModel | undefined
   deniedTools: string[]
   revision: number

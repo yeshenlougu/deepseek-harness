@@ -174,6 +174,81 @@ it('saves both design bindings with the existing model, restrictions and revisio
   expect(view.getByText(en.roleSaved)).toBeTruthy()
 })
 
+it('adds distinct current candidates, promotes one and removes another before a single save', async () => {
+  const state = initialState()
+  state.templates = ['technical-analysis', 'code', 'tests', 'review'].map(id => ({
+    id, versions: [{ version: 1, prompt: 'Earlier' }, { version: 2, prompt: 'Latest' }],
+  }))
+  const saveRole = vi.fn<Commands['saveRole']>().mockResolvedValue({ ok: true, value: undefined })
+  const view = render(<Roles state={state} commands={fixture({ saveRole })} t={t} busy={false} action={vi.fn()} refresh={vi.fn()} />)
+  const title = t('roleBindingTitle', { stage: en.roleAnalysisName })
+  fireEvent.click(view.getByRole('button', { name: title }))
+  const dialog = within(view.getByRole('dialog', { name: title }))
+  const trigger = en.run
+  const add = dialog.getByRole('button', { name: t('roleAddBinding', { trigger }) })
+  fireEvent.click(add)
+  expect(view.getAllByRole('menuitem').map(entry => entry.textContent)).toEqual(['code · v2', 'tests · v2', 'review · v2'])
+  fireEvent.click(view.getByRole('menuitem', { name: 'code · v2' }))
+  fireEvent.click(add)
+  expect(view.getAllByRole('menuitem').map(entry => entry.textContent)).toEqual(['tests · v2', 'review · v2'])
+  fireEvent.click(view.getByRole('menuitem', { name: 'tests · v2' }))
+  fireEvent.click(add)
+  fireEvent.click(view.getByRole('menuitem', { name: 'review · v2' }))
+  expect(add).toHaveProperty('disabled', true)
+  fireEvent.click(dialog.getByRole('button', { name: t('roleRemoveBinding', { trigger, template: 'tests' }) }))
+  expect(add).toHaveProperty('disabled', false)
+  fireEvent.click(dialog.getByRole('button', { name: t('rolePromoteBinding', { trigger, template: 'code' }) }))
+  expect(dialog.getByRole('button', { name: t('roleDefaultBinding', { trigger }) + ' code · v2' })).toBeTruthy()
+  expect(saveRole).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: en.roleModelSave })) })
+  expect(saveRole).toHaveBeenCalledExactlyOnceWith({
+    id: 'analysis', stage: 'analysis', name: 'analysis', revision: 0, deniedTools: [],
+    calls: { run: { template: 'code', version: 2 } },
+    alternatives: { run: [{ template: 'technical-analysis', version: 1 }, { template: 'review', version: 2 }] },
+  })
+})
+
+it('distinguishes bindings for the same prompt in discussion and finalization on a role card', () => {
+  const state = initialState()
+  const shared = { template: 'shared', version: 1 }
+  state.templates = [{ id: shared.template, versions: [{ version: 1, prompt: 'Shared prompt' }] }]
+  state.roleProfiles = [{ id: 'design', name: 'design', stage: 'design', revision: 1, calls: state.roles.design.calls,
+    alternatives: { chat: [shared], finalize: [shared] }, deniedTools: [] }]
+  const view = render(<Roles state={state} commands={fixture()} t={t} busy={false} action={vi.fn()} refresh={vi.fn()} />)
+  for (const trigger of [en.chat, en.finalize]) {
+    expect(view.getByText(t('roleCandidateLabel', { trigger, prompt: 'shared · v1' }))).toBeTruthy()
+    expect(view.getByText(t('roleAlternativeEntry', { stage: en.roleDesignName, trigger, version: 1 }))).toBeTruthy()
+  }
+})
+
+it('edits discussion and finalization candidates independently without carrying them into a new stage', async () => {
+  const state = initialState()
+  state.templates = ['technical-analysis', 'design-chat', 'design-finalize', 'support'].map(id => ({
+    id, versions: [{ version: 1, prompt: id }],
+  }))
+  const saveRole = vi.fn<Commands['saveRole']>().mockResolvedValue({ ok: true, value: undefined })
+  const view = render(<Roles state={state} commands={fixture({ saveRole })} t={t} busy={false} action={vi.fn()} refresh={vi.fn()} />)
+  fireEvent.click(view.getByRole('button', { name: en.roleNewProfile }))
+  const dialog = within(view.getByRole('dialog'))
+  const stage = (name: string) => {
+    fireEvent.click(dialog.getByRole('button', { name: label => label.startsWith(en.flowRole + ' ') }))
+    fireEvent.click(view.getByRole('menuitem', { name }))
+  }
+  stage(en.design)
+  for (const trigger of [en.chat, en.finalize]) {
+    fireEvent.click(dialog.getByRole('button', { name: t('roleAddBinding', { trigger }) }))
+    fireEvent.click(view.getByRole('menuitem', { name: 'support · v1' }))
+  }
+  fireEvent.click(dialog.getByRole('button', { name: t('roleRemoveBinding', { trigger: en.chat, template: 'support' }) }))
+  expect(dialog.getByRole('button', { name: t('roleRemoveBinding', { trigger: en.finalize, template: 'support' }) })).toBeTruthy()
+  stage(en.analysis)
+  fireEvent.change(dialog.getByLabelText(en.roleProfileId), { target: { value: 'other' } })
+  fireEvent.change(dialog.getByLabelText(en.roleProfileName), { target: { value: 'Other' } })
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: en.roleModelSave })) })
+  expect(saveRole.mock.calls[0]?.[0].alternatives).toBeUndefined()
+  expect(saveRole.mock.calls[0]?.[0].calls).toEqual(state.roles.analysis.calls)
+})
+
 it('creates an independent role using the latest prompts of the selected stage', async () => {
   const state = initialState()
   state.templates = ['technical-analysis', 'design-chat', 'design-finalize'].map(id => ({

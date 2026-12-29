@@ -1,6 +1,7 @@
 /** Node execution rules shared by the dispatcher and board. */
 import { nodeFor, publishedWorkflow, standardWorkflow } from './graph.ts'
-import type { ActiveStage, PipelineDefaults, PipelineState, Requirement, Stage, WorkflowNode, WorkflowReference } from './types.ts'
+import { executionRole } from './role-bindings.ts'
+import type { PipelineDefaults, PipelineState, Requirement, Stage, WorkflowNode, WorkflowReference } from './types.ts'
 
 /** Identify the version that honors the original per-requirement analysis and audit preferences.
  * @param reference - The selected workflow version.
@@ -17,15 +18,6 @@ export function standardDelivery(reference: WorkflowReference | undefined): bool
  */
 export function workflowEntry(reference: WorkflowReference | undefined, defaults: PipelineDefaults | undefined): string | undefined {
   return standardDelivery(reference) && defaults?.analysis === false ? 'design' : undefined
-}
-
-/** Resolve one execution role for a pinned visit.
- * @param node - Published node for the visit.
- * @returns The role family, or undefined for a human decision or an unbound end.
- */
-export function executionRole(node: WorkflowNode | undefined): ActiveStage | undefined {
-  if (node?.kind === 'agent' || node?.kind === 'discussion') return node.stage
-  if (node?.kind === 'end') return node.completionRole
 }
 
 /** Identify visits whose start mode belongs to the requirement.

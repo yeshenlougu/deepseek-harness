@@ -149,6 +149,12 @@ export function upgradeStarterRolePrompts(state: PipelineState): boolean {
     const version = binding.version + 1
     template.versions.push({ version, prompt: replacement.prompt })
     state.roles[stage].calls[trigger] = { template: id, version }
+    const profile = state.roleProfiles?.find(role => role.id === stage && role.stage === stage)
+    const primary = profile?.calls[trigger]
+    if (profile && primary?.template === id && primary.version === binding.version) {
+      profile.calls[trigger] = { template: id, version }
+      profile.revision++
+    }
     changed = true
   }
   return changed

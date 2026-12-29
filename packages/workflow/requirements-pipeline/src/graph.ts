@@ -1,5 +1,6 @@
 /** Deterministic workflow validation, routing and preview shared by Host and Client. */
 import { requireCondition } from './errors.ts'
+import { nodeRole, nodeTriggers, selectablePrompts } from './role-bindings.ts'
 import type {
   ActiveStage, NodeInstance, PipelineState, Requirement, RouteCondition, SimulationInput, SimulationResult, WorkflowDefinition,
   WorkflowId, WorkflowInstance, WorkflowIssue, WorkflowNode, WorkflowReference, WorkflowRoute, WorkflowTemplate, WorkflowVersion,
@@ -91,7 +92,33 @@ export function workNode(node: WorkflowNode): boolean {
   return node.kind === 'agent' || node.kind === 'discussion' || node.kind === 'human'
 }
 
-function nodeIssue(node: WorkflowNode, roles: readonly string[]): WorkflowIssue['reason'] | undefined {
+type PromptContext = {
+  state: Pick<PipelineState, 'roles' | 'roleProfiles' | 'templates'>
+  source: 'draft' | 'published'
+}
+
+function validNodePrompts(node: WorkflowNode, context: PromptContext | undefined): boolean {
+  const role = context && nodeRole(context.state, node)
+  if (node.role !== undefined && !role) return false
+  const selections = node.promptBindings
+  if (!selections) return true
+  if (!context || !role) return false
+  const triggers = nodeTriggers(node)
+  const keys = Object.keys(selections)
+  if (!keys.length || keys.some(key => !triggers.some(trigger => trigger === key))) return false
+  return triggers.every((trigger) => {
+    const binding = selections[trigger]
+    if (!binding) return true
+    if (context.source === 'draft') {
+      return selectablePrompts(context.state, role, trigger).some(entry =>
+        entry.template === binding.template && entry.version === binding.version)
+    }
+    return context.state.templates.some(entry => entry.id === binding.template
+      && entry.versions.some(version => version.version === binding.version))
+  })
+}
+
+function nodeIssue(node: WorkflowNode, context: PromptContext | undefined): WorkflowIssue['reason'] | undefined {
   if (!/^[\w-]{1,80}$/u.test(node.id) || !node.name.trim() || node.name.length > 100) return 'identity'
   if (node.position && [node.position.x, node.position.y].some(value =>
     !Number.isFinite(value) || Math.abs(value) > workflowLimits.maxCoordinate)) return 'position'
@@ -100,8 +127,8 @@ function nodeIssue(node: WorkflowNode, roles: readonly string[]): WorkflowIssue[
   if (workNode(node) && !node.stage) return 'binding'
   if (node.kind === 'discussion' && node.stage !== 'design' && node.stage !== 'acceptance') return 'binding'
   if (node.kind === 'agent' && (node.stage === 'design' || node.stage === 'acceptance')) return 'binding'
-  if (node.role !== undefined && !roles.includes(node.role)) return 'binding'
-  if (!workNode(node) && (node.stage || node.role || node.autoRework || node.model || node.evidence?.length
+  if (!validNodePrompts(node, context)) return 'binding'
+  if (!workNode(node) && (node.stage || node.autoRework || node.model || node.evidence?.length
     || (!completion && (node.automatic || node.documents?.length)))) return 'binding'
   if (node.kind === 'human' && (node.model || node.deniedTools?.length || node.automatic || node.approval === 'automatic' || node.autoRework || node.role
     || node.documents?.length || node.evidence?.length)) return 'binding'
@@ -131,10 +158,10 @@ function portsValid(node: WorkflowNode, routes: WorkflowRoute[]): boolean {
 
 /** Validate all graph paths before publication, including nesting and mandatory code reviews.
  * @param graph - Draft checked against the supported node and route limits.
- * @param roles - Custom role identifiers available for binding.
+ * @param context - Role catalog and whether choices must still be offered for publication.
  * @returns First invalid node or undefined.
  */
-export function validateGraph(graph: WorkflowDefinition, roles: readonly string[] = []): WorkflowIssue | undefined {
+export function validateGraph(graph: WorkflowDefinition, context?: PromptContext): WorkflowIssue | undefined {
   const { nodes, routes } = graph
   const lookup = new Map(nodes.map(node => [node.id, node]))
   const start = nodes.find(node => node.kind === 'start')
@@ -147,7 +174,7 @@ export function validateGraph(graph: WorkflowDefinition, roles: readonly string[
     if (route.port === 'return' && !workNode(required(lookup.get(route.target)))) return { reason: 'rework', nodeId: route.source }
   }
   for (const node of nodes) {
-    const issue = nodeIssue(node, roles)
+    const issue = nodeIssue(node, context)
     if (issue) return { reason: issue, nodeId: node.id }
     const outgoing = routes.filter(route => route.source === node.id)
     if (!portsValid(node, outgoing)) return { reason: 'routing', nodeId: node.id }
@@ -333,14 +360,14 @@ export function previewDecision(graph: WorkflowDefinition, item: Requirement, ac
 /** Run a finite owner preview using exactly the same activation and join rules as execution.
  * @param graph - Editor draft.
  * @param input - Simulated decisions. Each named failed node returns once.
- * @param roles - Available profile role IDs.
+ * @param context - Current role choices for drafts or immutable selections for published versions.
  * @param start - Entry selected by the creation preferences for a published version.
  * @returns Executable nodes in activation order, or a validation issue.
  */
 export function simulateWorkflow(
-  graph: WorkflowDefinition, input: SimulationInput, roles: readonly string[] = [], start?: string,
+  graph: WorkflowDefinition, input: SimulationInput, context?: PromptContext, start?: string,
 ): SimulationResult {
-  const issue = validateGraph(graph, roles)
+  const issue = validateGraph(graph, context)
   if (issue) return { steps: [], completed: false, issue }
   const cursor = beginWorkflow(graph, { template: standardWorkflow, version: 1 }, input, start)
   const fail = new Set(input.fail)

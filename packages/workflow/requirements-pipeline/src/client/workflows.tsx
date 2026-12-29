@@ -3,6 +3,8 @@
 import { useState } from 'react'
 import { Button, Checkbox } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { SelectField, selectItem } from './select-field.tsx'
+import { promptLabel, templateName, updatePromptChoice } from './prompt-select.tsx'
+import { executionRole, nodeRole, nodeTriggers, selectablePrompts } from '../role-bindings.ts'
 import { ModelPicker } from './role-settings.tsx'
 import { simulateWorkflow, starterWorkflows, workNode } from '../graph.ts'
 import { approvalPolicy } from '../results.ts'
@@ -11,7 +13,7 @@ import { designNode, workflowEntry } from '../workflow-policy.ts'
 import { WorkflowCanvas } from './workflow-canvas.tsx'
 import { canConnect, connect, kinds, nodeTitle, outputPorts, ports, predicates } from './workflow-editor.ts'
 import type {
-  ActiveStage, EvidenceKind, PipelineState, SimulationInput, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowNode,
+  ActiveStage, Binding, EvidenceKind, PipelineState, SimulationInput, Trigger, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowNode,
   WorkflowReference, WorkflowRoute, WorkflowTemplate,
 } from '../types.ts'
 import { stages, usePipelineAction } from './view.ts'
@@ -145,7 +147,45 @@ function Documents({ node, t, update }: {
   </div>
 }
 
-function NodeFields({ node, graph, update, t, state, commands, disabled }: {
+const promptLabels = { run: 'flowRunPrompt', chat: 'flowChatPrompt', finalize: 'flowFinalizePrompt' } as const
+
+function NodePrompts({ node, state, t, disabled, draft, update }: {
+  draft: boolean
+  node: WorkflowNode
+  state: PipelineState
+  t: T
+  disabled: boolean
+  update: (fields: Partial<WorkflowNode>) => void
+}) {
+  const role = nodeRole(state, node)
+  if (!role) return null
+  const choose = (trigger: Trigger, selection: Binding | undefined) => {
+    update({ promptBindings: updatePromptChoice(node.promptBindings, trigger, selection) })
+  }
+  return <div className={css.promptChoices}>
+    {nodeTriggers(node).map((trigger) => {
+      const primary = role.calls[trigger]
+      if (!primary) return null
+      const binding = node.promptBindings?.[trigger]
+      const choices = selectablePrompts(state, role, trigger)
+      const selected = binding && choices.find(entry => entry.template === binding.template && entry.version === binding.version)
+      return <div key={trigger} className={css.summary}>
+        <SelectField<Binding | undefined> t={t} label={t(promptLabels[trigger])}
+          selectedId={binding ? selected?.template : ''} disabled={disabled} change={(next) => { choose(trigger, next) }}
+          placeholder={binding ? t('flowPinnedPrompt', { prompt: promptLabel(t, binding) }) : t('select')}
+          items={[
+            { id: '', label: t('flowRoleDefault', { template: templateName(t, primary.template) }), value: undefined },
+            ...choices.map(entry => ({ id: entry.template, label: promptLabel(t, entry), value: entry })),
+          ]} />
+        {draft && binding && !selected && <p className={css.error}>{t('flowPromptUnavailable')}</p>}
+      </div>
+    })}
+    <p className={css.designHelp}>{t('flowPromptHelp')}</p>
+  </div>
+}
+
+function NodeFields({ node, graph, update, t, state, commands, disabled, draft }: {
+  draft: boolean
   disabled: boolean
   state: PipelineState
   commands: WorkflowCommands
@@ -155,12 +195,13 @@ function NodeFields({ node, graph, update, t, state, commands, disabled }: {
   t: T
 }) {
   const executable = node.kind === 'agent' || node.kind === 'discussion'
+  const roleStage = executionRole(node)
   const evidence = node.evidence ?? []
   const changeKind = (kind: WorkflowNode['kind']) => {
     const next: Partial<WorkflowNode> = {
       kind, stage: undefined, completionRole: undefined, workspace: undefined, condition: undefined, pair: undefined,
       documents: undefined, approval: undefined,
-      role: undefined, model: undefined, deniedTools: undefined, evidence: undefined, automatic: false,
+      role: undefined, promptBindings: undefined, model: undefined, deniedTools: undefined, evidence: undefined, automatic: false,
       autoRework: false, relatedIndex: undefined, reworkLimit: undefined,
     }
     if (kind === 'condition') next.condition = 'has-repository'
@@ -181,12 +222,12 @@ function NodeFields({ node, graph, update, t, state, commands, disabled }: {
       {workNode(node) && <SelectField t={t} disabled={disabled} label={t('flowRole')} selectedId={node.stage}
         items={roles.filter(role => node.kind === 'human' || (node.kind === 'discussion') === (role === 'design' || role === 'acceptance'))
           .map(role => selectItem(role, t(role)))}
-        change={(stage) => { update({ stage, role: undefined }) }} />}
+        change={(stage) => { update({ stage, role: undefined, promptBindings: undefined }) }} />}
       {designNode(node) && <p className={css.designHelp}>{t('flowDesignHelp')}</p>}
       {node.kind === 'end' && <SelectField t={t} disabled={disabled} label={t('flowCompletion')} selectedId={node.completionRole ?? ''}
         items={[{ id: '', value: undefined, label: t('flowUnbound') }, ...roles.map(role => selectItem(role, t(role)))]}
         change={(completionRole) => {
-          update({ completionRole, automatic: !!completionRole && !!node.automatic,
+          update({ completionRole, role: undefined, promptBindings: undefined, automatic: !!completionRole && !!node.automatic,
             documents: completionRole ? node.documents ?? [defaultNames.done] : undefined })
         }} />}
       {node.kind === 'condition' && <Choice disabled={disabled} caption="flowPredicate" options={predicates} value={node.condition ?? 'has-repository'}
@@ -202,17 +243,17 @@ function NodeFields({ node, graph, update, t, state, commands, disabled }: {
           onChange={(event) => { update({ relatedIndex: Number(event.currentTarget.value) - 1 }) }} />
       </label>}
     </div>
-    {node.kind === 'end' && node.completionRole && <>
-      <Checkbox label={t('flowStartAuto')} checked={!!node.automatic} onChange={(automatic) => { update({ automatic }) }} />
+    {roleStage && <>
+      <SelectField t={t} disabled={disabled} label={t('roleProfileSelect')} selectedId={node.role ?? ''}
+        items={[selectItem('', t('flowBuiltIn')), ...(state.roleProfiles ?? [])
+          .filter(profile => profile.stage === roleStage && profile.id !== profile.stage)
+          .map(profile => selectItem(profile.id, profile.name))]}
+        change={(role) => { update({ role: role || undefined, promptBindings: undefined }) }} />
+      <NodePrompts node={node} state={state} disabled={disabled} draft={draft} update={update} t={t} />
+      {node.kind === 'end' && <Checkbox label={t('flowStartAuto')} checked={!!node.automatic} onChange={(automatic) => { update({ automatic }) }} />}
       <Documents node={node} t={t} update={update} />
     </>}
     {executable && <>
-      <SelectField t={t} disabled={disabled} label={t('roleProfileSelect')} selectedId={node.role ?? ''}
-        items={[selectItem('', t('flowBuiltIn')), ...(state.roleProfiles ?? [])
-          .filter(profile => profile.stage === node.stage && profile.id !== profile.stage)
-          .map(profile => selectItem(profile.id, profile.name))]}
-        change={(role) => { update({ role: role || undefined }) }} />
-      <Documents node={node} t={t} update={update} />
       <ModelPicker disabled={disabled} commands={commands} t={t} value={node.model} node change={(model) => { update({ model }) }} />
       <label className={css.field}>{t('roleDeny')}
         <textarea rows={2} value={node.deniedTools?.join('\n') ?? ''} onChange={(event) => {
@@ -301,12 +342,11 @@ export function Workflows({ state, commands, t, readOnly }: {
   const node = graph.nodes.find(value => value.id === focus) ?? graph.nodes.find(workNode) ?? graph.nodes[0]
   const disabled = busy || readOnly
   const locked = disabled || (current.disabled && edit.template !== null)
-  const roleIds = state.roleProfiles?.map(role => role.id) ?? []
   const selectedVersion = version ?? current.versions.at(-1)?.version
   const viewingDraft = !!draft || (!!current.draft && !version)
   const reference = viewingDraft || !selectedVersion ? undefined : { template: current.id, version: selectedVersion }
   const start = workflowEntry(reference, state.defaults)
-  const simulation = simulateWorkflow(graph, input, roleIds, start)
+  const simulation = simulateWorkflow(graph, input, { state, source: viewingDraft ? 'draft' : 'published' }, start)
   const issue = simulation.issue
   const isDefault = selectedVersion === state.defaultWorkflow?.version && current.id === state.defaultWorkflow?.template
   const change = (value: Partial<WorkflowEdit>) => {
@@ -422,11 +462,12 @@ export function Workflows({ state, commands, t, readOnly }: {
         <SelectField t={t} label={t('flowSelectNode')} selectedId={node.id} items={nodeChoices(graph.nodes, t)} change={setFocus} />
         <fieldset disabled={locked} className={css.properties}>
           <RouteFields disabled={locked} node={node} graph={graph} t={t} update={(routes) => { changeGraph({ routes }) }} />
-          <NodeFields disabled={locked} node={node} graph={graph} state={state} commands={commands} t={t} update={(fields) => {
-            const nodes = graph.nodes.map(value => value === node ? { ...node, ...fields } : value)
-            const routes = fields.kind ? graph.routes.filter(value => value.source !== node.id) : graph.routes
-            changeGraph({ nodes, routes })
-          }} />
+          <NodeFields disabled={locked} draft={viewingDraft} node={node} graph={graph} state={state} commands={commands} t={t}
+            update={(fields) => {
+              const nodes = graph.nodes.map(value => value === node ? { ...node, ...fields } : value)
+              const routes = fields.kind ? graph.routes.filter(value => value.source !== node.id) : graph.routes
+              changeGraph({ nodes, routes })
+            }} />
         </fieldset>
       </aside>}
       <section className={css.simulation} aria-label={t('flowPreview')}>
