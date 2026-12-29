@@ -1,13 +1,13 @@
-.view, .catalog, .editor, .editorPane, .dialogBody, .promptAnchor, .modelPanel {
+.view, .catalog, .editor, .editorPane, .dialogBody, .promptAnchor {
   display: grid;
   align-content: start;
   min-width: 0;
 }
 
-.view { gap: 20px; width: min(100%, 1920px); margin-inline: auto; }
+.view { container: roles / inline-size; gap: 20px; width: min(100%, 1920px); margin-inline: auto; }
 .editorPane[hidden] { display: none; }
 .view h2, .view h3, .view p, .dialogBody p { margin: 0; overflow-wrap: anywhere; }
-.catalog, .editor, .editorPane, .dialogBody, .modelPanel, .promptAnchor { gap: 8px; }
+.catalog, .editor, .editorPane, .dialogBody, .promptAnchor { gap: 8px; }
 .view h2 { font: var(--dsw-font-l-20); }
 .view h3, .promptAnchor > .promptLabel { font: var(--dsw-font-s-strong-14); }
 
@@ -26,7 +26,7 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(142px, (100% - 48px) / 7)), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(142px, (100% - 56px) / 8)), 1fr));
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -45,6 +45,7 @@
   background: var(--dsw-alias-card-fill);
 }
 .node { grid-template-rows: auto auto 1fr auto; }
+.node .chips { align-self: start; }
 .nodeAction { justify-self: end; }
 .catalog .template {
   box-sizing: border-box;
@@ -74,35 +75,10 @@
 }
 .identity code { font-size: 12px; font-weight: 400; line-height: 16px; color: var(--dsw-alias-label-secondary); }
 
-.modelPanel { padding-block-start: 12px; border-block-start: 0.5px solid var(--dsw-alias-border-l1); }
-.modelFields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-  gap: 8px 16px;
-  margin: 0;
-}
-.modelField {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-  font: var(--dsw-font-xs-13);
-  overflow-wrap: anywhere;
-}
-.modelField dd {
-  margin: 0;
-  padding: 6px 8px;
-  border: 0.5px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-card-fill);
-  color: var(--dsw-alias-label-secondary);
-}
-
 .promptAnchor { padding-block-start: 12px; border-block-start: 0.5px solid var(--dsw-alias-border-l1); }
 .promptLabel { justify-self: start; }
 .promptTabs { flex: 0 1 auto; max-width: 100%; }
-.promptTabs button { white-space: normal; overflow-wrap: anywhere; }
+.editor .promptTabs [role='tab'] { height: auto; min-height: 30px; white-space: normal; overflow-wrap: anywhere; }
 .editorPane .prompt, .dialogBody .control {
   box-sizing: border-box;
   min-width: 0;
@@ -127,24 +103,37 @@
 .editorPane .prompt[readonly] { background: transparent; }
 .editorPane .prompt[aria-invalid='true'], .dialogBody .control[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary); }
 .startAction, .versionField { justify-self: start; }
-.field { display: grid; min-width: 0; gap: 4px; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; }
 .versionField { width: min(100%, 12rem); }
 .dialog { width: min(100%, 520px); max-height: 100%; }
 .dialogContent { min-height: 0; overflow-y: auto; }
 .dialogBody { font: var(--dsw-font-s-14); }
 .dialogBody textarea { resize: vertical; }
-.field { grid-template-columns: minmax(0, 1fr); }
-.dialogBody:has(.bindingRow) { gap: 16px; }
-.bindingRow { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.profileDialog { width: min(100%, 620px); max-height: 100%; }
+.profileDialog h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.dialogBody.profileBody { gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.profileFields, .bindingFields { display: grid; min-width: 0; gap: 6px; }
+.profileFields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  gap: 12px;
+}
+.profileBody .field { font: var(--dsw-font-xs-13); }
+.profileBody .control { font: var(--dsw-font-s-14); }
+.profileBody input[readonly] { color: var(--dsw-alias-label-secondary); }
 
-@container pipeline-page (max-width: 540px) {
+@container roles (592px <= width < 1192px) {
+  .grid:has(.template) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container roles (max-width: 540px) {
   .promptTabs { flex: 1 1 100%; }
 }
-@media (max-width: 470px) {
-  .bindingRow { grid-template-columns: minmax(0, 1fr); }
-  .bindingRow > button { justify-self: end; }
-}
 @media (pointer: coarse) {
-  .view .touchAction, .view .nodeAction, .bindingRow > button { min-height: 44px; }
+  .view .touchAction, .view .nodeAction, .profileDialog button { min-height: 44px; }
   .editorPane .prompt, .dialogBody .control { font-size: 16px; }
 }

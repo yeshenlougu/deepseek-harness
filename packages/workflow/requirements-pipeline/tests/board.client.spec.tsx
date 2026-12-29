@@ -10,7 +10,7 @@ import { Roles } from '../src/client/roles.tsx'
 import { en } from '../src/client/locale.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { Commands, T } from '../src/client/view.ts'
-import type { InitialAnalysis, PipelineScheduleRule, PipelineState, RequirementId, RepositoryId, Run, RunId } from '../src/types.ts'
+import type { InitialAnalysis, PipelineScheduleRule, PipelineState, RequirementId, RepositoryId, RoleProfile, Run, RunId } from '../src/types.ts'
 
 const itemId = 'requirement-1' as RequirementId
 const repoA = 'repo-a' as RepositoryId
@@ -41,7 +41,7 @@ function fixture(overrides: Partial<Commands> = {}): Commands {
     migrateWorkflow: unexpected, simulateWorkflow: unexpected, decideHuman: unexpected,
     pauseAutomation: unexpected, startRegistered: unexpected, previewCreation: unexpected, importRequirements: unexpected,
     block: unexpected, review: unexpected, setDefaults: unexpected, setConcurrency: unexpected,
-    saveTemplate: unexpected, bindRole: unexpected, invoke: unexpected, setStageAutomatic: unexpected,
+    saveTemplate: unexpected, invoke: unexpected, setStageAutomatic: unexpected,
     addSchedule: unexpected, removeSchedule: unexpected, removeRequirement: unexpected,
     previewRollback: unexpected, prepareRollbackGit: unexpected, rollbackStage: unexpected,
     setPriority: unexpected, setAutoExcluded: unexpected,
@@ -57,7 +57,7 @@ function openCreation(view: ReturnType<typeof render>) {
   return within(view.getByRole('dialog', { name: en.create }))
 }
 
-function refusal(reason: 'workspace' | 'invalid' | 'running') {
+function refusal(reason: 'workspace' | 'invalid' | 'running' | 'documentChanged') {
   return { ok: false, error: new RemoteError('requirementsPipeline/refused', 'Rejected by the Host', { reason }) } as const
 }
 
@@ -105,6 +105,132 @@ it('keeps older prompts available only for reading history when selecting role b
   const dialog = within(view.getByRole('dialog', { name: bindings }))
   fireEvent.click(dialog.getByRole('button', { name: name => name.startsWith(en.run + ' ') }))
   expect(view.getAllByRole('menuitem').map(entry => entry.textContent)).toEqual([en.roleAnalysisName + ' · v2'])
+})
+
+it('opens the selected role only in a dialog and leaves prompt edits intact when dismissed', () => {
+  const state = initialState()
+  state.templates = [{ id: 'rework', versions: [{ version: 1, prompt: 'Rework the change' }] }]
+  state.roles.rework = { calls: { run: { template: 'rework', version: 1 } } }
+  const saveRole = vi.fn<Commands['saveRole']>()
+  const props = { state, commands: fixture({ saveRole }), t, busy: false, action: vi.fn(), refresh: vi.fn() }
+  const view = render(<Roles {...props} />)
+  const prompt = view.getByRole('textbox', { name: en.roleMarkdown })
+  fireEvent.change(prompt, { target: { value: 'Unsubmitted prompt' } })
+  expect(view.queryByLabelText(en.roleProfileId)).toBeNull()
+  expect(view.queryByRole('button', { name: en.roleCatalog })).toBeNull()
+  const name = t('roleBindingTitle', { stage: en.roleReworkName })
+  const edit = view.getByRole('button', { name })
+  edit.focus()
+  fireEvent.click(edit)
+  const dialog = within(view.getByRole('dialog', { name }))
+  expect(dialog.getByLabelText(en.roleProfileId)).toMatchObject({ value: 'rework', readOnly: true })
+  expect(dialog.getByLabelText(en.roleProfileName)).toBe(document.activeElement)
+  expect(dialog.getByRole('button', { name: en.flowRole + ' ' + en.rework })).toHaveProperty('disabled', true)
+  expect(dialog.getByRole('button', { name: en.roleModelSave })).toHaveProperty('disabled', true)
+  fireEvent.change(dialog.getByLabelText(en.roleDeny), { target: { value: 'extra_tool' } })
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(view.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(edit)
+  expect(prompt).toHaveProperty('value', 'Unsubmitted prompt')
+  fireEvent.click(edit)
+  expect(view.getByLabelText(en.roleDeny)).toHaveProperty('value', '')
+  view.rerender(<Roles {...props} active={false} />)
+  expect(view.queryByRole('dialog')).toBeNull()
+  expect(saveRole).not.toHaveBeenCalled()
+})
+
+it('saves both design bindings with the existing model, restrictions and revision in one request', async () => {
+  const state = initialState()
+  state.templates = ['design-chat', 'design-finalize'].map(id => ({
+    id, versions: [{ version: 1, prompt: 'Earlier' }, { version: 2, prompt: 'Latest' }],
+  }))
+  const profile: RoleProfile = {
+    id: 'design', name: 'design', stage: 'design', calls: state.roles.design.calls, revision: 3,
+    model: { provider: 'fixture', model: 'writer', reasoningEffort: 'low' }, deniedTools: ['tool_a'],
+  }
+  state.roleProfiles = [profile]
+  const pending = Promise.withResolvers<Awaited<ReturnType<Commands['saveRole']>>>()
+  const saveRole = vi.fn<Commands['saveRole']>(() => pending.promise)
+  const view = render(<Roles state={state} commands={fixture({ saveRole })} t={t} busy={false} action={vi.fn()} refresh={vi.fn()} />)
+  const name = t('roleBindingTitle', { stage: en.roleDesignName })
+  fireEvent.click(view.getByRole('button', { name }))
+  const dialog = within(view.getByRole('dialog', { name }))
+  expect(dialog.getByLabelText(en.roleDeny)).toHaveProperty('value', 'tool_a')
+  for (const [trigger, label] of [[en.chat, en.roleDesignChatName], [en.finalize, en.roleDesignFinalizeName]] as const) {
+    fireEvent.click(dialog.getByRole('button', { name: text => text.startsWith(trigger + ' ') }))
+    fireEvent.click(view.getByRole('menuitem', { name: label + ' · v2' }))
+  }
+  const save = dialog.getByRole('button', { name: en.roleModelSave })
+  fireEvent.click(save)
+  expect(save).toHaveProperty('disabled', true)
+  expect(dialog.getByRole('button', { name: en.cancel })).toHaveProperty('disabled', true)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(view.getByRole('dialog', { name })).toBeTruthy()
+  expect(saveRole).toHaveBeenCalledExactlyOnceWith({ ...profile, calls: {
+    chat: { template: 'design-chat', version: 2 }, finalize: { template: 'design-finalize', version: 2 },
+  } })
+  await act(async () => { pending.resolve({ ok: true, value: undefined }) })
+  expect(view.queryByRole('dialog')).toBeNull()
+  expect(view.getByText(en.roleSaved)).toBeTruthy()
+})
+
+it('creates an independent role using the latest prompts of the selected stage', async () => {
+  const state = initialState()
+  state.templates = ['technical-analysis', 'design-chat', 'design-finalize'].map(id => ({
+    id, versions: [{ version: 1, prompt: 'Earlier' }, { version: 2, prompt: 'Latest' }],
+  }))
+  const saveRole = vi.fn<Commands['saveRole']>().mockResolvedValue({ ok: true, value: undefined })
+  const view = render(<Roles state={state} commands={fixture({ saveRole })} t={t} busy={false} action={vi.fn()} refresh={vi.fn()} />)
+  fireEvent.click(view.getByRole('button', { name: en.roleNewProfile }))
+  const dialog = within(view.getByRole('dialog', { name: en.roleNewProfile }))
+  const id = dialog.getByLabelText(en.roleProfileId)
+  expect(document.activeElement).toBe(id)
+  fireEvent.change(id, { target: { value: 'Design role' } })
+  expect(dialog.getByRole('alert').textContent).toBe(en.roleIdInvalid)
+  fireEvent.change(id, { target: { value: 'design-review' } })
+  fireEvent.change(dialog.getByLabelText(en.roleProfileName), { target: { value: 'Design review' } })
+  fireEvent.click(dialog.getByRole('button', { name: en.flowRole + ' ' + en.analysis }))
+  fireEvent.click(view.getByRole('menuitem', { name: en.design }))
+  expect(dialog.queryByRole('button', { name: /^Run /u })).toBeNull()
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: en.roleModelSave })) })
+  expect(saveRole).toHaveBeenCalledExactlyOnceWith({
+    id: 'design-review', stage: 'design', name: 'Design review', revision: 0, deniedTools: [],
+    calls: { chat: { template: 'design-chat', version: 2 }, finalize: { template: 'design-finalize', version: 2 } },
+  })
+  expect(state.roles.design.calls.chat?.version).toBe(1)
+  expect(view.queryByRole('dialog')).toBeNull()
+})
+
+it('reserves role IDs and keeps a custom role draft on failure without replacing its pinned prompt', async () => {
+  const state = initialState()
+  state.templates = [{ id: 'technical-analysis', versions: [{ version: 1, prompt: 'First' }, { version: 2, prompt: 'Second' }] }]
+  const profile: RoleProfile = { id: 'review', name: 'Reviewer', stage: 'analysis', revision: 4, calls: state.roles.analysis.calls, deniedTools: [] }
+  state.roleProfiles = [profile]
+  const saveRole = vi.fn<Commands['saveRole']>().mockResolvedValueOnce(refusal('documentChanged'))
+  const props = { commands: fixture({ saveRole }), state, t, busy: false, action: vi.fn(), refresh: vi.fn() }
+  const view = render(<Roles {...props} />)
+  fireEvent.click(view.getByRole('button', { name: en.roleNewProfile }))
+  const create = within(view.getByRole('dialog', { name: en.roleNewProfile }))
+  fireEvent.change(create.getByLabelText(en.roleProfileName), { target: { value: 'Second reviewer' } })
+  for (const id of ['analysis', 'review']) {
+    fireEvent.change(create.getByLabelText(en.roleProfileId), { target: { value: id } })
+    expect(create.getByRole('alert').textContent).toBe(en.roleIdInUse)
+    expect(create.getByRole('button', { name: en.roleModelSave })).toHaveProperty('disabled', true)
+  }
+  fireEvent.click(create.getByRole('button', { name: en.cancel }))
+  const name = t('roleBindingTitle', { stage: profile.name })
+  fireEvent.click(view.getByRole('button', { name }))
+  const dialog = within(view.getByRole('dialog', { name }))
+  fireEvent.change(dialog.getByLabelText(en.roleDeny), { target: { value: ' tool_b \n\ntool_c' } })
+  const save = dialog.getByRole('button', { name: en.roleModelSave })
+  view.rerender(<Roles {...props} busy />)
+  expect(save).toHaveProperty('disabled', true)
+  view.rerender(<Roles {...props} state={{ ...state, roleProfiles: [{ ...profile, revision: 5 }] }} />)
+  await act(async () => { fireEvent.click(save) })
+  expect(saveRole).toHaveBeenCalledExactlyOnceWith({ ...profile, deniedTools: ['tool_b', 'tool_c'] })
+  expect(dialog.getByRole('alert').textContent).toBe(en.roleBindingChanged)
+  expect(dialog.getByLabelText(en.roleDeny)).toHaveProperty('value', ' tool_b \n\ntool_c')
+  expect(save).toHaveProperty('disabled', false)
 })
 
 it('previews single and linked checkouts and keeps the directory draft when hidden or rejected', async () => {

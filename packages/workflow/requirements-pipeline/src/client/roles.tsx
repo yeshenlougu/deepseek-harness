@@ -2,14 +2,14 @@
 /** Role catalog and versioned prompt editor backed by the committed pipeline snapshot. */
 import { useId, useRef, useState } from 'react'
 import { Button, Input, Modal, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ActiveStage, Binding, PipelineState, Template, Trigger } from '../types.ts'
+import type { ActiveStage, Binding, PipelineState, RoleProfile, Template, Trigger } from '../types.ts'
 import { SelectField, selectItem } from './select-field.tsx'
-import { RoleSettings } from './role-settings.tsx'
+import { RoleSettingsDialog, roleIdPattern } from './role-settings.tsx'
 import { configurableStage } from '../workflow-policy.ts'
 import type { Key } from './locale.ts'
 import { field, stages, submit, triggers, usePipelineAction } from './view.ts'
-import { latestBindings, PromptSelect, templateName } from './prompt-select.tsx'
-import type { View } from './view.ts'
+import { templateName } from './prompt-select.tsx'
+import type { T, View } from './view.ts'
 import css from './roles.module.css'
 
 const nodeStages = stages.filter((stage): stage is ActiveStage => stage !== 'done')
@@ -18,54 +18,26 @@ const nodeNames = {
   rework: 'roleReworkName', audit: 'roleAuditName', acceptance: 'roleAcceptanceName',
 } as const satisfies Record<ActiveStage, Key>
 type Draft = { version: number; prompt: string }
-type RoleDialog = { kind: 'new' } | { kind: 'bindings'; stage: ActiveStage }
+type RoleDialog = { kind: 'template' } | { kind: 'profile'; profile?: RoleProfile }
 
-function stageBindings(state: PipelineState, stage: ActiveStage): { trigger: Trigger; binding: Binding }[] {
+function executionRoles(state: PipelineState): RoleProfile[] {
+  const profiles = new Map<string, RoleProfile>()
+  for (const stage of nodeStages) {
+    profiles.set(stage, { id: stage, stage, name: stage, calls: state.roles[stage].calls, deniedTools: [], revision: 0 })
+  }
+  for (const profile of state.roleProfiles ?? []) profiles.set(profile.id, profile)
+  return [...profiles.values()]
+}
+
+function roleName(t: T, profile: RoleProfile): string {
+  return profile.id === profile.stage && profile.name === profile.stage ? t(nodeNames[profile.stage]) : profile.name
+}
+
+function roleBindings(profile: RoleProfile): { trigger: Trigger; binding: Binding }[] {
   return triggers.flatMap((trigger) => {
-    const binding = state.roles[stage].calls[trigger]
+    const binding = profile.calls[trigger]
     return binding ? [{ trigger, binding }] : []
   })
-}
-
-function BindingForm({ stage, trigger, binding, state, t, commands, busy, pending, action }:
-  Pick<View, 'state' | 't' | 'commands' | 'busy' | 'action'> & {
-    stage: ActiveStage
-    trigger: Trigger
-    binding: Binding
-    pending: boolean
-  }) {
-  const [choice, setChoice] = useState<Binding>()
-  const options = latestBindings(state.templates)
-  const changed = choice && (choice.template !== binding.template || choice.version !== binding.version)
-  const target = changed && options.find(option => option.template === choice.template && option.version === choice.version)
-  return <form className={css.bindingRow} onSubmit={(event) => {
-    event.preventDefault()
-    if (!busy && !pending && target) action(() => commands.bindRole(stage, trigger, target))
-  }}>
-    <PromptSelect label={t(trigger)} value={choice ?? binding} options={options} change={setChoice} disabled={busy || pending} t={t} />
-    <Button variant="primary" type="submit" disabled={busy || pending || !target}>{t('bind')}</Button>
-  </form>
-}
-
-function BindingDialog({ stage, close, ...view }: View & { stage: ActiveStage; close: () => void }) {
-  const { state, t } = view
-  const { action, busy, failure } = usePipelineAction(t, { documentChanged: 'roleBindingChanged' })
-  const [saved, setSaved] = useState(false)
-  const save: View['action'] = (call) => {
-    setSaved(false)
-    action(call, () => { setSaved(true) })
-  }
-  const bindings = stageBindings(state, stage)
-  return <Modal open onClose={() => { if (!busy) close() }} title={t('roleBindingTitle', { stage: t(nodeNames[stage]) })}
-    closeLabel={t('close')} className={css.dialog ?? ''} contentClassName={css.dialogContent ?? ''}>
-    <div className={css.dialogBody} aria-busy={busy}>
-      <p className={css.meta}>{t('roleBindingHelp')}</p>
-      {bindings.length ? bindings.map(({ trigger, binding }) => <BindingForm {...view} key={`${trigger}:${binding.template}:${binding.version}`}
-        stage={stage} trigger={trigger} binding={binding} pending={busy} action={save} />) : <p>{t('roleNoBindings')}</p>}
-      {failure && <p className={css.error} role="alert">{failure}</p>}
-      {saved && <p className={css.meta} role="status">{t('roleSavedBinding')}</p>}
-    </div>
-  </Modal>
 }
 
 function CreateDialog({ state, t, commands, busy: unavailable, close, created }: View & {
@@ -87,7 +59,7 @@ function CreateDialog({ state, t, commands, busy: unavailable, close, created }:
         const id = field(data, 'template').trim()
         const prompt = field(data, 'prompt').trim()
         let invalid: Key | undefined
-        if (!/^[a-z][a-z0-9-]{0,79}$/u.test(id)) invalid = 'roleIdInvalid'
+        if (!roleIdPattern.test(id)) invalid = 'roleIdInvalid'
         else if (state.templates.some(entry => entry.id === id)) invalid = 'roleIdInUse'
         else if (!prompt) invalid = 'rolePromptRequired'
         else if (prompt.length > 16_000) invalid = 'rolePromptLimit'
@@ -110,8 +82,9 @@ function CreateDialog({ state, t, commands, busy: unavailable, close, created }:
   </Modal>
 }
 
-function PromptEditor({ template, draft, setDraft, panelId, state, t, commands, action, busy }: View & {
+function PromptEditor({ template, draft, setDraft, panelId, profiles, t, commands, action, busy }: View & {
   template: Template
+  profiles: RoleProfile[]
   draft: Draft | undefined
   setDraft: (draft: Draft | undefined) => void
   panelId: string
@@ -122,8 +95,8 @@ function PromptEditor({ template, draft, setDraft, panelId, state, t, commands, 
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<Key>()
   const latest = template.versions.at(-1)
-  const pinned = nodeStages.flatMap(stage => stageBindings(state, stage).flatMap(({ trigger, binding }) =>
-    binding.template === template.id ? [{ stage, trigger, version: binding.version }] : [],
+  const pinned = profiles.flatMap(profile => roleBindings(profile).flatMap(({ trigger, binding }) =>
+    binding.template === template.id ? [{ profile, trigger, version: binding.version }] : [],
   ))
   const basis = draft?.version ?? editingVersion ?? pinned[0]?.version
   const effective = template.versions.find(version => version.version === basis) ?? latest
@@ -152,8 +125,8 @@ function PromptEditor({ template, draft, setDraft, panelId, state, t, commands, 
     <div id={`${panelId}-effective-view`} role="tabpanel" aria-labelledby={`${panelId}-effective`} hidden={mode !== 'effective'} className={css.editorPane}>
       <form className={css.editorPane} onSubmit={(event) => { event.preventDefault(); save() }}>
         <div id={helpId} className={css.meta}>
-          {pinned.length ? <div className={css.chips}>{t('rolePinned')}{pinned.map(entry => <Tag key={`${entry.stage}:${entry.trigger}`} tone="neutral">
-            {t('rolePinnedEntry', { stage: t(nodeNames[entry.stage]), trigger: t(entry.trigger), version: entry.version })}
+          {pinned.length ? <div className={css.chips}>{t('rolePinned')}{pinned.map(entry => <Tag key={`${entry.profile.id}:${entry.trigger}`} tone="neutral">
+            {t('rolePinnedEntry', { stage: roleName(t, entry.profile), trigger: t(entry.trigger), version: entry.version })}
           </Tag>)}</div> : <p>{t('roleUnbound')}</p>}
           <p>{t('roleDraftBasis', { version: effective.version })}</p>
         </div>
@@ -188,7 +161,7 @@ function PromptEditor({ template, draft, setDraft, panelId, state, t, commands, 
 
 /** Render the stage role catalog and versioned prompt editor.
  * @param props - current profile snapshot and commands; `active` gates portaled dialogs while the tab is hidden.
- * @returns Role cards, model capability information, and any selected prompt editor.
+ * @returns Execution role cards, the selected prompt editor and any open dialog.
  */
 export function Roles({ active = true, ...view }: View & { active?: boolean }) {
   const { state, t, busy, refresh } = view
@@ -197,6 +170,12 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
   const [selection, setSelection] = useState<string>()
   const [drafts, setDrafts] = useState(() => new Map<string, Draft>())
   const [dialog, setDialog] = useState<RoleDialog>()
+  const [saved, setSaved] = useState(false)
+  const profiles = executionRoles(state)
+  const openDialog = (next: RoleDialog) => {
+    setSaved(false)
+    setDialog(next)
+  }
   const selected = selection === undefined ? state.templates[0] : state.templates.find(entry => entry.id === selection)
   const close = () => { setDialog(undefined) }
   const updateDraft = (template: string, value: Draft | undefined) => { setDrafts((current) => {
@@ -214,17 +193,25 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
     </header>
     <section className={css.catalog} aria-labelledby={`${id}-nodes`}>
       <header className={css.toolbar}>
-        <h3 id={`${id}-nodes`}>{t('roleNodesCount', { count: nodeStages.length })}</h3>
+        <h3 id={`${id}-nodes`}>{t('roleNodesCount', { count: profiles.length })}</h3>
+        <div className={css.actions}>
+          {saved && <span className={css.meta} role="status">{t('roleSaved')}</span>}
+          <Button className={css.touchAction} size="sm" variant="outline" disabled={busy}
+            onClick={() => { openDialog({ kind: 'profile' }) }}>{t('roleNewProfile')}</Button>
+        </div>
       </header>
       <ul className={css.grid}>
-        {nodeStages.map((stage) => {
-          const bindings = stageBindings(state, stage)
+        {profiles.map((profile) => {
+          const { stage } = profile
+          const name = roleName(t, profile)
+          const bindings = roleBindings(profile)
           const automatic = configurableStage(state, stage)
           const enabled = automatic && !state.paused && state.stageAutomation?.includes(stage) && !state.drainedStages?.includes(stage)
           const manual = automatic ? 'roleAutoOptional' : 'roleManual'
-          return <li className={css.node} key={stage}>
-            <div className={css.identity}><span>{t(nodeNames[stage])}</span><code>{stage}</code></div>
+          return <li className={css.node} key={profile.id}>
+            <div className={css.identity}><span>{name}</span><code>{profile.id}</code></div>
             <div className={css.chips}>
+              {profile.id !== stage && <Tag tone="neutral">{t(stage)}</Tag>}
               <Tag tone={enabled ? 'success' : 'neutral'}>{t(enabled ? 'roleAutoEnabled' : manual)}</Tag>
             </div>
             <div className={css.chips}><span className={css.meta}>{t('roleNodeBindingLabel')}</span>
@@ -233,8 +220,8 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
               </Tag>) : <span className={css.meta}>{t('roleNoBindings')}</span>}
             </div>
             <Button className={css.nodeAction} variant="outline" size="sm" disabled={busy || !bindings.length}
-              aria-label={t('roleBindingTitle', { stage: t(nodeNames[stage]) })}
-              onClick={() => { setDialog({ kind: 'bindings', stage }) }}>{t('roleEditBindings')}</Button>
+              aria-label={t('roleBindingTitle', { stage: name })}
+              onClick={() => { openDialog({ kind: 'profile', profile }) }}>{t('roleEditBindings')}</Button>
           </li>
         })}
       </ul>
@@ -242,7 +229,7 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
     <section className={css.catalog} aria-labelledby={`${id}-templates`}>
       <header className={css.toolbar}>
         <h3 id={`${id}-templates`}>{t('roleTemplatesCount', { count: state.templates.length })}</h3>
-        <Button className={css.touchAction} size="sm" variant="primary" disabled={busy} onClick={() => { setDialog({ kind: 'new' }) }}>{t('roleAddTemplate')}</Button>
+        <Button className={css.touchAction} size="sm" variant="primary" disabled={busy} onClick={() => { openDialog({ kind: 'template' }) }}>{t('roleAddTemplate')}</Button>
       </header>
       {state.templates.length ? <ul className={css.grid}>
         {state.templates.map((template) => {
@@ -263,13 +250,13 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
         })}
       </ul> : <p className={css.meta}>{t('roleNoTemplates')}</p>}
     </section>
-    <RoleSettings {...view} />
     <div id={`${id}-prompt`} className={css.promptAnchor}>
       <h3 className={css.promptLabel} ref={editorHeading} tabIndex={-1}>{t('roleMarkdown')}</h3>
-      {selected ? <PromptEditor key={selected.id} {...view} template={selected} panelId={`${id}-editor`} draft={drafts.get(selected.id)}
+      {selected ? <PromptEditor key={selected.id} {...view} profiles={profiles} template={selected} panelId={`${id}-editor`} draft={drafts.get(selected.id)}
         setDraft={(value) => { updateDraft(selected.id, value) }} /> : selection && <p role="status">{t('roleVersionLoading')}</p>}
     </div>
-    {active && dialog?.kind === 'bindings' && <BindingDialog {...view} stage={dialog.stage} close={close} />}
-    {active && dialog?.kind === 'new' && <CreateDialog {...view} close={close} created={(template) => { setSelection(template); close() }} />}
+    {active && dialog?.kind === 'profile' && <RoleSettingsDialog {...view} profile={dialog.profile}
+      name={dialog.profile ? roleName(t, dialog.profile) : ''} close={close} saved={() => { setSaved(true); close() }} />}
+    {active && dialog?.kind === 'template' && <CreateDialog {...view} close={close} created={(template) => { setSelection(template); close() }} />}
   </div>
 }

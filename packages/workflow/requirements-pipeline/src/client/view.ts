@@ -20,7 +20,7 @@ export type Commands = Pick<Context['remote']['requirementsPipeline'],
   | 'modelCatalog' | 'saveRole' | 'saveWorkflow' | 'setDefaultWorkflow' | 'disableWorkflow' | 'migrateWorkflow' | 'simulateWorkflow' | 'decideHuman'
   | 'pauseAutomation' | 'startRegistered' | 'previewCreation' | 'importRequirements'
   | 'createMilestone' | 'createWithAnalysis' | 'previewAnalysis' | 'removeRequirement' | 'setRepositories' | 'addCriterion' | 'block' | 'review'
-  | 'setDefaults' | 'setConcurrency' | 'saveTemplate' | 'bindRole' | 'invoke'
+  | 'setDefaults' | 'setConcurrency' | 'saveTemplate' | 'invoke'
   | 'addSchedule' | 'removeSchedule' | 'setStageAutomatic'
   | 'previewRollback' | 'prepareRollbackGit' | 'rollbackStage'
   | 'openDesignDiscussion' | 'readDocument' | 'saveDocument' | 'setPriority' | 'setAutoExcluded' | 'discover' | 'register' | 'inspect' | 'fetch' | 'change'>

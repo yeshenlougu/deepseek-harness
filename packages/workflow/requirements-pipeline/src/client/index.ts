@@ -116,7 +116,7 @@ function register(ctx: Context): void {
       addCriterion: api.addCriterion, block: api.block, review: api.review,
       openDesignDiscussion: api.openDesignDiscussion, readDocument: api.readDocument, saveDocument: api.saveDocument,
       previewRollback: api.previewRollback, prepareRollbackGit: api.prepareRollbackGit, rollbackStage: api.rollbackStage,
-      saveTemplate: api.saveTemplate, bindRole: api.bindRole, invoke: api.invoke,
+      saveTemplate: api.saveTemplate, invoke: api.invoke,
       discover: api.discover, register: api.register, inspect: api.inspect, fetch: api.fetch, change: api.change,
       openSession: async (id: string) => {
         const sessionId = id as SessionId

@@ -1,13 +1,14 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Controls bind to a selected role, prompt version or provider. */
 /** Profile-owned role settings and provider-advertised model options. */
-import { useEffect, useRef, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActiveStage, PipelineModelCatalog, PipelineModel, RoleProfile } from '../types.ts'
 import { SelectField, selectItem } from './select-field.tsx'
 import { latestBindings, PromptSelect } from './prompt-select.tsx'
 import { stages, triggers, usePipelineAction } from './view.ts'
 import type { Commands, T, View } from './view.ts'
 import css from './workflows.module.css'
+import styles from './roles.module.css'
 
 function modelKey(model: PipelineModel): string {
   return JSON.stringify([model.provider, model.model])
@@ -62,24 +63,28 @@ export function ModelPicker({ commands, t, value, change, node = false, disabled
 
 const roles = stages.filter((stage): stage is ActiveStage => stage !== 'done')
 
-/** Edit custom roles or narrow a stage's default permissions and model.
- * @param props - Versioned prompts, saved role profiles and owner commands.
- * @returns The role configuration editor.
+type RoleEditorProps = Pick<View, 'state' | 'commands' | 't' | 'busy'> & {
+  profile: RoleProfile | undefined
+  name: string
+  close: () => void
+  saved: () => void
+}
+
+/** Execution roles and prompt templates share the same ID format. */
+export const roleIdPattern = /^[a-z][a-z0-9-]{0,79}$/u
+
+/** Edit one execution role and its bindings at the revision opened by the owner.
+ * @param props - Selected profile and display name, or an empty name for a new role.
+ * @returns A single form for prompts, model selection and tool restrictions.
  */
-export function RoleSettings({ commands, state, t, busy: unavailable }: View) {
-  const [id, setId] = useState<string>('analysis')
-  const [draft, setDraft] = useState<RoleProfile>()
-  const [saved, setSaved] = useState(false)
-  const { action, failure, busy, clearFailure } = usePipelineAction(t, { documentChanged: 'roleBindingChanged' })
-  const defaults: RoleProfile[] = roles.map(stage => ({ id: stage, stage, name: stage,
-    calls: state.roles[stage].calls, deniedTools: [], revision: 0 }))
-  const profiles = new Map([...defaults, ...state.roleProfiles ?? []].map(profile => [profile.id, profile]))
-  const base = profiles.get(id) ?? defaults[0]
-  if (!base) return null
-  const value = draft ?? base
+export function RoleSettingsDialog({ commands, state, t, busy: unavailable, profile, name, close, saved }: RoleEditorProps) {
+  const formId = useId()
+  const { action, failure, busy, clearFailure } = usePipelineAction(t, {
+    documentChanged: 'roleBindingChanged', invalid: 'roleSettingsInvalid',
+  })
   const versions = latestBindings(state.templates)
   const newCalls = (stage: ActiveStage) => {
-    const calls = structuredClone(state.roles[stage].calls)
+    const calls = { ...state.roles[stage].calls }
     for (const trigger of triggers) {
       const binding = calls[trigger]
       const latest = versions.find(option => option.template === binding?.template)
@@ -87,60 +92,70 @@ export function RoleSettings({ commands, state, t, busy: unavailable }: View) {
     }
     return calls
   }
+  const [draft, setDraft] = useState<RoleProfile>()
+  const value: RoleProfile = draft ?? (profile ? { ...profile, name } : {
+    id: '', name: '', stage: 'analysis', revision: 0, calls: newCalls('analysis'), deniedTools: [],
+  })
+  const error = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (failure) error.current?.focus() }, [failure])
   const change = (fields: Partial<RoleProfile>) => {
-    setSaved(false)
     clearFailure()
     setDraft({ ...value, ...fields })
   }
   const disabled = unavailable || busy
-  const creating = !id
-  return <section className={css.panel} aria-label={t('roleModels')}>
-    <header className={css.top}><h3>{t('roleModels')}</h3>
-      <Button variant="outline" disabled={disabled || !!draft} onClick={() => {
-        setId('')
-        change({ id: '', name: '', revision: 0, calls: newCalls(value.stage) })
-      }}>{t('roleNewProfile')}</Button>
-    </header>
-    <p className={css.subtle}>{t('roleSelectionHint')}</p>
-    <div className={css.fields}>
-      {!creating && <SelectField t={t} label={t('roleProfileSelect')} selectedId={id} disabled={disabled || !!draft}
-        items={[...profiles.values()].map(profile => selectItem(profile.id,
-          (profile.name === profile.stage ? t(profile.stage) : profile.name) + ' · ' + profile.id))}
-        change={(next) => { setId(next); setSaved(false) }} />}
-      <label className={css.field}>{t('roleProfileId')}
-        <input value={value.id} disabled={!creating || disabled} maxLength={80}
-          onChange={(event) => { change({ id: event.currentTarget.value }) }} />
+  const closeWhenIdle = () => { if (!busy) close() }
+  const taken = !profile && (Object.hasOwn(state.roles, value.id) || state.roleProfiles?.some(entry => entry.id === value.id))
+  const idError = taken ? 'roleIdInUse' : value.id && !roleIdPattern.test(value.id) ? 'roleIdInvalid' : undefined
+  const canSave = !disabled && !!draft && !!value.id && !idError && !!value.name.trim()
+  const title = profile ? t('roleBindingTitle', { stage: name }) : t('roleNewProfile')
+  return <Modal open onClose={closeWhenIdle} title={title} closeLabel={t('close')} className={styles.profileDialog ?? ''}
+    contentClassName={styles.dialogContent ?? ''} footer={<>
+      <Button variant="outline" disabled={busy} onClick={closeWhenIdle}>{t('cancel')}</Button>
+      <Button type="submit" form={formId} variant="primary" disabled={!canSave}>{t('roleModelSave')}</Button>
+    </>}>
+    <form id={formId} className={[styles.dialogBody, styles.profileBody].join(' ')} aria-busy={busy} onSubmit={(event) => {
+      event.preventDefault()
+      if (!canSave) return
+      const settings = { ...value, name: profile && value.name === name ? profile.name : value.name.trim(),
+        deniedTools: value.deniedTools.map(tool => tool.trim()).filter(Boolean) }
+      action(() => commands.saveRole(settings), saved)
+    }}>
+      <div className={styles.profileFields}>
+        <label className={styles.field}>{t('roleProfileId')}
+          <Input value={value.id} readOnly={!!profile} disabled={disabled} maxLength={80}
+            data-modal-autofocus={!profile || undefined} aria-invalid={!!idError} autoComplete="off" spellCheck={false}
+            aria-describedby={idError ? formId + '-id-error' : undefined}
+            onChange={(event) => { change({ id: event.currentTarget.value }) }} />
+        </label>
+        <label className={styles.field}>{t('roleProfileName')}
+          <Input value={value.name} disabled={disabled} maxLength={100} data-modal-autofocus={!!profile || undefined}
+            onChange={(event) => { change({ name: event.currentTarget.value }) }} />
+        </label>
+        <SelectField t={t} label={t('flowRole')} selectedId={value.stage} disabled={!!profile || disabled}
+          items={roles.map(role => selectItem(role, t(role)))}
+          change={(stage) => { change({ stage, calls: newCalls(stage) }) }} />
+      </div>
+      {idError && <p id={formId + '-id-error'} className={styles.error} role="alert">{t(idError)}</p>}
+      <div className={styles.bindingFields}>
+        <div className={styles.profileFields}>
+          {triggers.map((trigger) => {
+            const binding = value.calls[trigger]
+            if (!binding) return null
+            return <PromptSelect key={trigger} label={t(trigger)} value={binding} options={versions} disabled={disabled} t={t}
+              change={(next) => { change({ calls: { ...value.calls, [trigger]: next } }) }} />
+          })}
+        </div>
+        <p className={styles.meta}>{t('roleBindingHelp')}</p>
+      </div>
+      <div className={styles.bindingFields}>
+        <ModelPicker commands={commands} t={t} disabled={disabled} value={value.model} change={(model) => { change({ model }) }} />
+        <p className={styles.meta}>{t('roleSelectionHint')}</p>
+      </div>
+      <label className={styles.field}>{t('roleDeny')}
+        <textarea className={styles.control} value={value.deniedTools.join('\n')} rows={3} disabled={disabled} spellCheck={false}
+          onChange={(event) => { change({ deniedTools: event.currentTarget.value.split('\n') }) }} />
       </label>
-      <label className={css.field}>{t('roleProfileName')}
-        <input value={value.name} disabled={disabled} maxLength={100}
-          onChange={(event) => { change({ name: event.currentTarget.value }) }} />
-      </label>
-      <SelectField t={t} label={t('flowRole')} selectedId={value.stage} disabled={!creating || disabled}
-        items={roles.map(role => selectItem(role, t(role)))}
-        change={(stage) => { change({ stage, calls: newCalls(stage) }) }} />
-      {triggers.map((trigger) => {
-        const binding = value.calls[trigger]
-        if (!binding) return null
-        return <PromptSelect key={trigger} label={t(trigger)} value={binding} options={versions} disabled={disabled} t={t}
-          change={(next) => { change({ calls: { ...value.calls, [trigger]: next } }) }} />
-      })}
-    </div>
-    <ModelPicker commands={commands} t={t} disabled={disabled} value={value.model} change={(model) => { change({ model }) }} />
-    <label className={css.field}>{t('roleDeny')}
-      <textarea value={value.deniedTools.join('\n')} rows={2} disabled={disabled}
-        onChange={(event) => { change({ deniedTools: event.currentTarget.value.split('\n') }) }} />
-    </label>
-    <div className={css.buttons}>
-      <Button variant="primary" disabled={disabled || !draft || !value.id || !value.name.trim()} onClick={() => {
-        const settings = { ...value, deniedTools: value.deniedTools.map(name => name.trim()).filter(Boolean) }
-        action(() => commands.saveRole(settings), () => { setId(settings.id); setDraft(undefined); setSaved(true) })
-      }}>{t('roleModelSave')}</Button>
-      {draft && <Button variant="outline" disabled={busy} onClick={() => {
-        setDraft(undefined)
-        if (!id) setId('analysis')
-      }}>{t('roleDiscardDraft')}</Button>}
-      {saved && <span role="status">{t('roleSaved')}</span>}
-      {failure && <p role="alert" className={css.error}>{failure}</p>}
-    </div>
-  </section>
+      {failure && <p ref={error} role="alert" tabIndex={-1} className={styles.error}>{failure}</p>}
+    </form>
+  </Modal>
 }
