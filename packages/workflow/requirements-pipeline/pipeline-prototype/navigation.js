@@ -20,7 +20,7 @@
     }
     if (current) {
       view.focus({ preventScroll: true });
-      window.scrollTo(0, 0);
+      view.scrollTo(0, 0);
     }
     current = hash;
   }

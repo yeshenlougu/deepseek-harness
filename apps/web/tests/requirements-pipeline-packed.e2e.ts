@@ -87,6 +87,25 @@ async function pipelineConnections(page: Page) {
   }
 }
 
+/** The workflow editor scrolls below the navigation, including when the tabs wrap. */
+async function checkPipelineHeader(page: Page): Promise<void> {
+  const navigation = page.getByRole('tablist', { name: 'Requirements pipeline', exact: true })
+  const panel = page.getByRole('tabpanel', { name: 'Workflows', exact: true })
+  const initial = await navigation.boundingBox()
+  expect(initial).not.toBeNull()
+  const offset = await panel.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+    return element.scrollTop
+  })
+  expect(offset).toBeGreaterThan(0)
+  expect(await navigation.boundingBox()).toEqual(initial)
+  expect(await navigation.getByRole('tab', { name: 'Roles', exact: true }).evaluate((tab) => {
+    const bounds = tab.getBoundingClientRect()
+    return tab.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
+  })).toBe(true)
+  await panel.evaluate((element) => { element.scrollTop = 0 })
+}
+
 /** Check the actual scrollable stage area with cards, filtered empty lanes and a shorter window. */
 async function checkBoardScroll(page: Page): Promise<void> {
   const board = page.getByRole('tabpanel', { name: 'Board', exact: true })
@@ -297,6 +316,9 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       const file = workflows.getByRole('textbox', { name: 'Archive filename', exact: true })
       expect(await file.inputValue()).toBe('design.md')
       await page.getByText('Reached end', { exact: true }).waitFor()
+      await page.setViewportSize({ width: 1680, height: 600 })
+      await checkPipelineHeader(page)
+      await page.setViewportSize({ width: 1680, height: 1000 })
       await page.getByRole('button', { name: 'Clone template', exact: true }).click()
       await page.getByRole('textbox', { name: 'Workflow name', exact: true }).fill('Confirmed review')
       await page.getByRole('button', { name: 'Expand canvas', exact: true }).click()
@@ -389,6 +411,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await sidebar.waitFor({ state: 'hidden' })
       expect(await workflows.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
       await expect.poll(async () => (await designNode.boundingBox())?.width ?? 0).toBeGreaterThan(110)
+      await checkPipelineHeader(page)
       await canvas.scrollIntoViewIfNeeded()
       if (process.env.DSH_PIPELINE_MOBILE_SCREENSHOT) await page.screenshot({ path: process.env.DSH_PIPELINE_MOBILE_SCREENSHOT })
       await page.setViewportSize({ width: 1680, height: 1000 })

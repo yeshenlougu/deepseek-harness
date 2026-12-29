@@ -5,7 +5,7 @@
   flex-direction: column;
   min-inline-size: 0;
   block-size: 100%;
-  overflow: auto;
+  overflow: clip;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-1);
   font: var(--dsw-font-xs-13);
@@ -56,14 +56,15 @@
 .accountDot { inline-size: 8px; block-size: 8px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-state-success-primary); }
 .exit { inline-size: 28px; padding-inline: 0; }
 .pageNotice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 24px 0; color: var(--dsw-alias-label-secondary); }
-.tabPanel { box-sizing: border-box; min-inline-size: 0; padding: 24px; }
-.tabPanel[data-panel='settingsTab'], .tabPanel[data-panel='board'] {
-  display: flex;
-  flex-direction: column;
-  flex: 1 0 auto;
+.tabPanel {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-inline-size: 0;
   min-block-size: 0;
+  padding: 24px;
+  overflow: auto;
 }
-.tabPanel[data-panel='board'] { flex: 1 1 0; padding-block-end: 0; }
+.tabPanel[data-panel='board'] { display: flex; flex-direction: column; padding-block-end: 0; }
 .tabPanel[hidden] { display: none; }
 .dashboard { display: grid; gap: 16px; max-inline-size: 1392px; margin-inline: auto; }
 .dashboardHeading, .dashboardSection { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
