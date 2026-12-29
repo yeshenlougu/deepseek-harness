@@ -4368,7 +4368,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async createWithAnalysis(request: CreateWithAnalysisRequest, signal: AbortSignal): Promise<RequirementId>',
         description: 'Save a requirement and its queued technical analysis in one revision.',
-        parameters: [{ name: 'request', description: 'Requirement and repository choices. The profile defaults determine whether to reserve an analysis workspace.' }, { name: 'signal', description: 'Request cancellation before the requirement is committed.' }],
+        parameters: [{ name: 'request', description: 'Requirement, repository and design choices. The profile defaults determine whether to reserve an analysis workspace.' }, { name: 'signal', description: 'Request cancellation before the requirement is committed.' }],
         returns: 'ID of the committed requirement.',
       },
       {
@@ -4434,7 +4434,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async setDefaults(defaults: PipelineDefaults): Promise<void>',
         description: 'Save defaults for newly created requirements.',
-        parameters: [{ name: 'defaults', description: 'Default analysis, design and audit choices.' }],
+        parameters: [{ name: 'defaults', description: 'Default analysis and audit choices.' }],
       },
       {
         signature: '@Remote async setConcurrency(concurrency: PipelineConcurrency): Promise<void>',
@@ -4517,7 +4517,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>',
         description: 'Bind a role trigger to a prompt version.',
-        parameters: [{ name: 'stage', description: 'Stage whose role is configured.' }, { name: 'trigger', description: 'Trigger to configure.' }, { name: 'binding', description: 'Existing role-function version.' }],
+        parameters: [{ name: 'stage', description: 'Stage whose role is configured.' }, { name: 'trigger', description: 'Trigger to configure.' }, { name: 'binding', description: 'Latest version of the selected prompt.' }],
       },
       {
         signature: '@Remote async documentHistory(id: RequirementId, nodeId: string): Promise<DocumentVersion[]>',
@@ -9255,7 +9255,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateWithAnalysisRequest',
-    declaration: 'export interface CreateWithAnalysisRequest {\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos: RepositoryId[];\n    tasks: Criterion[];\n    priority: Priority;\n    directoryName?: string;\n    registerOnly?: boolean | undefined;\n    workflow?: WorkflowReference | undefined;\n}',
+    declaration: 'export interface CreateWithAnalysisRequest {\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos: RepositoryId[];\n    tasks: Criterion[];\n    priority: Priority;\n    directoryName?: string;\n    designMode?: DesignMode | undefined;\n    registerOnly?: boolean | undefined;\n    workflow?: WorkflowReference | undefined;\n}',
   },
   {
     name: 'CreateWorktreePhase',
@@ -9460,6 +9460,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DeliveryRetentionBounds',
     declaration: 'export interface DeliveryRetentionBounds {\n    readonly days: number;\n    readonly records: number;\n}',
+  },
+  {
+    name: 'DesignMode',
+    declaration: 'export type DesignMode = \'interactive\' | \'automatic\';',
   },
   {
     name: 'DesktopFileOpenRequest',
@@ -12059,7 +12063,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PipelineDefaults',
-    declaration: 'export interface PipelineDefaults {\n    analysis: boolean;\n    design: \'interactive\' | \'automatic\';\n    audit: boolean;\n}',
+    declaration: 'export interface PipelineDefaults {\n    analysis: boolean;\n    audit: boolean;\n}',
   },
   {
     name: 'PipelineEvent',
@@ -12687,7 +12691,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Requirement',
-    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    changeRequests?: {\n        repo: RepositoryId;\n        url: string;\n    }[] | undefined;\n    priority?: Priority;\n    autoExcluded?: boolean;\n    workflow?: WorkflowInstance | undefined;\n    registered?: true | undefined;\n    branches?: {\n        nodeId: string;\n        visit: number;\n        stage: Stage;\n        waiting: WaitingReason;\n    }[] | undefined;\n    waiting?: WaitingReason | undefined;\n    manualResume?: true;\n    flow?: PipelineDefaults;\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
+    declaration: 'export interface Requirement {\n    id: RequirementId;\n    title: string;\n    description: string;\n    repo: RepositoryId | null;\n    relatedRepos?: RepositoryId[];\n    changeRequests?: {\n        repo: RepositoryId;\n        url: string;\n    }[] | undefined;\n    priority?: Priority;\n    autoExcluded?: boolean;\n    workflow?: WorkflowInstance | undefined;\n    registered?: true | undefined;\n    branches?: {\n        nodeId: string;\n        visit: number;\n        stage: Stage;\n        waiting: WaitingReason;\n    }[] | undefined;\n    waiting?: WaitingReason | undefined;\n    manualResume?: true;\n    flow?: PipelineDefaults & {\n        designMode?: DesignMode | undefined;\n    };\n    analysis?: InitialAnalysis;\n    tasks: Criterion[];\n    automaticMilestones: AutomaticMilestone[];\n    stage: Stage;\n    visit: number;\n    transitions?: StageTransition[];\n    block: string;\n    feedback: string;\n}',
   },
   {
     name: 'RequirementId',

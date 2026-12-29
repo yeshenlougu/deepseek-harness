@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { Button, IconPlusOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkflowDefinition, WorkflowRoute } from '../types.ts'
+import { designNode } from '../workflow-policy.ts'
 import { approvalPolicy } from '../results.ts'
 import { workflowLimits } from '../workflow-files.ts'
 import { connect, kinds, nodeTitle, outputPorts, ports, predicates } from './workflow-editor.ts'
@@ -228,7 +229,7 @@ export function WorkflowCanvas({ graph, selected, disabled, expanded, select, ch
           const kind = t(kinds[node.kind])
           let detail = node.id
           if (node.kind === 'agent' || node.kind === 'discussion' || node.completionRole) {
-            detail = t(node.automatic ? 'flowAutomatic' : 'flowManual')
+            detail = designNode(node) ? t('flowDesignChoice') : t(node.automatic ? 'flowAutomatic' : 'flowManual')
             if (node.kind !== 'end') detail += ' · ' + t(approvalPolicy(node) === 'automatic' ? 'flowAutoReview' : 'flowOwnerReview')
           } else if (node.kind === 'condition' && node.condition) detail = t(predicates[node.condition])
           else if (node.kind === 'human' && node.stage) detail = t(node.stage)

@@ -6,7 +6,7 @@ import { ModelPicker } from './role-settings.tsx'
 import { simulateWorkflow, starterWorkflows, workNode } from '../graph.ts'
 import { approvalPolicy } from '../results.ts'
 import { defaultNames, isWorkflowDocumentName, workflowLimits } from '../workflow-files.ts'
-import { workflowEntry } from '../workflow-policy.ts'
+import { designNode, workflowEntry } from '../workflow-policy.ts'
 import { WorkflowCanvas } from './workflow-canvas.tsx'
 import { canConnect, connect, kinds, nodeTitle, outputPorts, ports, predicates } from './workflow-editor.ts'
 import type {
@@ -166,6 +166,7 @@ function NodeFields({ node, graph, update, t, state, commands }: {
             .map(role => <option value={role} key={role}>{t(role)}</option>)}
         </select>
       </label>}
+      {designNode(node) && <p className={css.designHelp}>{t('flowDesignHelp')}</p>}
       {node.kind === 'end' && <label className={css.field}>{t('flowCompletion')}
         <select value={node.completionRole ?? ''} onChange={(event) => {
           const completionRole = roles.find(value => value === event.currentTarget.value)
@@ -212,7 +213,7 @@ function NodeFields({ node, graph, update, t, state, commands }: {
         }} />
       </label>
       <div className={css.checks}>
-        <Checkbox label={t('flowStartAuto')} checked={!!node.automatic} onChange={(automatic) => { update({ automatic }) }} />
+        {!designNode(node) && <Checkbox label={t('flowStartAuto')} checked={!!node.automatic} onChange={(automatic) => { update({ automatic }) }} />}
         <Checkbox label={t('flowApproveAuto')} checked={approvalPolicy(node) === 'automatic'}
           onChange={(checked) => { update({ approval: checked ? 'automatic' : 'manual' }) }} />
         <Checkbox label={t('flowReturnAuto')} checked={!!node.autoRework} onChange={(autoRework) => { update({ autoRework }) }} />

@@ -364,6 +364,16 @@
   font: var(--dsw-font-s-strong-14);
 }
 
+.designChoice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font: var(--dsw-font-xs-13);
+}
+.designChoice button { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 30px; padding-inline: 6px; }
+@media (pointer: coarse) {
+  .designChoice button { min-height: 44px; }
+}
 .formRow {
   display: grid;
   grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr);

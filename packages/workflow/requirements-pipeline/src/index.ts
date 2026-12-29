@@ -26,11 +26,11 @@ import { archivedDocuments, workflowDocumentLimit } from './workflow-documents.t
 import type { ArchivedDocument } from './workflow-documents.ts'
 import { addScheduleRule, applyDueSchedules, removeScheduleRule, skipMissedSchedules, startAutomaticStage } from './schedule.ts'
 import { migrateProfile } from './profile-migration.ts'
-import { standardDelivery } from './workflow-policy.ts'
+import { offersDesign, standardDelivery } from './workflow-policy.ts'
 import { atVisit, migrateRequirement, pinWorkflow, predecessors, reopenVisit, saveWorkflow, selectedWorkflow, selectActive } from './workflows.ts'
 import { nodeFor, publishedWorkflow, simulateWorkflow } from './graph.ts'
 import { validWorkflowReferences } from './graph-storage.ts'
-import { agentSelection, discoverModels, pinExecution, storeRoleProfile, verifyModel } from './models.ts'
+import { agentSelection, discoverModels, pinExecution, requireLatestPrompt, storeRoleProfile, verifyModel } from './models.ts'
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema } from './storage.ts'
 import { advance, automaticTrigger, boardState, canAutoApprove, canAutoReturn, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve, reviewHuman } from './workflow.ts'
@@ -644,7 +644,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   }
 
   /** Save a requirement and its queued technical analysis in one revision.
-   * @param request - Requirement and repository choices. The profile defaults determine whether to reserve an analysis workspace.
+   * @param request - Requirement, repository and design choices. The profile defaults determine whether to reserve an analysis workspace.
    * @param signal - Request cancellation before the requirement is committed.
    * @returns ID of the committed requirement.
    */
@@ -664,6 +664,11 @@ export default class RequirementsPipeline extends TypertRemoteService {
     requireCondition(isSafePathSegment(item.title, 200), 'invalid', 'Use a requirement name that is valid as a directory name.')
     item.flow = { ...state.defaults ?? defaultPipelineDefaults }
     pinWorkflow(state, item, request.workflow)
+    if (offersDesign(state, item.workflow)) {
+      item.flow.designMode = request.designMode ?? 'interactive'
+    } else {
+      requireCondition(request.designMode === undefined, 'invalid', 'Choose a workflow with a design discussion before setting a design mode.')
+    }
     if (request.registerOnly) item.registered = true
     state.requirements.push(item)
     return item
@@ -814,7 +819,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   }
 
   /** Save defaults for newly created requirements.
-   * @param defaults - Default analysis, design and audit choices.
+   * @param defaults - Default analysis and audit choices.
    */
   @Remote async setDefaults(defaults: PipelineDefaults): Promise<void> {
     await this.edit('setDefaults', (state) => {
@@ -1125,13 +1130,13 @@ export default class RequirementsPipeline extends TypertRemoteService {
   /** Bind a role trigger to a prompt version.
    * @param stage - Stage whose role is configured.
    * @param trigger - Trigger to configure.
-   * @param binding - Existing role-function version.
+   * @param binding - Latest version of the selected prompt.
    */
   @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void> {
     await this.edit('bindRole', (state) => {
       const role = Object.hasOwn(state.roles, stage) ? state.roles[stage] : undefined
       requireCondition(role && Object.hasOwn(role.calls, trigger), 'invalid', 'This role trigger is unavailable.')
-      requireCondition(state.templates.some(entry => entry.id === binding.template && entry.versions.some(version => version.version === binding.version)), 'invalid', 'Select an existing prompt version.')
+      requireLatestPrompt(state, binding)
       role.calls[trigger] = { ...binding }
       const profile = state.roleProfiles?.find(value => value.id === stage)
       if (profile) {

@@ -8,7 +8,7 @@ import { PipelineError, requireCondition } from './errors.ts'
 import { nodeFor } from './graph.ts'
 import { executionRole } from './workflow-policy.ts'
 import { roleSettingsSchema } from './storage.ts'
-import type { PipelineModelCatalog, PipelineModel, PipelineModelOption, PipelineState, Requirement, RoleProfile, Run } from './types.ts'
+import type { Binding, PipelineModelCatalog, PipelineModel, PipelineModelOption, PipelineState, Requirement, RoleProfile, Run } from './types.ts'
 
 /** Discover configured providers and isolate providers whose catalogs fail.
  * @param ctx - Host owning the provider registry.
@@ -59,6 +59,16 @@ export async function verifyModel(ctx: Context, model: PipelineModel, explicit: 
   }
 }
 
+/** Reject a stale selection when a newer prompt was saved while the editor was open.
+ * @param state - Current profile.
+ * @param binding - Version selected for a new binding.
+ */
+export function requireLatestPrompt(state: PipelineState, binding: Binding): void {
+  const latest = state.templates.find(template => template.id === binding.template)?.versions.at(-1)
+  requireCondition(latest, 'invalid', 'Choose an available prompt.')
+  requireCondition(latest.version === binding.version, 'documentChanged', 'Select the latest prompt version and save again.')
+}
+
 /** Pin immutable prompt references, rejecting unsupported triggers and stale edits.
  * @param state - Profile transaction.
  * @param request - Named role and complete trigger bindings.
@@ -74,9 +84,11 @@ export function storeRoleProfile(state: PipelineState, request: RoleProfile): vo
   requireCondition((existing?.revision ?? 0) === profile.revision && (!existing || existing.stage === profile.stage),
     'documentChanged', 'Reload the role before editing its bindings.')
   requireCondition(!Object.hasOwn(state.roles, profile.id) || profile.id === profile.stage, 'invalid', 'This ID belongs to a different stage.')
-  for (const binding of Object.values(profile.calls)) {
-    requireCondition(state.templates.some(template => template.id === binding.template
-      && template.versions.some(version => version.version === binding.version)), 'invalid', 'Select an available prompt version.')
+  const current = existing ?? (profile.id === profile.stage ? state.roles[profile.stage] : undefined)
+  for (const trigger of ['run', 'chat', 'finalize'] as const) {
+    const binding = profile.calls[trigger]
+    const pinned = current?.calls[trigger]
+    if (binding && (binding.template !== pinned?.template || binding.version !== pinned.version)) requireLatestPrompt(state, binding)
   }
   if (profile.id === profile.stage) state.roles[profile.stage].calls = structuredClone(profile.calls)
   const saved = { ...profile, revision: profile.revision + 1 }

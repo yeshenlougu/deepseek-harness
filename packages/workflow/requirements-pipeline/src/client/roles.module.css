@@ -133,16 +133,27 @@
 .dialogContent { min-height: 0; overflow-y: auto; }
 .dialogBody { font: var(--dsw-font-s-14); }
 .dialogBody textarea { resize: vertical; }
-.bindingRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.field { grid-template-columns: minmax(0, 1fr); }
+.field .promptChoice {
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+  font: var(--dsw-font-s-14);
+}
+.promptChoice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.promptChoice > svg { flex: none; width: 16px; height: 16px; color: var(--dsw-alias-label-secondary); }
+.dialogBody:has(.bindingRow) { gap: 16px; }
+.bindingRow { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 
 @container pipeline-page (max-width: 540px) {
   .promptTabs { flex: 1 1 100%; }
 }
 @media (max-width: 470px) {
   .bindingRow { grid-template-columns: minmax(0, 1fr); }
-  .bindingRow > button { justify-self: start; }
+  .bindingRow > button { justify-self: end; }
 }
 @media (pointer: coarse) {
-  .view .touchAction, .view .nodeAction { min-height: 44px; }
+  .view .touchAction, .view .nodeAction, .field .promptChoice, .bindingRow > button { min-height: 44px; }
   .editorPane .prompt, .editorPane .control, .dialogBody .control { font-size: 16px; }
 }

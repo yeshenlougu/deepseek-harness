@@ -381,7 +381,8 @@ function Workflow({ stageNames, roles, onSave }) {
         {selectedNode && <>
           <span className="flow-id"><span>节点 ID</span> <code>{selectedNode.id}</code></span>
           <label className="flow-field">名称<input maxLength={100} value={selectedNode.data.name} onChange={event => editNode(selectedNode.id, { name: event.target.value })} /></label>
-          <fieldset className="flow-bindings"><legend>自动化</legend>
+          {selectedNode.id === 'design' ? <p className="muted">新建需求时选择人工聊天或 AI 自动设计。自动设计由看板或定时启动，结果等待人工确认。</p>
+            : <fieldset className="flow-bindings"><legend>自动化</legend>
             <div className="flow-automation-row">
               <span>启用自动执行</span>
               <button className="flow-switch" type="button" role="switch" aria-label="启用自动执行"
@@ -393,7 +394,7 @@ function Workflow({ stageNames, roles, onSave }) {
             </div>
             <div id="flow-automation-help">
               {selectedNode.id !== 'done' && <p className="muted">{selectedNode.id === 'analysis' ? '允许自动启动首轮分析。后续分析仍由看板开关和定时规则控制。' : '允许按看板开关和定时规则自动领取需求。关闭后仍可手动执行。'}</p>}
-              {['design', 'acceptance'].includes(selectedNode.id) && <p className="muted">自动执行定稿，结果仍由配置所有者确认</p>}
+              {selectedNode.id === 'acceptance' && <p className="muted">自动执行定稿，结果仍由配置所有者确认</p>}
               {selectedNode.id === 'audit' && <p className="muted">审计结果始终由配置所有者复核</p>}
               {selectedNode.id === 'done' && <>
                 <p className="muted">开启看板开关或定时启动后，为已完成的需求运行首个绑定角色。</p>
@@ -401,7 +402,7 @@ function Workflow({ stageNames, roles, onSave }) {
               </>}
               {!automaticMilestones.includes(selectedNode.id) && <p className="muted">适用于绑定的阶段。内置节点的显式设置优先。</p>}
             </div>
-          </fieldset>
+          </fieldset>}
           <fieldset className="flow-bindings"><legend>绑定角色节点</legend>
             {roles.map(([id, name]) => <label key={id}><input type="checkbox" checked={selectedNode.data.bindings.includes(id)} onChange={event => {
               const bindings = event.target.checked ? [...selectedNode.data.bindings, id] : selectedNode.data.bindings.filter(value => value !== id);
@@ -455,7 +456,7 @@ let savedDiagram;
 window.pipelinePreview = {
   advanceMilestones: destinations('pass'), automaticMilestones, returnMilestones: destinations('return'), starterRolePrompts,
   documentsFor: stage => documentsForStage(savedDiagram, stage),
-  allowsAutomation: stage => allowsStageAutomation(savedDiagram, stage),
+  allowsAutomation: stage => stage === 'design' || allowsStageAutomation(savedDiagram, stage),
   milestoneRole: stage => stage === 'done' ? savedDiagram?.nodes.find(node => node.id === stage)?.roleStages[0] : stage,
 };
 window.mountPipelineWorkflow = (stageNames, roleNodes) => {

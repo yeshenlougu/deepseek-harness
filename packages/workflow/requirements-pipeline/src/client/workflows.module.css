@@ -69,6 +69,7 @@
   .trace button:hover { color: var(--dsw-alias-state-business-primary); }
 }
 .fields { grid-template-columns: repeat(auto-fit, minmax(min(200px,100%), 1fr)); }
+.designHelp { grid-column: 1 / -1; color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xs-13); }
 .field { gap: 5px; font: var(--dsw-font-xs-13); }
 .field :is(select, input, textarea) {
   box-sizing: border-box;

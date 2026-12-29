@@ -103,7 +103,7 @@ it('previews single and linked checkouts and keeps the directory draft when hidd
   expect(dialog.getByLabelText(en.title)).toHaveProperty('value', 'Deploy preview')
   expect(dialog.getByLabelText(en.description)).toHaveProperty('value', 'Retain the draft.')
   expect(dialog.getByLabelText(en.boardWorkspaceDirectory)).toHaveProperty('value', 'preview')
-  expect(createWithAnalysis).toHaveBeenCalledWith({ workflow: state.defaultWorkflow, title: 'Deploy preview', description: 'Retain the draft.', repo: repoA,
+  expect(createWithAnalysis).toHaveBeenCalledWith({ workflow: state.defaultWorkflow, designMode: 'interactive', title: 'Deploy preview', description: 'Retain the draft.', repo: repoA,
     relatedRepos: [repoB, repoC], priority: 'normal', tasks: [], directoryName: 'preview',
   })
 })
@@ -116,17 +116,51 @@ it('uses profile settings for new requirements and cancels previews when analysi
   const view = render(<Board state={state} t={t} commands={fixture({ previewAnalysis, createWithAnalysis })} readOnly={false} />)
   const dialog = openCreation(view)
   expect((dialog.getByRole('status')).textContent).toContain(en.boardWorkspaceChecking)
-  view.rerender(<Board state={{ ...state, defaults: { analysis: false, design: 'automatic', audit: false } }}
+  view.rerender(<Board state={{ ...state, defaults: { analysis: false, audit: false } }}
     t={t} commands={fixture({ previewAnalysis, createWithAnalysis })} readOnly={false} />)
   expect(previewAnalysis.mock.calls[0]?.[4]?.aborted).toBe(true)
   await act(async () => { preview.resolve(previewDefault) })
   expect(dialog.queryByText(defaultRoot)).toBeNull()
+  const mode = within(dialog.getByRole('tablist', { name: en.boardDesignMode }))
+  expect(mode.getByRole('tab', { name: en.boardDesignChat }).getAttribute('aria-selected')).toBe('true')
+  fireEvent.click(mode.getByRole('tab', { name: en.boardDesignAuto }))
+  expect(dialog.getByText(en.boardDesignOff)).toBeTruthy()
   fireEvent.change(dialog.getByLabelText(en.title), { target: { value: 'Skip analysis' } })
   fireEvent.click(dialog.getByRole('button', { name: en.createSubmit }))
   expect(await view.findByRole('dialog', { name: en.details })).toBeTruthy()
-  expect(createWithAnalysis).toHaveBeenCalledWith({ workflow: state.defaultWorkflow, title: 'Skip analysis', description: '', repo: null, relatedRepos: [],
+  expect(createWithAnalysis).toHaveBeenCalledWith({ workflow: state.defaultWorkflow, designMode: 'automatic', title: 'Skip analysis', description: '', repo: null, relatedRepos: [],
     priority: 'normal', tasks: [],
   })
+})
+
+it('offers design only for applicable versions and commits the previewed import mode', async () => {
+  const state = initialState()
+  const previewCreation = vi.fn<Commands['previewCreation']>().mockResolvedValue({ ok: true, value: {
+    revision: 7, rows: [{ index: 0, title: 'Import', status: 'ready' }],
+  } })
+  const importRequirements = vi.fn<Commands['importRequirements']>().mockResolvedValue({ ok: true, value: [] })
+  const view = render(<Board state={state} t={t} commands={fixture({ previewCreation, importRequirements })} readOnly={false} />)
+  fireEvent.click(view.getByRole('button', { name: en.boardImport }))
+  const dialog = within(view.getByRole('dialog', { name: en.boardImport }))
+  const picker = dialog.getByRole<HTMLSelectElement>('combobox', { name: en.flowChoose })
+  const choose = (name: string) => {
+    const option = Array.from(picker.options).find(entry => entry.text.includes(name))!
+    fireEvent.change(picker, { target: { value: option.value } })
+  }
+  for (const name of [en.flowQuick, en.flowResearch]) {
+    choose(name)
+    expect(dialog.queryByRole('tablist', { name: en.boardDesignMode })).toBeNull()
+  }
+  choose(en.flowParallel)
+  expect(dialog.getByRole('tablist', { name: en.boardDesignMode })).toBeTruthy()
+  choose(en.flowStandard)
+  fireEvent.click(dialog.getByRole('tab', { name: en.boardDesignAuto }))
+  fireEvent.change(dialog.getByLabelText(en.boardImportTitles), { target: { value: 'Import' } })
+  fireEvent.click(dialog.getByRole('button', { name: en.boardImportPreview }))
+  fireEvent.click(await dialog.findByRole('button', { name: en.boardImportSubmit }))
+  const requests = previewCreation.mock.calls[0]![0]
+  expect(requests).toMatchObject([{ title: 'Import', designMode: 'automatic', registerOnly: true }])
+  expect(importRequirements).toHaveBeenCalledWith(requests, 7)
 })
 
 it('reports persisted analysis status and retries the failed attempt without opening an unavailable Session', async () => {

@@ -13,7 +13,7 @@ const pipelineSettings = (() => {
   const stages = fields.slice(1).map(([id]) => id);
   const development = ['development', 'rework'];
   const conservative = { global: 10, analysis: 2, design: 2, development: 1, rework: 1, audit: 2 };
-  let defaults = { analysis: true, design: 'interactive', audit: true };
+  let defaults = { analysis: true, audit: true };
   let quotas = { ...conservative };
   const quotaField = id => quotaForm.elements.namedItem(id);
   const locked = id => development.includes(id);
@@ -29,14 +29,13 @@ const pipelineSettings = (() => {
     </div>`);
   }
   defaultsForm.elements.namedItem('analysis').checked = defaults.analysis;
-  defaultsForm.elements.namedItem('design').value = defaults.design;
   defaultsForm.elements.namedItem('audit').checked = defaults.audit;
 
   defaultsForm.addEventListener('change', () => { defaultsStatus.textContent = '有未保存的更改'; });
   defaultsForm.addEventListener('submit', event => {
     event.preventDefault();
     const values = new FormData(defaultsForm);
-    defaults = { analysis: values.has('analysis'), design: values.get('design'), audit: values.has('audit') };
+    defaults = { analysis: values.has('analysis'), audit: values.has('audit') };
     defaultsStatus.textContent = '默认档位已保存';
   });
 

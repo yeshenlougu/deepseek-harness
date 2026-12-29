@@ -6,7 +6,7 @@ import { approvalPolicy, matchingCriteria, missingEvidence, verdictFor } from '.
 import { defaultPipelineConcurrency, defaultPipelineDefaults } from './milestones.ts'
 import { atVisit, selectActive } from './workflows.ts'
 import { starterRolePrompts } from './starter-role-prompts.ts'
-import { automaticEnabled, executionRole } from './workflow-policy.ts'
+import { automaticEnabled, designNode, executionRole } from './workflow-policy.ts'
 import { discussionStage, holdsCheckout, openDiscussion } from './discussions.ts'
 import { nodeDocuments } from './workflow-files.ts'
 import type { ActiveStage, ApprovalDecision, PipelineState, Priority, RepositoryId, Requirement, RequirementId, ReviewId, ReviewRequest, Run, RunId, Stage, Trigger, WaitingReason } from './types.ts'
@@ -188,6 +188,7 @@ function reasonFor(state: PipelineState, item: Requirement, index: DispatchIndex
   if (!automaticTrigger(state, item)) return item.stage === 'done' ? 'complete' : 'node'
   if (!initial?.retryOf) {
     if (item.registered || item.manualResume || item.workflow?.nodes.find(node => node.visit === item.visit)?.held) return 'manual'
+    if (node && designNode(node) && item.flow?.designMode === 'interactive') return 'manual'
     if (state.paused) return 'paused'
     if (item.autoExcluded) return 'excluded'
     if (state.drainedStages?.includes(item.stage)) return 'drained'

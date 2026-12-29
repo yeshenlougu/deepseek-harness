@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { en } from '../src/client/locale.ts'
@@ -11,8 +11,6 @@ const translate: T = (key, params) => en[key].replace(/\{(\w+)\}/gu, (token, nam
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 const quota = (name: string) => screen.getByRole<HTMLInputElement>('spinbutton', { name })
 const defaultAnalysis = () => screen.getByRole<HTMLButtonElement>('switch', { name: en.settingsDefaultAnalysis })
-const designMode = (name: string) => within(screen.getByRole('radiogroup', { name: en.settingsDefaultDesign }))
-  .getByRole<HTMLInputElement>('radio', { name })
 const succeeded = async (): Promise<RemoteResult<void>> => ({ ok: true, value: undefined })
 const commands = () => ({ setDefaults: vi.fn(succeeded), setConcurrency: vi.fn(succeeded) })
 
@@ -32,11 +30,9 @@ describe('pipeline settings', () => {
     expect(screen.getByText('10 of 10 slots allocated')).toBeTruthy()
 
     fireEvent.click(defaultAnalysis())
-    expect(designMode(en.settingsInteractiveDesign).checked).toBe(true)
-    fireEvent.click(designMode(en.settingsAutomaticDesign))
-    expect(designMode(en.settingsAutomaticDesign).checked).toBe(true)
+    expect(screen.queryByText(en.boardDesignMode)).toBeNull()
     fireEvent.click(button(en.settingsSaveDefaults))
-    const defaults = { analysis: false, design: 'automatic', audit: true } as const
+    const defaults = { analysis: false, audit: true } as const
     expect(actions.setDefaults).toHaveBeenCalledWith(defaults)
     expect(actions.setConcurrency).not.toHaveBeenCalled()
     expect(button(en.settingsSaving).disabled).toBe(true)
@@ -110,7 +106,6 @@ describe('pipeline settings', () => {
     expect(quota(en.settingsGlobalLimit).disabled).toBe(true)
     expect(step('settingsIncreaseLimit', en.settingsGlobalLimit).disabled).toBe(true)
     expect(defaultAnalysis().disabled).toBe(true)
-    expect(designMode(en.settingsAutomaticDesign).disabled).toBe(true)
   })
 
   it('keeps the defaults and concurrency forms independent of workflow editing', () => {

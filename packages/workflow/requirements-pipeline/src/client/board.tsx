@@ -6,18 +6,18 @@ import {
   IconCloseOutlineRegular, IconEllipsisOutlineRegular, IconEyeOffOutlineRegular, IconFlatListOutlineRegular, IconInfoOutlineRegular,
   IconLayersOutlineRegular, IconNewChatOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
   IconSearchOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular, Input, MarkdownText, Menu, MenuItemButton, Modal,
-  ReferenceIconRegular, SegmentedTabs, Switch, Tooltip,
+  ReferenceIconRegular, SegmentedControl, SegmentedTabs, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { closedSession, discussionStage, holdsCheckout, isDiscussion, openDiscussion } from '../discussions.ts'
 import { canEditRepositories, defaultPipelineDefaults, rollbackDestination } from '../milestones.ts'
 import type {
   AnalysisWorkspacePreview, AutomaticMilestone, CreateWithAnalysisRequest, CreationPreview, CreationRow,
-  Criterion, InitialAnalysis, PipelineState,
+  Criterion, DesignMode, InitialAnalysis, PipelineState,
   Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowReference,
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
-import { automaticEnabled, configurableStage, executionRole, standardDelivery } from '../workflow-policy.ts'
+import { automaticEnabled, configurableStage, executionRole, offersDesign, standardDelivery } from '../workflow-policy.ts'
 import { BoardSchedule } from './board-schedule.tsx'
 import { Activity, FullHistory } from './activity.tsx'
 import { ChangeRequestLink } from './delivery.tsx'
@@ -97,9 +97,7 @@ function describeProgress(item: Requirement, state: PipelineState, runs: readonl
   const terminal = role?.calls.finalize ? 'finalize' : 'run'
   const canConfirm = item.stage !== 'done' && role !== undefined && !active && !existingDiscussion && !item.block
     && latest?.status === 'success' && (latest.trigger === terminal || !!latest.reviewId)
-  const terminalFirst = (item.stage === 'design' && item.flow?.design === 'automatic') || item.stage === 'done'
-  const orderedTriggers = terminalFirst ? ['finalize', 'run', 'chat'] as const : triggers
-  const choices = role === undefined ? [] : orderedTriggers
+  const choices = role === undefined ? [] : triggers
     .filter(trigger => role.calls[trigger] !== undefined && trigger !== 'chat')
   const discussion = !human && discussionStage(item.stage) && (role?.calls.chat !== undefined || existingDiscussion)
     ? { existing: existingDiscussion, disabled: !existingDiscussion && (!!item.block || active || occupied || canConfirm) } : undefined
@@ -162,7 +160,7 @@ function RepositoryFields({ repositories, selection, onChange, analysis, t }: {
     <legend>{t('associatedRepositories')}</legend>
     <p id={`${id}-help`} className={css.meta}>{t(analysis ? 'boardAnalysisRepositoryHelp' : 'repositoryFieldHelp')}</p>
     {!repositories.length ? <p className={css.meta}>{t('noRepositories')}</p> : <div className={css.repositoryOptions}>
-      {repositories.map(repo => <Checkbox key={repo.id} className={css.repositoryChoice} label={repo.path}
+      {repositories.map(repo => <Checkbox key={repo.id} className={css.formChoice} label={repo.path}
         checked={repo.id === primary || related.includes(repo.id)} onChange={(checked) => { toggle(repo.id, checked) }} />)}
     </div>}
     {selected.length > 1 && <div className={css.createField}>
@@ -264,6 +262,29 @@ function AnalysisWorkspaceFields({ workspace, directoryName, setDirectoryName, t
   </section>
 }
 
+function DesignChoice({ mode, change, state, t, disabled }: {
+  mode: DesignMode
+  change: (value: DesignMode) => void
+  state: PipelineState
+  t: T
+  disabled: boolean
+}) {
+  const id = useId()
+  const options = [
+    { value: 'interactive', label: t('boardDesignChat') },
+    { value: 'automatic', label: t('boardDesignAuto') },
+  ] as const
+  return <div className={boardCss.designChoice}>
+    <span>{t('boardDesignMode')}</span>
+    <SegmentedControl id={id} label={t('boardDesignMode')} options={options} value={mode} onChange={change} disabled={disabled} />
+    {options.map(({ value }) => <div key={value} id={id + '-' + value + '-panel'} hidden={mode !== value}
+      role="tabpanel" aria-labelledby={id + '-' + value}>
+      <p className={css.meta}>{t(value === 'interactive' ? 'boardDesignChatHelp' : 'boardDesignAutoHelp')}</p>
+      {value === 'automatic' && !stageAutomatic(state, 'design') && <p className={css.meta}>{t('boardDesignOff')}</p>}
+    </div>)}
+  </div>
+}
+
 function NewRequirement({ state, repositories, defaults, commands, t, readOnly, onClose, onCreated }: {
   repositories: readonly Repository[]
   state: PipelineState
@@ -282,6 +303,8 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
   const [priority, setPriority] = useState<Priority>('normal')
   const [workflow, setWorkflow] = useState<WorkflowReference>()
   const selected = workflow ?? state.defaultWorkflow
+  const [designMode, setDesignMode] = useState<DesignMode>('interactive')
+  const design = offersDesign(state, selected)
   const requiresRelated = selected?.template === 'multi-repo' && selected.version === 1 && !selection.related.length
   const standard = standardDelivery(selected)
   const flow = { ...defaults ?? defaultPipelineDefaults, analysis: standard && (defaults ?? defaultPipelineDefaults).analysis }
@@ -321,13 +344,14 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
       action(() => commands.createWithAnalysis({
         title: field(data, 'title'), description: field(data, 'description'), repo: selection.primary,
         relatedRepos: selection.related, tasks: criteria, priority,
-        ...(selected ? { workflow: selected } : {}), ...(registered ? { registerOnly: true } : {}),
+        ...(design ? { designMode } : {}), ...(selected ? { workflow: selected } : {}), ...(registered ? { registerOnly: true } : {}),
         ...(flow.analysis && workspace.needsName && directoryName !== '' ? { directoryName } : {}),
       }), onCreated)
     }) }}>
       <fieldset className={css.formFields} disabled={busy || readOnly}>
         <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} />
-        <Checkbox label={t('boardRegisterOnly')} checked={registered} onChange={setRegistered} />
+        {design && <DesignChoice mode={designMode} change={setDesignMode} state={state} t={t} disabled={busy || readOnly} />}
+        <Checkbox className={css.formChoice} label={t('boardRegisterOnly')} checked={registered} onChange={setRegistered} />
         <label className={boardCss.formRow}>{t('title')}<Input name="title" maxLength={200} required /></label>
         <div className={boardCss.formRow}>
           <label htmlFor={`${formId}-description`}>{t('description')}</label>
@@ -595,6 +619,7 @@ function RequirementDetail({
       <div className={css.detailIdentity}>
         <div className={css.statusLine}>
           <span>{t(item.stage)}</span>
+          {item.flow?.designMode && <span>{t(item.flow.designMode === 'automatic' ? 'boardDesignAuto' : 'boardDesignChat')}</span>}
           {item.stage !== 'done' && <span className={css.status} data-tone={progress.tone}>{t(progress.statusKey)}</span>}
         </div>
         <div className={css.cardMeta}>
@@ -720,7 +745,10 @@ function RequirementCard({ item, progress, runs, commands, readOnly, multi, sele
   const disabled = busy || readOnly
   const stageDisabled = disabled || active
   const priority = priorityOf(item)
-  const hint = item.waiting && Object.hasOwn(waitLabels, item.waiting) ? waitLabels[item.waiting as keyof typeof waitLabels] : progress.hint
+  const mode = progress.discussion && item.stage === 'design' ? item.flow?.designMode : undefined
+  const waiting = item.waiting === 'manual' && mode === 'interactive' && !item.registered && !item.manualResume
+    ? undefined : item.waiting
+  const hint = waiting && Object.hasOwn(waitLabels, waiting) ? waitLabels[waiting as keyof typeof waitLabels] : progress.hint
   const label = t('cardActions', { title: item.title })
   const discussion = multi ? undefined : progress.discussion
   const acceptance = discussion?.existing ? 'pipelineOpenAcceptance' : 'pipelineNewAcceptance'
@@ -762,6 +790,7 @@ function RequirementCard({ item, progress, runs, commands, readOnly, multi, sele
       </span>
       <span className={boardCss.cardMeta}>
         <span className={css.status} data-tone={progress.tone}>{t(progress.statusKey)}</span>
+        {mode && <span className={boardCss.tag}>{t(mode === 'automatic' ? 'boardDesignAuto' : 'boardDesignChat')}</span>}
         {item.branches && <span className={boardCss.tag}>{t('activityBranches', { count: item.branches.length })}</span>}
         {progress.latest?.stageResult?.verdict === 'fail' && <span className={boardCss.tag} data-tone="warn">{t('activityFailure')}</span>}
         {item.autoExcluded && <span className={boardCss.tag} data-tone="warn">{t('boardExcluded')}</span>}
@@ -966,6 +995,8 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
   const formId = useId()
   const [invalid, setInvalid] = useState(false)
   const [workflow, setWorkflow] = useState(state.defaultWorkflow)
+  const [designMode, setDesignMode] = useState<DesignMode>('interactive')
+  const design = offersDesign(state, workflow)
   const [selection, setSelection] = useState<RepositorySelection>({ primary: null, related: [] })
   const requiresRelated = workflow?.template === 'multi-repo' && workflow.version === 1 && !selection.related.length
   const [titles, setTitles] = useState('')
@@ -1002,17 +1033,18 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
       if (!valid) return
       const requests: CreateWithAnalysisRequest[] = values.map(title => ({
         title, description: '', repo: selection.primary, relatedRepos: selection.related, tasks: [], priority: 'normal',
-        registerOnly: !start, ...(workflow ? { workflow } : {}),
+        registerOnly: !start, ...(design ? { designMode } : {}), ...(workflow ? { workflow } : {}),
       }))
       action(() => commands.previewCreation(requests), (result) => { setPreview({ requests, result }) })
     }}>
       {!preview && <fieldset className={css.formFields} disabled={busy || readOnly}>
         <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} />
+        {design && <DesignChoice mode={designMode} change={setDesignMode} state={state} t={t} disabled={busy || readOnly} />}
         <label>{t('boardImportTitles')}<textarea name="titles" value={titles} onChange={(event) => { setTitles(event.currentTarget.value) }}
           maxLength={importLimit * 201} required rows={6} /></label>
         <RepositoryFields repositories={state.repositories} selection={selection} onChange={setSelection} analysis={false} t={t} />
         {requiresRelated && <p className={css.notice}>{t('relatedRequired')}</p>}
-        <Checkbox label={t('boardImportSchedule')} checked={start} onChange={setStart} />
+        <Checkbox className={css.formChoice} label={t('boardImportSchedule')} checked={start} onChange={setStart} />
       </fieldset>}
       <p className={css.meta}>{t('boardImportHelp')}</p>
       {preview && <ol>{rows.map(row => <li key={row.index}>

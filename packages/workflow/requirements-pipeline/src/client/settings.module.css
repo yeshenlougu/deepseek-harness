@@ -30,7 +30,7 @@
 .status { color: var(--dsw-alias-label-secondary); }
 .error { color: var(--dsw-alias-state-error-primary); }
 
-.field, .designField, .actions {
+.field, .actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -39,10 +39,8 @@
   min-inline-size: 0;
 }
 .field > button { flex: none; }
-.designField, .actions { flex-wrap: wrap; }
-.options, .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-inline-start: auto; }
-.options label { display: inline-flex; gap: 5px; align-items: center; min-inline-size: 0; }
-.options input { flex: none; margin: 0; accent-color: var(--dsw-alias-state-business-primary); }
+.actions { flex-wrap: wrap; }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-inline-start: auto; }
 .actions > button { margin-inline-start: auto; }
 .actions button { height: auto; min-block-size: 36px; }
 
@@ -86,7 +84,7 @@
   .layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
-  .actions button, .options label { min-block-size: 44px; }
+  .actions button { min-block-size: 44px; }
   .stepper { grid-template-columns: 44px 48px 44px; min-block-size: 44px; }
   .quota input { font-size: 16px; }
 }

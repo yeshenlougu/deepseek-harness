@@ -45,7 +45,8 @@ it('uses one draft for keyboard movement, form connections, simulation and publi
   expect(select(en.flowSelectNode).value).toBe('design')
   expect(input(en.flowOutput).value).toBe('design.md')
   change(input(en.flowOutput), 'handoff.md')
-  fireEvent.click(check(en.flowStartAuto))
+  expect(screen.queryByLabelText(en.flowStartAuto)).toBeNull()
+  expect(screen.getByText(en.flowDesignHelp)).toBeTruthy()
   fireEvent.click(check(en.flowApproveAuto))
   change(select(en.flowReturn), 'analysis')
   change(select(en.flowFail), 'design')
@@ -59,7 +60,7 @@ it('uses one draft for keyboard movement, form connections, simulation and publi
   const edit = save.mock.calls[0]![0]
   expect(edit).toMatchObject({ template: 'standard', revision: 1, publish: true })
   expect(edit.definition.nodes.find(entry => entry.id === 'design')).toMatchObject({
-    automatic: true, approval: 'automatic', documents: ['handoff.md'], position: { x: x + 40 },
+    automatic: false, approval: 'automatic', documents: ['handoff.md'], position: { x: x + 40 },
   })
   expect(simulateWorkflow(edit.definition, { priority: 'normal', repository: true, related: true, criteria: true, fail: ['design'] }).steps)
     .toEqual(['analysis', 'design', 'analysis', 'design', 'development', 'audit', 'acceptance', 'done'])

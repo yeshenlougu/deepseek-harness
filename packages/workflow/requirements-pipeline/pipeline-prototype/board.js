@@ -516,7 +516,7 @@ const lastRun = task => runs.findLast(run => run.taskId === task.id);
 function triggersFor(task) {
   if (task.stage === 'acceptance') return ['chat', 'finalize'];
   if (task.stage !== 'design') return ['run'];
-  return task.flow?.design === 'automatic' ? ['finalize', 'chat'] : ['chat', 'finalize'];
+  return task.flow?.designMode === 'automatic' ? ['finalize', 'chat'] : ['chat', 'finalize'];
 }
 
 function canRun(task) {
@@ -575,15 +575,24 @@ function appendNewTasks(items) {
   closeAndRender();
 }
 
+const designChoice = `<div class="requirement-row" role="group" aria-labelledby="req-design-label">
+  <span id="req-design-label">设计方式</span>
+  <div class="controls requirement-options">
+    <label><input type="radio" name="designMode" value="interactive" checked>人工聊天</label>
+    <label><input type="radio" name="designMode" value="automatic">AI 自动设计</label>
+  </div>
+</div>`;
+
 function importTasks() {
-  showDialog(form('导入需求', '<label>需求标题（每行一条）<textarea name="titles" rows="6" required></textarea></label>', '导入'), values => {
+  showDialog(form('导入需求', designChoice + '<label>需求标题（每行一条）<textarea name="titles" rows="6" required></textarea></label>', '导入'), values => {
     const titles = values.get('titles').split(/\r?\n/).map(title => title.trim()).filter(Boolean);
     if (!titles.length || titles.length > 30 || titles.some(title => title.length > 200)) {
       $('form-error').textContent = '请输入 1–30 条需求，每条标题最多 200 字';
       $('form-error').hidden = false;
       return;
     }
-    appendNewTasks(titles.map(title => sample(nextId++, 'analysis', title, '', '待处理', 0)));
+    const flow = { ...pipelineSettings.defaults, designMode: values.get('designMode') };
+    appendNewTasks(titles.map(title => sample(nextId++, flow.analysis ? 'analysis' : 'design', title, '', '待处理', 0, { flow })));
     notify(`已导入 ${titles.length} 条示例需求`);
   });
 }
@@ -614,7 +623,8 @@ function newRequirement() {
         <p class="muted">可多选。主仓库用于设计及后续阶段。</p>
         <div class="requirement-primary" id="req-primary-row" hidden><label for="req-primary">主仓库</label><select id="req-primary" name="primary" disabled></select></div>
       </div></div>
-      <div class="requirement-row"><span>流程档位</span><p class="muted">技术分析${defaults.analysis ? '开启' : '跳过'} · ${defaults.design === 'interactive' ? '交互设计' : '直接定稿'} · 自动审计${defaults.audit ? '开启' : '关闭'}</p></div>
+      ${designChoice}
+      <div class="requirement-row"><span>流程档位</span><p class="muted">技术分析${defaults.analysis ? '开启' : '跳过'} · 自动审计${defaults.audit ? '开启' : '关闭'}</p></div>
       <details><summary>子任务和验收标准</summary><div id="req-criteria"></div><button type="button" id="req-add-criterion">添加子任务</button></details>
       <div class="requirement-row" id="req-workspace-row"><span>分析工作区</span><div class="analysis-workspace">
         <div id="req-workspace-name-row" hidden><label for="req-workspace">目录名</label><input id="req-workspace" name="workspace" maxlength="80" placeholder="例如 批量查询" aria-describedby="req-workspace-error"><p id="req-workspace-error" role="alert" hidden></p></div>
@@ -644,7 +654,7 @@ function newRequirement() {
     const summary = values.get('summary');
     const item = sample(nextId++, analysis ? 'analysis' : 'design', title, summary, '待处理', 0, {
       priority: values.get('priority'), repositories: values.getAll('repositories'), primary: values.get('primary'),
-      flow: defaults, criteria, updated: Date.now(),
+      flow: { ...defaults, designMode: values.get('designMode') }, criteria, updated: Date.now(),
       analysisRun: workspace && { workspace, state: 'queued', attempt: 0 },
     });
     appendNewTasks([item]);
@@ -1140,6 +1150,7 @@ function tick() {
         ? task.primary && task.criteria.length && !repositoryBusy(task, false) && !runs.some(run => run.taskId === task.id && run.stage === stage)
         : !task.attempted && canRun(task);
       if (!allowsAutomation(stage) || task.excluded || runners[stage].state !== 'running' || !ready || !binding
+          || (stage === 'design' && task.flow?.designMode !== 'automatic')
           || (stage === 'audit' && task.flow?.audit === false)) continue;
       startRole(task, trigger, '', binding, time);
     }

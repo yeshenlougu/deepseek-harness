@@ -45,8 +45,10 @@ const role = z.object({ auto: z.boolean().optional(), calls: z.partialRecord(tri
 const enabledMilestones = z.array(z.enum(automaticMilestones))
 const nodeId = z.string().max(workflowLimits.maxIdLength).regex(/^[\w-]+$/u)
 
-/** Flow preferences shared by the saved defaults and individual requirements. */
-export const defaultsSchema = z.object({ analysis: z.boolean(), design: z.enum(['interactive', 'automatic']), audit: z.boolean() })
+/** Profile preferences for Standard delivery v1. */
+export const defaultsSchema = z.object({ analysis: z.boolean(), audit: z.boolean() })
+// The former design preference only ordered buttons. It never authorized a background run.
+const flowSchema = defaultsSchema.extend({ designMode: z.enum(['interactive', 'automatic']).optional() })
 /** Profile limits validated against the supported scheduling policy. */
 export const concurrencySchema = z.object({
   global: z.int(), analysis: z.int(), design: z.int(), development: z.int(), rework: z.int(), audit: z.int(),
@@ -121,7 +123,7 @@ export const stateSchema: z.ZodType<StoredProfile> = z.object({
   requirements: z.array(z.object({
     id: requirementId, title: z.string(), description: z.string(), repo: repositoryId.nullable(),
     relatedRepos: z.array(repositoryId).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
-    autoExcluded: z.boolean().optional(), flow: defaultsSchema.optional(), analysis: analysis.optional(),
+    autoExcluded: z.boolean().optional(), flow: flowSchema.optional(), analysis: analysis.optional(),
     tasks: z.array(criterion), stage,
     transitions: z.array(z.object({ stage, visit: version, actor: active.or(z.literal('owner')).optional(),
       rollback: z.literal(true).optional(), reason: z.string().max(4_000).optional() })).optional(),

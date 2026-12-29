@@ -15,11 +15,7 @@
 .settings-form { display: grid; gap: 8px; padding: 12px 16px 16px; }
 .settings-row, .settings-actions { display: flex; justify-content: space-between; align-items: center; gap: 6px 12px; min-height: 34px; }
 .settings-row { overflow-wrap: anywhere; }
-.settings-design { flex-wrap: wrap; }
-.settings-options, .settings-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.settings-options { margin-inline-start: auto; }
-.settings-options label { display: inline-flex; gap: 5px; align-items: center; }
-.settings-options input { margin: 0; accent-color: var(--accent); }
+.settings-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .settings-actions { flex-wrap: wrap; }
 .settings-actions button { min-height: 34px; }
 .settings-actions > button, .settings-buttons { margin-inline-start: auto; }
@@ -42,7 +38,7 @@
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
-  .settings-form :is(button, input[type='number']), .settings-options label, .settings-form > label { min-height: 44px; }
+  .settings-form :is(button, input[type='number']), .settings-form > label { min-height: 44px; }
   .settings-stepper { grid-template-columns: 44px 48px 44px; }
   .settings-stepper input { font-size: 16px; }
 }

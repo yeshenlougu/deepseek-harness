@@ -171,7 +171,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 @Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>
 
 /** Save a requirement and its queued technical analysis in one revision.
- * @param request - Requirement and repository choices. The profile defaults determine whether to reserve an analysis workspace.
+ * @param request - Requirement, repository and design choices. The profile defaults determine whether to reserve an analysis workspace.
  * @param signal - Request cancellation before the requirement is committed.
  * @returns ID of the committed requirement.
  */
@@ -241,7 +241,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 @Remote async migrateWorkflow(request: WorkflowMigration): Promise<void>
 
 /** Save defaults for newly created requirements.
- * @param defaults - Default analysis, design and audit choices.
+ * @param defaults - Default analysis and audit choices.
  */
 @Remote async setDefaults(defaults: PipelineDefaults): Promise<void>
 
@@ -344,7 +344,7 @@ Persists workflow mutations before publishing state or dispatching agent work.
 /** Bind a role trigger to a prompt version.
  * @param stage - Stage whose role is configured.
  * @param trigger - Trigger to configure.
- * @param binding - Existing role-function version.
+ * @param binding - Latest version of the selected prompt.
  */
 @Remote async bindRole(stage: ActiveStage, trigger: Trigger, binding: Binding): Promise<void>
 

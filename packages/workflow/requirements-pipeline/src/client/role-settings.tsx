@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActiveStage, PipelineModelCatalog, PipelineModel, RoleProfile } from '../types.ts'
+import { latestBindings, PromptSelect } from './prompt-select.tsx'
 import { stages, triggers, usePipelineAction } from './view.ts'
 import type { Commands, T, View } from './view.ts'
 import css from './workflows.module.css'
@@ -69,15 +70,23 @@ export function RoleSettings({ commands, state, t, busy: unavailable }: View) {
   const [id, setId] = useState<string>('analysis')
   const [draft, setDraft] = useState<RoleProfile>()
   const [saved, setSaved] = useState(false)
-  const { action, failure, busy, clearFailure } = usePipelineAction(t)
+  const { action, failure, busy, clearFailure } = usePipelineAction(t, { documentChanged: 'roleBindingChanged' })
   const defaults: RoleProfile[] = roles.map(stage => ({ id: stage, stage, name: stage,
     calls: state.roles[stage].calls, deniedTools: [], revision: 0 }))
   const profiles = new Map([...defaults, ...state.roleProfiles ?? []].map(profile => [profile.id, profile]))
   const base = profiles.get(id) ?? defaults[0]
   if (!base) return null
   const value = draft ?? base
-  const versions = state.templates.flatMap(template => template.versions.toReversed().map(entry =>
-    ({ template: template.id, version: entry.version })))
+  const versions = latestBindings(state.templates)
+  const newCalls = (stage: ActiveStage) => {
+    const calls = structuredClone(state.roles[stage].calls)
+    for (const trigger of triggers) {
+      const binding = calls[trigger]
+      const latest = versions.find(option => option.template === binding?.template)
+      if (latest) calls[trigger] = latest
+    }
+    return calls
+  }
   const change = (fields: Partial<RoleProfile>) => {
     setSaved(false)
     clearFailure()
@@ -89,7 +98,7 @@ export function RoleSettings({ commands, state, t, busy: unavailable }: View) {
     <header className={css.top}><h3>{t('roleModels')}</h3>
       <Button variant="outline" disabled={disabled || !!draft} onClick={() => {
         setId('')
-        change({ id: '', name: '', revision: 0 })
+        change({ id: '', name: '', revision: 0, calls: newCalls(value.stage) })
       }}>{t('roleNewProfile')}</Button>
     </header>
     <p className={css.subtle}>{t('roleSelectionHint')}</p>
@@ -112,21 +121,14 @@ export function RoleSettings({ commands, state, t, busy: unavailable }: View) {
       <label className={css.field}>{t('flowRole')}
         <select value={value.stage} disabled={!creating || disabled} onChange={(event) => {
           const stage = roles.find(role => role === event.currentTarget.value)
-          if (stage) change({ stage, calls: structuredClone(state.roles[stage].calls) })
+          if (stage) change({ stage, calls: newCalls(stage) })
         }}>{roles.map(role => <option key={role} value={role}>{t(role)}</option>)}</select>
       </label>
       {triggers.map((trigger) => {
         const binding = value.calls[trigger]
         if (!binding) return null
-        return <label key={trigger} className={css.field}>{t(trigger)}
-          <select value={versions.findIndex(entry => entry.template === binding.template && entry.version === binding.version)}
-            disabled={disabled} onChange={(event) => {
-              const next = versions[Number(event.currentTarget.value)]
-              if (next) change({ calls: { ...value.calls, [trigger]: next } })
-            }}>
-            {versions.map((entry, index) => <option key={index} value={index}>{t('templateVersion', entry)}</option>)}
-          </select>
-        </label>
+        return <PromptSelect key={trigger} label={t(trigger)} value={binding} options={versions} disabled={disabled} t={t}
+          change={(next) => { change({ calls: { ...value.calls, [trigger]: next } }) }} />
       })}
     </div>
     <ModelPicker commands={commands} t={t} value={value.model} change={(model) => { change({ model }) }} />

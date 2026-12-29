@@ -43,9 +43,14 @@
         const choices = document.createElement('select');
         choices.setAttribute('aria-label', `${name} · ${triggerNames[trigger]}`);
         for (const [id, versions] of templates) {
-          versions.forEach((_, index) => choices.add(new Option(`${id} v${index + 1}`, `${id}/${index + 1}`)));
+          choices.add(new Option(`${id} · v${versions.length}`, `${id}/${versions.length}`));
         }
-        choices.value = `${binding.id}/${binding.version}`;
+        if (binding.version !== templates.get(binding.id).length) {
+          const pinned = new Option(`${binding.id} · 已固定旧版`, '');
+          pinned.hidden = pinned.disabled = true;
+          choices.add(pinned);
+          choices.value = '';
+        } else choices.value = `${binding.id}/${binding.version}`;
         const save = document.createElement('button');
         save.type = 'button';
         save.textContent = '保存绑定';

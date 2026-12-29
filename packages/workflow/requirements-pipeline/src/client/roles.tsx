@@ -7,7 +7,8 @@ import { RoleSettings } from './role-settings.tsx'
 import { configurableStage } from '../workflow-policy.ts'
 import type { Key } from './locale.ts'
 import { field, stages, submit, triggers, usePipelineAction } from './view.ts'
-import type { T, View } from './view.ts'
+import { latestBindings, PromptSelect, templateName } from './prompt-select.tsx'
+import type { View } from './view.ts'
 import css from './roles.module.css'
 
 const nodeStages = stages.filter((stage): stage is ActiveStage => stage !== 'done')
@@ -15,29 +16,14 @@ const nodeNames = {
   analysis: 'roleAnalysisName', design: 'roleDesignName', development: 'roleDevelopmentName',
   rework: 'roleReworkName', audit: 'roleAuditName', acceptance: 'roleAcceptanceName',
 } as const satisfies Record<ActiveStage, Key>
-const starterNames = new Map<string, Key>([
-  ['technical-analysis', 'roleAnalysisName'], ['design-chat', 'roleDesignChatName'], ['design-finalize', 'roleDesignFinalizeName'],
-  ['development', 'roleDevelopmentName'], ['rework', 'roleReworkName'], ['audit', 'roleAuditName'],
-  ['acceptance-chat', 'roleAcceptanceChatName'], ['acceptance-finalize', 'roleAcceptanceFinalizeName'],
-])
-
 type Draft = { version: number; prompt: string }
 type RoleDialog = { kind: 'new' } | { kind: 'bindings'; stage: ActiveStage }
-
-function templateName(t: T, id: string): string {
-  const key = starterNames.get(id)
-  return key ? t(key) : id
-}
 
 function stageBindings(state: PipelineState, stage: ActiveStage): { trigger: Trigger; binding: Binding }[] {
   return triggers.flatMap((trigger) => {
     const binding = state.roles[stage].calls[trigger]
     return binding ? [{ trigger, binding }] : []
   })
-}
-
-function bindingValue(binding: Binding): string {
-  return `${binding.template}:${binding.version}`
 }
 
 function BindingForm({ stage, trigger, binding, state, t, commands, busy, pending, action }:
@@ -47,30 +33,22 @@ function BindingForm({ stage, trigger, binding, state, t, commands, busy, pendin
     binding: Binding
     pending: boolean
   }) {
-  const [choice, setChoice] = useState<string>()
-  const picked = choice ?? bindingValue(binding)
-  const selected = state.templates.flatMap(template =>
-    template.versions.map(version => ({ template: template.id, version: version.version })),
-  )
-  const target = selected.find(option => bindingValue(option) === picked)
+  const [choice, setChoice] = useState<Binding>()
+  const options = latestBindings(state.templates)
+  const changed = choice && (choice.template !== binding.template || choice.version !== binding.version)
+  const target = changed && options.find(option => option.template === choice.template && option.version === choice.version)
   return <form className={css.bindingRow} onSubmit={(event) => {
     event.preventDefault()
-    if (!busy && !pending && target && picked !== bindingValue(binding)) action(() => commands.bindRole(stage, trigger, target))
+    if (!busy && !pending && target) action(() => commands.bindRole(stage, trigger, target))
   }}>
-    <label className={css.field}>
-      {t(trigger)}
-      <select className={css.control} value={picked} disabled={busy || pending}
-        onChange={(event) => { setChoice(event.currentTarget.value) }}>
-        {selected.map(option => <option key={bindingValue(option)} value={bindingValue(option)}>{t('templateVersion', option)}</option>)}
-      </select>
-    </label>
-    <Button variant="outline" type="submit" disabled={busy || pending || !target || picked === bindingValue(binding)}>{t('bind')}</Button>
+    <PromptSelect label={t(trigger)} value={choice ?? binding} options={options} change={setChoice} disabled={busy || pending} t={t} />
+    <Button variant="primary" type="submit" disabled={busy || pending || !target}>{t('bind')}</Button>
   </form>
 }
 
 function BindingDialog({ stage, close, ...view }: View & { stage: ActiveStage; close: () => void }) {
   const { state, t } = view
-  const { action, busy, failure } = usePipelineAction(t)
+  const { action, busy, failure } = usePipelineAction(t, { documentChanged: 'roleBindingChanged' })
   const [saved, setSaved] = useState(false)
   const save: View['action'] = (call) => {
     setSaved(false)
@@ -80,7 +58,8 @@ function BindingDialog({ stage, close, ...view }: View & { stage: ActiveStage; c
   return <Modal open onClose={() => { if (!busy) close() }} title={t('roleBindingTitle', { stage: t(nodeNames[stage]) })}
     closeLabel={t('close')} className={css.dialog ?? ''} contentClassName={css.dialogContent ?? ''}>
     <div className={css.dialogBody} aria-busy={busy}>
-      {bindings.length ? bindings.map(({ trigger, binding }) => <BindingForm {...view} key={trigger}
+      <p className={css.meta}>{t('roleBindingHelp')}</p>
+      {bindings.length ? bindings.map(({ trigger, binding }) => <BindingForm {...view} key={`${trigger}:${binding.template}:${binding.version}`}
         stage={stage} trigger={trigger} binding={binding} pending={busy} action={save} />) : <p>{t('roleNoBindings')}</p>}
       {failure && <p className={css.error} role="alert">{failure}</p>}
       {saved && <p className={css.meta} role="status">{t('roleSavedBinding')}</p>}
@@ -278,7 +257,7 @@ export function Roles({ active = true, ...view }: View & { active?: boolean }) {
               disabled={busy} onClick={() => { setSelection(template.id); editorHeading.current?.focus() }}>
               <span className={css.identity}>
                 <span>{templateName(t, template.id)}</span>
-                {starterNames.has(template.id) && <code>{template.id}</code>}
+                {templateName(t, template.id) !== template.id && <code>{template.id}</code>}
               </span>
               <span className={css.chips}>
                 {version && <Tag tone="neutral">{t('roleVersion', { version: version.version })}</Tag>}

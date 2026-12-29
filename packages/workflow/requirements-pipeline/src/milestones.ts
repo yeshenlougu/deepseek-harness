@@ -12,7 +12,7 @@ export const automaticMilestones = [...primaryMilestones, 'rework'] as const
 export const defaultAutomaticMilestones = ['analysis', 'development', 'audit', 'rework'] as const
 
 /** New requirement settings when the profile has no saved override. */
-export const defaultPipelineDefaults: Readonly<PipelineDefaults> = { analysis: true, design: 'interactive', audit: true }
+export const defaultPipelineDefaults: Readonly<PipelineDefaults> = { analysis: true, audit: true }
 
 /** Scheduling limits when the profile has no saved override. */
 export const defaultPipelineConcurrency: Readonly<PipelineConcurrency> = {

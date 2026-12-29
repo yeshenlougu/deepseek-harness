@@ -104,8 +104,10 @@ export interface Template { id: string; versions: { version: number; prompt: str
 export interface Criterion { title: string; criteria: string }
 /** Relative dispatch priority. Higher levels preempt waiting work, not active runs. */
 export type Priority = 'low' | 'normal' | 'high' | 'urgent'
-/** Workflow choices copied to a new requirement. */
-export interface PipelineDefaults { analysis: boolean; design: 'interactive' | 'automatic'; audit: boolean }
+/** Standard delivery preferences copied to a new requirement. */
+export interface PipelineDefaults { analysis: boolean; audit: boolean }
+/** Start a design discussion manually or queue the design finalizer. */
+export type DesignMode = 'interactive' | 'automatic'
 /** Maximum active invocations, including workspace preparation. Identical checkouts always serialize. */
 export interface PipelineConcurrency {
   global: number
@@ -150,6 +152,8 @@ export interface CreateWithAnalysisRequest {
   tasks: Criterion[]
   priority: Priority
   directoryName?: string
+  /** Applies to design discussion nodes. Omission selects interactive design. */
+  designMode?: DesignMode | undefined
   /** Imports default to registration. Manual creation defaults to queueing according to board policy. */
   registerOnly?: boolean | undefined
   /** Pin an enabled published workflow. Omission selects the profile default. */
@@ -195,8 +199,8 @@ export interface Requirement {
   waiting?: WaitingReason | undefined
   /** A rolled-back node awaits an explicit invocation. */
   manualResume?: true
-  /** Flow choices for requirements created through the analysis-aware form. */
-  flow?: PipelineDefaults
+  /** Older requirements without a design mode retain the published node's start policy. */
+  flow?: PipelineDefaults & { designMode?: DesignMode | undefined }
   /** Reserved workspace and status of the automatic first analysis. */
   analysis?: InitialAnalysis
   tasks: Criterion[]

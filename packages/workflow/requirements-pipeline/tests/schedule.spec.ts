@@ -258,6 +258,70 @@ it('keeps the pinned opt-out after publishing and selecting an automatic version
   expect((await reopened.service.snapshot()).runs).toMatchObject([{ item: item.id, status: 'success' }])
 })
 
+it('queues only AI design for the same workflow and keeps approval independent', async () => {
+  const state = initialState()
+  state.defaults = { analysis: false, audit: true }
+  const repo = randomUUID() as RepositoryId
+  state.repositories.push({ id: repo, path: process.cwd() })
+  const { service } = await mount(await poolWithState(state))
+  const request = {
+    description: '', repo, relatedRepos: [], priority: 'normal' as const, tasks: [{ title: 'Plan', criteria: 'Document the design' }],
+  }
+  const signal = new AbortController().signal
+  const chat = await service.createWithAnalysis({ ...request, title: 'Chat first' }, signal)
+  const ai = await service.createWithAnalysis({ ...request, title: 'Generate design', designMode: 'automatic' }, signal)
+  expect((await service.board()).requirements).toMatchObject([
+    { id: chat, stage: 'design', flow: { designMode: 'interactive' }, waiting: 'manual' },
+    { id: ai, stage: 'design', flow: { designMode: 'automatic' }, waiting: 'board' },
+  ])
+  await service.pauseAutomation(true)
+  await service.setStageAutomatic('design', true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(executeRole).not.toHaveBeenCalled()
+  await service.pauseAutomation(false)
+  await vi.advanceTimersByTimeAsync(0)
+  const result = await service.snapshot()
+  expect(result.runs).toMatchObject([
+    { item: ai, stage: 'design', trigger: 'finalize', template: 'design-finalize', approval: 'pending' },
+  ])
+  expect(result.requirements.map(item => item.stage)).toEqual(['design', 'design'])
+  const restored = stateSchema.parse(result)
+  expect(restored.requirements[1]?.flow?.designMode).toBe('automatic')
+  nodeFor(restored, restored.requirements[0]!)!.automatic = true
+  expect(nextAutomatic(restored)).toBeUndefined()
+  expect(reserve(restored, restored.requirements[0]!, 'chat', '', null).run.template).toBe('design-chat')
+})
+
+it('keeps existing design visits on their published start policy when loading an old preference', () => {
+  const state = initialState()
+  state.stageAutomation = ['design']
+  const item = addRequirement(state, { stage: 'design' })
+  const defaults = { analysis: true, audit: true, design: 'automatic' }
+  const restored = stateSchema.parse({ ...state, defaults, requirements: [{ ...item, flow: defaults }] })
+  expect(restored.defaults).toEqual({ analysis: true, audit: true })
+  expect(nextAutomatic(restored)).toBeUndefined()
+  nodeFor(restored, restored.requirements[0]!)!.automatic = true
+  expect(nextAutomatic(restored)?.id).toBe(item.id)
+})
+
+it('accepts only current prompt selections and preserves unchanged older pins on role edits', async () => {
+  const { service } = await mount()
+  const previous = { template: 'technical-analysis', version: 1 }
+  await service.saveTemplate(previous.template, 'Revised analysis')
+  const profile = { id: 'analysis', name: 'Analyst', stage: 'analysis' as const, revision: 0, calls: { run: previous }, deniedTools: [] }
+  await service.saveRole(profile)
+  const stale = { details: { reason: 'documentChanged' } }
+  await expect(service.saveRole({ ...profile, id: 'custom' })).rejects.toMatchObject(stale)
+  await expect(service.bindRole('analysis', 'run', previous)).rejects.toMatchObject(stale)
+  expect((await service.snapshot()).roles.analysis.calls.run).toEqual(previous)
+  const current = { ...previous, version: 2 }
+  await service.bindRole('analysis', 'run', current)
+  const snapshot = await service.snapshot()
+  expect(snapshot.roles.analysis.calls.run).toEqual(current)
+  expect(snapshot.roleProfiles?.[0]?.calls.run).toEqual(current)
+  await expect(service.saveRole({ ...profile, revision: 2 })).rejects.toMatchObject(stale)
+})
+
 it('starts design and acceptance after opt-in and holds both reports for manual review', async () => {
   const state = initialState()
   const design = addRequirement(state, { stage: 'design' })
@@ -422,10 +486,10 @@ it('holds first analysis for the board, profile pause, registration and per-item
 
 it('previews duplicate rows, commits valid registrations once and rechecks the board revision', async () => {
   const state = initialState()
-  state.defaults = { analysis: false, design: 'interactive', audit: true }
+  state.defaults = { analysis: false, audit: true }
   const { service } = await mount(await poolWithState(state))
   const requests = ['First', ' FIRST ', ' ', 'Last'].map(title => ({
-    title, repo: null, relatedRepos: [], tasks: [], description: '', priority: 'normal' as const,
+    title, designMode: 'automatic' as const, repo: null, relatedRepos: [], tasks: [], description: '', priority: 'normal' as const,
   }))
   const preview = await service.previewCreation(requests)
   expect(preview.rows.map(row => row.status)).toEqual(['ready', 'duplicate', 'invalid', 'ready'])
@@ -433,7 +497,8 @@ it('previews duplicate rows, commits valid registrations once and rechecks the b
   const rows = await service.importRequirements(requests, preview.revision)
   expect(rows.map(row => row.status)).toEqual(['created', 'duplicate', 'invalid', 'created'])
   expect((await service.board()).requirements).toMatchObject([
-    { stage: 'design', registered: true, waiting: 'manual' }, { stage: 'design', registered: true, waiting: 'manual' },
+    { stage: 'design', registered: true, waiting: 'manual', flow: { designMode: 'automatic' } },
+    { stage: 'design', registered: true, waiting: 'manual', flow: { designMode: 'automatic' } },
   ])
   await expect(service.importRequirements(requests, preview.revision)).rejects.toMatchObject({ details: { reason: 'documentChanged' } })
   await service.pauseAutomation(true)

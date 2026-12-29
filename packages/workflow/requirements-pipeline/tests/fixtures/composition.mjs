@@ -211,7 +211,7 @@ try {
     const initial = (await iterator.next()).value
     assert.equal(initial.revision, beforeCreate.revision + 1)
     assert.deepEqual(initial.requirements, [{
-      id, title: 'Prepared requirement', description: 'Keep the checkout intact.', repo, flow: beforeCreate.defaults, waiting: 'board',
+      id, title: 'Prepared requirement', description: 'Keep the checkout intact.', repo, flow: { ...beforeCreate.defaults, designMode: 'interactive' }, waiting: 'board',
       workflow: { template: 'standard', version: 2, groups: [], reworks: [], lastVisit: 1,
         nodes: [{ nodeId: 'analysis', visit: 1, status: 'active', parents: [], path: [] }] },
       tasks: [{ title: 'Verify checkout', criteria: 'Local changes remain untouched.' }],
@@ -469,10 +469,14 @@ try {
     await setAutomatic('analysis', false)
     const parallel = await rpc('createWithAnalysis', { request: {
       title: 'Parallel checkout exercise', description: '', repo, relatedRepos: [related], tasks: [criterion], priority: 'normal',
-      workflow: { template: 'multi-repo', version: 1 },
+      workflow: { template: 'multi-repo', version: 1 }, designMode: 'automatic',
     } })
-    await invoke(parallel, 'finalize')
+    await setAutomatic('design', true)
     const designReport = (await waitForRun('design', 1, parallel)).record
+    assert.equal(designReport.trigger, 'finalize')
+    assert.equal(designReport.template, 'design-finalize')
+    assert.equal(designReport.approval, 'pending')
+    await setAutomatic('design', false)
     await rpc('setConcurrency', { concurrency: { ...factory.concurrency, development: 2 } })
     await setAutomatic('development', true)
     await review(designReport, 'approve')
@@ -562,7 +566,7 @@ try {
     await review(finalized.record, 'approve')
 
     await setAutomatic('analysis', false)
-    const defaults = { analysis: false, design: 'automatic', audit: false }
+    const defaults = { analysis: false, audit: false }
     const concurrency = { global: 8, analysis: 2, design: 2, development: 1, rework: 1, audit: 2 }
     await assert.rejects(rpc('setConcurrency', { concurrency: { ...concurrency, global: 7 } }), invalid)
     await rpc('setConcurrency', { concurrency })

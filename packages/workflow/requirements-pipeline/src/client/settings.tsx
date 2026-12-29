@@ -13,7 +13,6 @@ import css from './settings.module.css'
 const roleFields = ['analysis', 'design', 'development', 'rework', 'audit'] as const
 const quotaFields = ['global', ...roleFields] as const
 const adjustableRoles = ['analysis', 'design', 'audit'] as const
-const designModes = ['interactive', 'automatic'] as const
 const quotaLabels = {
   global: 'settingsGlobalLimit', analysis: 'settingsAnalystLimit', design: 'settingsDesignerLimit',
   development: 'settingsDeveloperLimit', rework: 'settingsReworkLimit', audit: 'settingsAuditorLimit',
@@ -37,7 +36,7 @@ function DefaultsCard({ state, t, commands, readOnly }: FormProps) {
   const committed = state.defaults ?? defaultPipelineDefaults
   const [draft, setDraft] = useState<Partial<PipelineDefaults>>({})
   const value = { ...committed, ...draft }
-  const dirty = value.analysis !== committed.analysis || value.audit !== committed.audit || value.design !== committed.design
+  const dirty = value.analysis !== committed.analysis || value.audit !== committed.audit
   const [saved, setSaved] = useState(false)
   const disabled = busy || readOnly
   const update = (patch: Partial<PipelineDefaults>) => {
@@ -57,16 +56,6 @@ function DefaultsCard({ state, t, commands, readOnly }: FormProps) {
         <span>{t('settingsDefaultAnalysis')}</span>
         <Switch label={t('settingsDefaultAnalysis')} checked={value.analysis} disabled={disabled}
           onChange={(analysis) => { update({ analysis }) }} />
-      </div>
-      <div className={css.designField} role="radiogroup" aria-labelledby={`${id}-design`}>
-        <span id={`${id}-design`}>{t('settingsDefaultDesign')}</span>
-        <div className={css.options}>
-          {designModes.map(mode => <label key={mode}>
-            <input name={`${id}-mode`} type="radio" value={mode} checked={value.design === mode} disabled={disabled}
-              onChange={() => { update({ design: mode }) }} />
-            {t(mode === 'interactive' ? 'settingsInteractiveDesign' : 'settingsAutomaticDesign')}
-          </label>)}
-        </div>
       </div>
       <div className={css.field}>
         <span>{t('settingsDefaultAudit')}</span>
