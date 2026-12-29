@@ -14,7 +14,7 @@ import { canEditRepositories, defaultPipelineDefaults, rollbackDestination } fro
 import type {
   AnalysisWorkspacePreview, AutomaticMilestone, CreateWithAnalysisRequest, CreationPreview, CreationRow,
   Criterion, DesignMode, InitialAnalysis, PipelineState,
-  Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger, WorkflowReference,
+  Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger,
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
 import { automaticEnabled, configurableStage, executionRole, offersDesign, standardDelivery } from '../workflow-policy.ts'
@@ -23,7 +23,7 @@ import { Activity, FullHistory } from './activity.tsx'
 import { ChangeRequestLink } from './delivery.tsx'
 import { DocumentEditor } from './document-editor.tsx'
 import { nodeFor } from '../graph.ts'
-import { WorkflowPicker } from './workflows.tsx'
+import { useWorkflowSelection, WorkflowPicker } from './workflows.tsx'
 import { WorkflowProgress } from './workflow-progress.tsx'
 import { ReviewDialog } from './review-dialog.tsx'
 import { RollbackDialog } from './rollback-dialog.tsx'
@@ -301,12 +301,11 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
   const [tasks, setTasks] = useState<number[]>([])
   const [registered, setRegistered] = useState(false)
   const [priority, setPriority] = useState<Priority>('normal')
-  const [workflow, setWorkflow] = useState<WorkflowReference>()
-  const selected = workflow ?? state.defaultWorkflow
+  const [workflow, setWorkflow] = useWorkflowSelection(state)
   const [designMode, setDesignMode] = useState<DesignMode>('interactive')
-  const design = offersDesign(state, selected)
-  const requiresRelated = selected?.template === 'multi-repo' && selected.version === 1 && !selection.related.length
-  const standard = standardDelivery(selected)
+  const design = offersDesign(state, workflow)
+  const requiresRelated = workflow?.template === 'multi-repo' && workflow.version === 1 && !selection.related.length
+  const standard = standardDelivery(workflow)
   const flow = { ...defaults ?? defaultPipelineDefaults, analysis: standard && (defaults ?? defaultPipelineDefaults).analysis }
   const [directoryName, setDirectoryName] = useState('')
   const workspace = useAnalysisWorkspace(commands, selection, flow.analysis && !readOnly, directoryName)
@@ -336,20 +335,20 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
   return <Modal open onClose={close} title={t('create')} closeLabel={t('close')} className={boardCss.detailDialog ?? ''}
     contentClassName={css.createContent ?? ''} footer={<>
       <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
-      <Button variant="primary" type="submit" form={formId} disabled={busy || markdownBusy || readOnly || requiresRelated || !workspace.ready}>{t(busy ? 'creating' : 'createSubmit')}</Button>
+      <Button variant="primary" type="submit" form={formId} disabled={busy || markdownBusy || readOnly || !workflow || requiresRelated || !workspace.ready}>{t(busy ? 'creating' : 'createSubmit')}</Button>
     </>}>
     <form className={css.createForm} id={formId} onSubmit={(event) => { submit(event, (data) => {
-      if (readOnly || markdownBusy || requiresRelated || !workspace.ready) return
+      if (readOnly || markdownBusy || !workflow || requiresRelated || !workspace.ready) return
       const criteria: Criterion[] = tasks.map(id => ({ title: field(data, `title-${id}`), criteria: field(data, `criteria-${id}`) }))
       action(() => commands.createWithAnalysis({
         title: field(data, 'title'), description: field(data, 'description'), repo: selection.primary,
         relatedRepos: selection.related, tasks: criteria, priority,
-        ...(design ? { designMode } : {}), ...(selected ? { workflow: selected } : {}), ...(registered ? { registerOnly: true } : {}),
+        workflow, ...(design ? { designMode } : {}), ...(registered ? { registerOnly: true } : {}),
         ...(flow.analysis && workspace.needsName && directoryName !== '' ? { directoryName } : {}),
       }), onCreated)
     }) }}>
       <fieldset className={css.formFields} disabled={busy || readOnly}>
-        <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} />
+        <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} disabled={busy || readOnly} />
         {design && <DesignChoice mode={designMode} change={setDesignMode} state={state} t={t} disabled={busy || readOnly} />}
         <Checkbox className={css.formChoice} label={t('boardRegisterOnly')} checked={registered} onChange={setRegistered} />
         <label className={boardCss.formRow}>{t('title')}<Input name="title" maxLength={200} required /></label>
@@ -994,7 +993,7 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
 }) {
   const formId = useId()
   const [invalid, setInvalid] = useState(false)
-  const [workflow, setWorkflow] = useState(state.defaultWorkflow)
+  const [workflow, setWorkflow] = useWorkflowSelection(state)
   const [designMode, setDesignMode] = useState<DesignMode>('interactive')
   const design = offersDesign(state, workflow)
   const [selection, setSelection] = useState<RepositorySelection>({ primary: null, related: [] })
@@ -1016,13 +1015,13 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
         clearFailure()
       }}>{t('boardEditImport')}</Button>}
       {!created && <Button variant="primary" type="submit" form={formId}
-        disabled={busy || readOnly || requiresRelated || (!!preview && !rows.some(row => row.status === 'ready'))}>
+        disabled={busy || readOnly || !workflow || requiresRelated || (!!preview && !rows.some(row => row.status === 'ready'))}>
         {t(preview ? 'boardImportSubmit' : 'boardImportPreview')}
       </Button>}
     </>}>
     <form id={formId} className={css.createForm} onSubmit={(event) => {
       event.preventDefault()
-      if (readOnly || created) return
+      if (readOnly || created || !workflow) return
       if (preview) {
         action(() => commands.importRequirements(preview.requests, preview.result.revision), setCreated)
         return
@@ -1033,12 +1032,12 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
       if (!valid) return
       const requests: CreateWithAnalysisRequest[] = values.map(title => ({
         title, description: '', repo: selection.primary, relatedRepos: selection.related, tasks: [], priority: 'normal',
-        registerOnly: !start, ...(design ? { designMode } : {}), ...(workflow ? { workflow } : {}),
+        registerOnly: !start, workflow, ...(design ? { designMode } : {}),
       }))
       action(() => commands.previewCreation(requests), (result) => { setPreview({ requests, result }) })
     }}>
       {!preview && <fieldset className={css.formFields} disabled={busy || readOnly}>
-        <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} />
+        <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} disabled={busy || readOnly} />
         {design && <DesignChoice mode={designMode} change={setDesignMode} state={state} t={t} disabled={busy || readOnly} />}
         <label>{t('boardImportTitles')}<textarea name="titles" value={titles} onChange={(event) => { setTitles(event.currentTarget.value) }}
           maxLength={importLimit * 201} required rows={6} /></label>
@@ -1046,6 +1045,7 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
         {requiresRelated && <p className={css.notice}>{t('relatedRequired')}</p>}
         <Checkbox className={css.formChoice} label={t('boardImportSchedule')} checked={start} onChange={setStart} />
       </fieldset>}
+      {preview && !created && !workflow && <p className={css.notice} role="alert">{t('flowChooseAgain')}</p>}
       <p className={css.meta}>{t('boardImportHelp')}</p>
       {preview && <ol>{rows.map(row => <li key={row.index}>
         <strong>{row.title}</strong> · {t(statuses[row.status])}{row.stage && ` · ${t(row.stage)}`}

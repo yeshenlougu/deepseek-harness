@@ -1,0 +1,20 @@
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  font: var(--dsw-font-xs-13);
+}
+.field .choice {
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+  font: var(--dsw-font-s-14);
+}
+.choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice > svg { flex: none; width: 16px; height: 16px; color: var(--dsw-alias-label-secondary); }
+
+@media (pointer: coarse) {
+  .field .choice { min-height: 44px; }
+}

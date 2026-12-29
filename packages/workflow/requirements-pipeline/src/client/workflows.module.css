@@ -12,6 +12,9 @@
 .top, .bar, .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .top { justify-content: space-between; gap: 12px; }
 .bar { align-items: end; }
+.picker { display: flex; flex-wrap: wrap; gap: 8px 12px; min-inline-size: 0; }
+.picker > div { flex: 1 1 132px; }
+.picker > div:first-child { flex: 3 1 210px; }
 .bar .field { flex: 1 1 180px; }
 .bar button { min-block-size: 34px; }
 .panel, .inspector, .simulation {

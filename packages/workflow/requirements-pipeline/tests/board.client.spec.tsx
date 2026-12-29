@@ -133,6 +133,90 @@ it('uses profile settings for new requirements and cancels previews when analysi
   })
 })
 
+it('lists each published workflow once and keeps its selected version when creating a requirement', async () => {
+  const state = initialState()
+  const [standard, quick, parallel, research] = state.workflows!
+  standard!.versions.push({ ...standard!.versions[0]!, version: 2 })
+  quick!.name = 'Patch with review'
+  quick!.versions.push({ ...quick!.versions[0]!, version: 2 })
+  parallel!.disabled = true
+  research!.draft = research!.versions[0]!.definition
+  research!.versions = []
+  const createWithAnalysis = vi.fn<Commands['createWithAnalysis']>().mockResolvedValue({ ok: true, value: itemId })
+  const view = render(<Board state={state} t={t} commands={fixture({ createWithAnalysis })} readOnly={false} />)
+  const dialog = openCreation(view)
+  const picker = dialog.getByRole('button', { name: en.flowChoose + ' ' + en.flowStandard })
+  const version = dialog.getByRole('button', { name: new RegExp(en.flowVersion, 'u') })
+  expect(version.textContent).toContain('v1')
+  fireEvent.click(picker)
+  expect(view.getAllByRole('menuitem').map(entry => entry.textContent)).toEqual([en.flowStandard, quick!.name])
+  fireEvent.click(view.getByRole('menuitem', { name: quick!.name }))
+  expect(version.textContent).toBe('v2')
+  expect(dialog.queryByText(en.boardDesignMode)).toBeNull()
+  fireEvent.click(picker)
+  fireEvent.click(view.getByRole('menuitem', { name: en.flowStandard }))
+  expect(version.textContent).toContain('v1')
+  fireEvent.click(version)
+  fireEvent.click(view.getByRole('menuitem', { name: 'v2' }))
+  expect(version.textContent).toBe('v2')
+  fireEvent.click(picker)
+  fireEvent.click(view.getByRole('menuitem', { name: en.flowStandard }))
+  expect(version.textContent).toBe('v2')
+  fireEvent.change(dialog.getByLabelText(en.title), { target: { value: 'Select workflow' } })
+  fireEvent.click(dialog.getByRole('button', { name: en.createSubmit }))
+  await view.findByRole('dialog', { name: en.details })
+  expect(createWithAnalysis.mock.calls[0]![0].workflow).toEqual({ template: standard!.id, version: 2 })
+})
+
+it('requires a new selection when the chosen workflow is disabled while editing', () => {
+  const state = initialState()
+  state.defaults!.analysis = false
+  const commands = fixture()
+  const board = () => <Board state={{ ...state }} t={t} commands={commands} readOnly={false} />
+  const view = render(board())
+  const dialog = openCreation(view)
+  const picker = dialog.getByRole('button', { name: en.flowChoose + ' ' + en.flowStandard })
+  expect(dialog.queryByText(en.flowVersion)).toBeNull()
+  fireEvent.click(picker)
+  fireEvent.click(view.getByRole('menuitem', { name: en.flowQuick }))
+  state.workflows!.find(entry => entry.id === 'quick-fix')!.disabled = true
+  view.rerender(board())
+  expect(dialog.getByRole('alert').textContent).toBe(en.flowChooseAgain)
+  const submit = dialog.getByRole<HTMLButtonElement>('button', { name: en.createSubmit })
+  expect(submit.disabled).toBe(true)
+  fireEvent.click(picker)
+  fireEvent.click(view.getByRole('menuitem', { name: en.flowStandard }))
+  expect(dialog.queryByRole('alert')).toBeNull()
+  expect(submit.disabled).toBe(false)
+})
+
+it('clears the mapped node when switching the migration target version', async () => {
+  const state = initialState()
+  const standard = state.workflows![0]!
+  standard.versions.push({ ...standard.versions[0]!, version: 2 })
+  state.requirements = [{ id: itemId, title: 'Review transfer', description: '', repo: null, tasks: [],
+    stage: 'design', workflow: visit('design'), visit: 1, block: '', feedback: '', automaticMilestones: [] }]
+  const migrateWorkflow = vi.fn<Commands['migrateWorkflow']>().mockResolvedValue({ ok: true, value: undefined })
+  const view = render(<Board state={state} t={t} commands={fixture({ migrateWorkflow })} readOnly={false} />)
+  fireEvent.click(view.getByRole('button', { name: 'Review transfer' }))
+  const progress = within(view.getByRole('region', { name: en.flowCurrent }))
+  fireEvent.click(progress.getByText(en.flowSwitch))
+  const node = progress.getByRole<HTMLSelectElement>('combobox', { name: en.flowMapped })
+  const apply = progress.getByRole<HTMLButtonElement>('button', { name: en.flowConfirm })
+  fireEvent.change(node, { target: { value: 'design' } })
+  fireEvent.change(progress.getByLabelText(en.reason), { target: { value: 'Updated design approval' } })
+  expect(apply.disabled).toBe(false)
+  fireEvent.click(progress.getByRole('button', { name: new RegExp(en.flowVersion, 'u') }))
+  fireEvent.click(view.getByRole('menuitem', { name: 'v2' }))
+  expect(node.value).toBe('')
+  expect(apply.disabled).toBe(true)
+  fireEvent.change(node, { target: { value: 'design' } })
+  await act(async () => { fireEvent.click(apply) })
+  expect(migrateWorkflow).toHaveBeenCalledWith({
+    id: itemId, visit: 1, nodeId: 'design', reason: 'Updated design approval', target: { template: standard.id, version: 2 },
+  })
+})
+
 it('offers design only for applicable versions and commits the previewed import mode', async () => {
   const state = initialState()
   const previewCreation = vi.fn<Commands['previewCreation']>().mockResolvedValue({ ok: true, value: {
@@ -142,10 +226,10 @@ it('offers design only for applicable versions and commits the previewed import 
   const view = render(<Board state={state} t={t} commands={fixture({ previewCreation, importRequirements })} readOnly={false} />)
   fireEvent.click(view.getByRole('button', { name: en.boardImport }))
   const dialog = within(view.getByRole('dialog', { name: en.boardImport }))
-  const picker = dialog.getByRole<HTMLSelectElement>('combobox', { name: en.flowChoose })
+  const picker = dialog.getByRole('button', { name: en.flowChoose + ' ' + en.flowStandard })
   const choose = (name: string) => {
-    const option = Array.from(picker.options).find(entry => entry.text.includes(name))!
-    fireEvent.change(picker, { target: { value: option.value } })
+    fireEvent.click(picker)
+    fireEvent.click(view.getByRole('menuitem', { name }))
   }
   for (const name of [en.flowQuick, en.flowResearch]) {
     choose(name)
@@ -159,7 +243,7 @@ it('offers design only for applicable versions and commits the previewed import 
   fireEvent.click(dialog.getByRole('button', { name: en.boardImportPreview }))
   fireEvent.click(await dialog.findByRole('button', { name: en.boardImportSubmit }))
   const requests = previewCreation.mock.calls[0]![0]
-  expect(requests).toMatchObject([{ title: 'Import', designMode: 'automatic', registerOnly: true }])
+  expect(requests).toMatchObject([{ title: 'Import', workflow: state.defaultWorkflow, designMode: 'automatic', registerOnly: true }])
   expect(importRequirements).toHaveBeenCalledWith(requests, 7)
 })
 

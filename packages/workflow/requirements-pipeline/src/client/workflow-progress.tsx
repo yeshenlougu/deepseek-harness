@@ -4,10 +4,10 @@ import { useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { publishedWorkflow, workNode } from '../graph.ts'
 import { holdsCheckout, openDiscussion } from '../discussions.ts'
-import type { PipelineState, Requirement, Run, WorkflowReference } from '../types.ts'
+import type { PipelineState, Requirement, Run } from '../types.ts'
 import { Delivery } from './delivery.tsx'
 import { ReviewDialog } from './review-dialog.tsx'
-import { WorkflowPicker, workflowTitle } from './workflows.tsx'
+import { useWorkflowSelection, WorkflowPicker, workflowTitle } from './workflows.tsx'
 import { openDesignSession, usePipelineAction } from './view.ts'
 import type { Commands, T } from './view.ts'
 import css from './workflows.module.css'
@@ -23,7 +23,7 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
   t: T
   readOnly: boolean
 }) {
-  const [selected, setSelected] = useState<WorkflowReference>()
+  const [target, setTarget] = useWorkflowSelection(state)
   const [nodeId, setNodeId] = useState('')
   const [reason, setReason] = useState('')
   const [review, setReview] = useState<Run>()
@@ -33,7 +33,6 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
   const template = state.workflows?.find(value => value.id === cursor?.template)
   if (!cursor || !template) return null
   const graph = publishedWorkflow(state, cursor)?.definition
-  const target = selected ?? state.defaultWorkflow
   const candidates = target && publishedWorkflow(state, target)?.definition.nodes
     .filter(node => workNode(node) && node.stage === item.stage)
   const runs = state.runs.filter(run => run.item === item.id)
@@ -94,7 +93,7 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
       && <details>
         <summary>{t('flowSwitch')}</summary>
         <div className={css.summary}>
-          <WorkflowPicker state={state} selected={target} t={t} change={(reference) => { setSelected(reference); setNodeId('') }} />
+          <WorkflowPicker state={state} selected={target} t={t} disabled={disabled} change={(reference) => { setTarget(reference); setNodeId('') }} />
           <label className={css.field}>{t('flowMapped')}
             <select value={nodeId} onChange={(event) => { setNodeId(event.currentTarget.value) }}>
               <option value="">{t('select')}</option>

@@ -2,6 +2,7 @@
 /** Published workflow selection and node editor for the owner's profile. */
 import { useState } from 'react'
 import { Button, Checkbox } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { SelectField } from './select-field.tsx'
 import { ModelPicker } from './role-settings.tsx'
 import { simulateWorkflow, starterWorkflows, workNode } from '../graph.ts'
 import { approvalPolicy } from '../results.ts'
@@ -41,31 +42,49 @@ export function workflowTitle(workflow: WorkflowTemplate, t: T): string {
   return key && workflow.name === workflow.id ? t(key) : workflow.name
 }
 
-/** Pick an enabled version without altering the profile default.
- * @param props - Current selection, update action, profile and labels.
- * @returns Versioned workflow selector.
+type WorkflowCatalog = Pick<PipelineState, 'workflows' | 'defaultWorkflow'>
+
+/** Keep the version shown when the form opened, even if the profile default changes.
+ * @param state - Published workflows and default selection.
+ * @returns The enabled selection and its setter. A disabled workflow requires a new choice.
  */
-export function WorkflowPicker({ state, t, selected, change }: {
-  state: Pick<PipelineState, 'workflows' | 'defaultWorkflow'>
+export function useWorkflowSelection(state: WorkflowCatalog) {
+  const [selected, change] = useState(state.defaultWorkflow)
+  const available = state.workflows?.some(workflow => !workflow.disabled && workflow.id === selected?.template
+    && workflow.versions.some(entry => entry.version === selected.version))
+  return [available ? selected : undefined, change] as const
+}
+
+/** Offer each enabled workflow once and expose a version choice only when needed.
+ * @param props - Profile, selected workflow, labels and form controls.
+ * @returns Workflow menu and optional published version menu.
+ */
+export function WorkflowPicker({ state, t, selected, change, disabled }: {
+  state: WorkflowCatalog
   t: T
   selected: WorkflowReference | undefined
   change: (value: WorkflowReference) => void
+  disabled: boolean
 }) {
-  const versions = state.workflows?.filter(workflow => !workflow.disabled).flatMap(workflow =>
-    workflow.versions.toReversed().map(({ version }) => ({ template: workflow.id, version, name: workflowTitle(workflow, t) }))) ?? []
-  if (!versions.length) return null
-  const value = selected ?? state.defaultWorkflow
-  return <label className={css.field}>{t('flowChoose')}
-    <select value={versions.findIndex(entry => value?.template === entry.template && value.version === entry.version)}
-      onChange={(event) => {
-        const entry = versions[Number(event.currentTarget.value)]
-        if (entry) change({ template: entry.template, version: entry.version })
-      }}>
-      {versions.map((entry, index) => <option key={index} value={index}>
-        {t('flowShownVersion', { name: entry.name, version: entry.version })}
-      </option>)}
-    </select>
-  </label>
+  const workflows = state.workflows?.flatMap((workflow) => {
+    const latest = workflow.versions.at(-1)
+    if (workflow.disabled || !latest) return []
+    const version = state.defaultWorkflow?.template === workflow.id ? state.defaultWorkflow.version : latest.version
+    return [{ id: workflow.id, label: workflowTitle(workflow, t), value: { template: workflow.id, version } }]
+  }) ?? []
+  const current = state.workflows?.find(workflow => workflow.id === selected?.template)
+  const versions = current?.versions.toReversed().map(({ version }) => {
+    const isDefault = current.id === state.defaultWorkflow?.template && version === state.defaultWorkflow.version
+    const label = t('roleVersion', { version }) + (isDefault ? ' · ' + t('flowDefaultMark') : '')
+    return { id: String(version), label, value: { template: current.id, version } }
+  }) ?? []
+  return <div className={css.picker}>
+    <SelectField label={t('flowChoose')} items={workflows} selectedId={selected?.template} placeholder={t('select')}
+      disabled={disabled} change={change} />
+    {!selected && <span role="alert" className={css.error}>{t('flowChooseAgain')}</span>}
+    {versions.length > 1 && <SelectField label={t('flowVersion')} items={versions} selectedId={String(selected?.version)}
+      placeholder={t('select')} disabled={disabled} change={change} />}
+  </div>
 }
 
 function Choice<Value extends string>({ caption, options, value, change, t, disabled }: {
