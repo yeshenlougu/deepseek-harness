@@ -240,7 +240,8 @@ function Workflow({ stageNames, roles, onSave }) {
   }
 
   function save() {
-    const error = validateWorkflow(draft);
+    const stale = nodes.find(node => window.pipelinePreview.promptFields(node).some(field => field.stale));
+    const error = stale ? { id: stale.id, message: '选中的提示词已移除或已有新版，请重新选择。' } : validateWorkflow(draft);
     setIssue(error ?? null);
     if (error) {
       if (error.id) {
@@ -406,9 +407,20 @@ function Workflow({ stageNames, roles, onSave }) {
           <fieldset className="flow-bindings"><legend>绑定角色节点</legend>
             {roles.map(([id, name]) => <label key={id}><input type="checkbox" checked={selectedNode.data.bindings.includes(id)} onChange={event => {
               const bindings = event.target.checked ? [...selectedNode.data.bindings, id] : selectedNode.data.bindings.filter(value => value !== id);
-              editNode(selectedNode.id, { bindings });
+              const reset = selectedNode.id === 'done' && bindings[0] !== selectedNode.data.bindings[0];
+              editNode(selectedNode.id, { bindings, ...(reset && { promptBindings: undefined }) });
             }} /><span>{name} <code>{id}</code></span></label>)}
           </fieldset>
+          {window.pipelinePreview.promptFields(selectedNode).map(({ trigger, label, items, value, stale, find }) =>
+            <div className="flow-field" key={trigger}>{label}
+              <preview-choice label={label} placeholder={stale} items={items} value={value} onInput={event => {
+                const { [trigger]: _previous, ...promptBindings } = selectedNode.data.promptBindings ?? {};
+                const choice = find(event.currentTarget.value);
+                if (choice) promptBindings[trigger] = choice;
+                editNode(selectedNode.id, { promptBindings: Object.keys(promptBindings).length ? promptBindings : undefined });
+              }} />
+              {stale && <span className="muted">已保存的流程仍使用此版本。再次保存前请重新选择。</span>}
+            </div>)}
           <label className="flow-field">定档文件名
             <input maxLength={120} value={selectedNode.data.documentName ?? defaultDocumentName} placeholder={defaultDocumentName}
               aria-describedby="flow-document-name" onChange={event => editNode(selectedNode.id, { documentName: event.target.value })} />
@@ -457,6 +469,7 @@ let savedDiagram;
 window.pipelinePreview = {
   advanceMilestones: destinations('pass'), automaticMilestones, returnMilestones: destinations('return'), starterRolePrompts,
   documentsFor: stage => documentsForStage(savedDiagram, stage),
+  nodePrompt: (stage, trigger) => savedDiagram?.nodes.find(node => node.id === stage)?.promptBindings?.[trigger],
   allowsAutomation: stage => stage === 'design' || allowsStageAutomation(savedDiagram, stage),
   milestoneRole: stage => stage === 'done' ? savedDiagram?.nodes.find(node => node.id === stage)?.roleStages[0] : stage,
 };

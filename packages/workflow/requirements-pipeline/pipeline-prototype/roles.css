@@ -82,7 +82,19 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 12px;
 }
-.role-bindings > div { display: grid; min-width: 0; gap: 4px; }
+.role-bindings { grid-template-columns: minmax(0, 1fr); }
+.role-bindings > div { display: grid; min-width: 0; gap: 6px; }
+.role-binding-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 152px;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.role-binding-row .role-actions { justify-content: end; }
+@media (max-width: 520px) {
+  .role-binding-row { grid-template-columns: minmax(0, 1fr); }
+}
 #role-bind-dialog p { margin: 0; }
 .role-node code { color: var(--muted); font-size: 12px; }
 .role-summary button { min-width: 0; overflow-wrap: anywhere; }

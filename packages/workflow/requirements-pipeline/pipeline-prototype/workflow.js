@@ -20,6 +20,7 @@ export function hostDiagram({ nodes, ...diagram }) {
     ...diagram,
     nodes: nodes.map(({ id, position, data }) => ({
       id, name: data.name.trim(), roleStages: data.bindings, ...position,
+      ...(data.promptBindings && { promptBindings: data.promptBindings }),
       ...(data.documentName?.trim() ? { documentName: data.documentName.trim() } : {}),
       ...(data.automatic === undefined ? {} : { automatic: data.automatic }),
     })),

@@ -15,8 +15,29 @@
   const { starterRolePrompts } = window.pipelinePreview;
   const templates = new Map(starterRolePrompts.map(({ id, prompt }) => [id, [prompt]]));
   const bindings = new Map(roleNodes.flatMap(([stage, , triggers]) => Object.entries(triggers)
-    .map(([trigger, id]) => [`${stage}/${trigger}`, { id, version: 1 }])));
-  window.pipelinePreview.bindingFor = (stage, trigger) => bindings.get(`${stage}/${trigger}`);
+    .map(([trigger, id]) => [stage + '/' + trigger, [{ id, version: 1 }]])));
+  const key = binding => binding.id + '/' + binding.version;
+  const label = binding => binding.id + ' · v' + binding.version;
+  const current = binding => templates.get(binding.id)?.length === binding.version;
+  const { milestoneRole, nodePrompt } = window.pipelinePreview;
+  window.pipelinePreview.bindingFor = (stage, trigger) =>
+    nodePrompt(stage, trigger) ?? bindings.get(milestoneRole(stage) + '/' + trigger)?.[0];
+  window.pipelinePreview.promptFields = ({ id, data }) => {
+    const stage = id === 'done' ? data.bindings[0] : id;
+    const role = roleNodes.find(([name]) => name === stage);
+    if (!role) return [];
+    return Object.keys(role[2]).filter(trigger => id !== 'done' || trigger !== 'chat').map(trigger => {
+      const all = bindings.get(stage + '/' + trigger);
+      const items = [['', '跟随角色默认 · ' + all[0].id], ...all.filter(current).map(entry => [key(entry), label(entry)])];
+      const pin = data.promptBindings?.[trigger];
+      const value = pin ? key(pin) : '';
+      return {
+        trigger, items, value, label: triggerNames[trigger] + '提示词',
+        stale: pin && !items.some(([id]) => id === value) ? label(pin) + ' · 已固定' : undefined,
+        find: value => all.find(entry => key(entry) === value),
+      };
+    });
+  };
   const byId = id => document.getElementById(id);
   const nodeList = byId('role-nodes');
   const roleList = byId('role-list');
@@ -33,38 +54,88 @@
     byId('role-bind-title').textContent = '编辑' + name + '的绑定';
     form.elements.role.value = stage;
     form.elements.stage.value = stageNames[stage];
-    const fields = Object.keys(triggers).map(trigger => {
-      const binding = bindings.get(stage + '/' + trigger);
-      const field = document.createElement('div');
-      field.textContent = triggerNames[trigger];
-      const choices = document.createElement('preview-choice');
-      choices.setAttribute('label', triggerNames[trigger]);
-      choices.setAttribute('placeholder', binding.id + ' · 已固定旧版');
-      choices.items = [...templates].map(([id, versions]) => [id + '/' + versions.length, id + ' · v' + versions.length]);
-      choices.value = binding.id + '/' + binding.version;
-      field.append(choices);
-      return { binding, choices, field };
-    });
-    form.querySelector('.role-bindings').replaceChildren(...fields.map(({ field }) => field));
-    save.disabled = true;
-    form.onchange = () => {
-      save.disabled = fields.every(({ binding, choices }) => choices.value === binding.id + '/' + binding.version);
+    const group = form.querySelector('.role-bindings');
+    const draft = Object.fromEntries(Object.keys(triggers).map(trigger => [trigger, [...bindings.get(stage + '/' + trigger)]]));
+    const original = JSON.stringify(draft);
+    const versions = [...templates].map(([id, texts]) => ({ id, version: texts.length }));
+    const choice = (title, selected, options, change) => {
+      const menu = document.createElement('preview-choice');
+      menu.setAttribute('label', title);
+      if (selected) menu.setAttribute('placeholder', selected.id + ' · 已固定旧版');
+      menu.items = options.map(entry => [key(entry), label(entry)]);
+      menu.value = selected ? key(selected) : '';
+      menu.onchange = () => change(options.find(entry => key(entry) === menu.value));
+      return menu;
     };
+    const action = (text, description, click) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = text;
+      button.setAttribute('aria-label', description);
+      button.onclick = click;
+      return button;
+    };
+    function renderGroup(trigger, entries) {
+      const section = document.createElement('div');
+      const title = triggerNames[trigger];
+      const heading = document.createElement('span');
+      heading.textContent = title + (entries.length > 1 ? ' · 默认' : '');
+      section.append(heading);
+      const used = new Set(entries.map(item => item.id));
+      const available = versions.filter(item => !used.has(item.id));
+      entries.forEach((entry, index) => {
+        const row = document.createElement('div');
+        row.className = 'role-binding-row';
+        const caption = index ? title + '候选 ' + index : heading.textContent;
+        const options = versions.filter(item => item.id === entry.id || !used.has(item.id));
+        const select = choice(caption, entry, options, next => {
+          entries[index] = next;
+          render(trigger, index);
+        });
+        row.append(select);
+        if (index === 0) {
+          row.append(choice('添加' + title + '绑定', undefined, available, next => {
+            entries.push(next);
+            render(trigger, entries.length - 1);
+          }));
+        } else {
+          const actions = document.createElement('div');
+          actions.className = 'role-actions';
+          const promote = action('设为默认', '将 ' + entry.id + ' 设为' + title + '默认', () => {
+            [entries[0], entries[index]] = [entry, entries[0]];
+            render(trigger, 0);
+          });
+          promote.disabled = !current(entry);
+          actions.append(promote, action('移除', '移除' + title + '候选 ' + entry.id, () => {
+            entries.splice(index, 1);
+            render(trigger, Math.min(index, entries.length - 1));
+          }));
+          row.append(actions);
+        }
+        section.append(row);
+      });
+      return section;
+    }
+    function render(trigger, index) {
+      group.replaceChildren(...Object.entries(draft).map(([id, entries]) => renderGroup(id, entries)));
+      save.disabled = JSON.stringify(draft) === original;
+      if (trigger) {
+        const section = group.children[Object.keys(draft).indexOf(trigger)];
+        section.querySelectorAll('.role-binding-row > preview-choice:first-child')[index].focus();
+      }
+    }
+    render();
     byId('role-bind-cancel').onclick = () => edit.close();
     form.onsubmit = event => {
       event.preventDefault();
       if (save.disabled) return;
-      for (const { binding, choices } of fields) {
-        const [id, selectedVersion] = choices.value.split('/');
-        binding.id = id;
-        binding.version = Number(selectedVersion);
-      }
+      for (const [trigger, entries] of Object.entries(draft)) bindings.set(stage + '/' + trigger, entries);
       refresh();
       edit.close();
       byId('roles-feedback').textContent = '已保存' + name + '的绑定';
     };
     edit.showModal();
-    fields[0].choices.focus();
+    group.querySelector('preview-choice').focus();
   }
 
   function renderCatalog() {
@@ -80,12 +151,15 @@
       const summary = document.createElement('div');
       summary.className = 'role-chips';
       const refresh = () => {
-        summary.replaceChildren(...Object.keys(triggers).map(trigger => {
-          const binding = bindings.get(stage + '/' + trigger);
-          const chip = document.createElement('span');
-          chip.className = 'role-badge';
-          chip.textContent = triggerNames[trigger] + ' · ' + binding.id + ' · v' + binding.version;
-          return chip;
+        summary.replaceChildren(...Object.keys(triggers).flatMap(trigger => {
+          const entries = bindings.get(stage + '/' + trigger);
+          return entries.map((entry, index) => {
+            const chip = document.createElement('span');
+            chip.className = 'role-badge';
+            const kind = entries.length === 1 ? '' : index ? '候选' : '默认';
+            chip.textContent = triggerNames[trigger] + kind + ' · ' + label(entry);
+            return chip;
+          });
         }));
       };
       refresh();

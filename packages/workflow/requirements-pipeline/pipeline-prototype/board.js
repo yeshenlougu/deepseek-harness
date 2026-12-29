@@ -1153,7 +1153,7 @@ function tick() {
     } else {
       const role = milestoneRole(stage);
       const trigger = ['design', 'acceptance'].includes(role) ? 'finalize' : 'run';
-      const binding = bindingFor(role, trigger);
+      const binding = bindingFor(stage, trigger);
       const ready = stage === 'done'
         ? task.primary && task.criteria.length && !repositoryBusy(task, false) && !runs.some(run => run.taskId === task.id && run.stage === stage)
         : !task.attempted && canRun(task);
