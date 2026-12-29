@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>看板 · Pipeline Manager</title>
+  <title>看板 · 需求管道</title>
   <style>
 :root {
   color-scheme: light;
@@ -42,7 +42,7 @@
   }
 }
 .pipeline-preview, .pipeline-preview * { box-sizing: border-box; }
-body { margin: 0; min-width: 0; background: var(--bg); color: var(--ink); }
+body { display: flex; flex-direction: column; height: 100dvh; margin: 0; min-width: 0; background: var(--bg); color: var(--ink); }
 [hidden] { display: none !important; }
 .analysis-workspace { min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); overflow-wrap: anywhere; }
 .analysis-workspace code { display: block; margin-top: 3px; }
@@ -76,16 +76,16 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .button.caution { color: var(--amber); border-color: var(--amber); background: var(--surface); }
 .button.danger { color: var(--red); border-color: var(--red); background: var(--surface); }
 .muted { color: var(--muted); }
-.site-header { display: flex; align-items: stretch; gap: 28px; min-height: 56px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.site-header { display: flex; flex: none; align-items: stretch; gap: 28px; min-height: 56px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .brand { align-self: center; color: var(--accent-ink); text-decoration: none; font-size: 18px; font-weight: 500; white-space: nowrap; }
 .top-nav { display: flex; align-items: stretch; gap: 2px; flex-wrap: wrap; }
 .top-nav a { display: flex; align-items: center; min-height: 54px; padding: 0 15px; color: var(--muted); border-bottom: 2px solid transparent; text-decoration: none; white-space: nowrap; }
 .top-nav [aria-current='page'] { color: var(--ink); border-color: var(--accent); }
 .account { display: inline-flex; align-items: center; align-self: center; gap: 8px; margin-inline-start: auto; color: var(--muted); white-space: nowrap; }
 .account i, .dot { display: inline-block; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--dot, var(--green)); flex: 0 0 auto; }
-.page { min-width: 0; padding: 24px; }
+.page { flex: none; min-width: 0; padding: 24px; }
 .surface { background: var(--surface); border-radius: 12px; }
-.board-page { display: grid; gap: 12px; }
+.page.board-page { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; gap: 12px; padding-block-end: 0; overflow: auto; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 10px 16px; }
 .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; }
 .board-toolbar select:first-child { width: 150px; }
@@ -132,9 +132,9 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .run-note { margin: 0; color: var(--muted); font-size: 12px; }
 .board-hint { margin: 0; padding: 7px 15px; color: var(--muted); font-size: 12px; }
 .board-hint span { margin-right: 5px; }
-.lanes { display: grid; grid-auto-columns: minmax(220px, 252px); grid-auto-flow: column; gap: 6px; overflow-x: auto; padding: 2px 2px 10px; }
-.lanes.list-mode { grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); }
-.lane { min-width: 0; min-height: 580px; border-top: 3px solid var(--phase); border-radius: 10px 10px 6px 6px; background: var(--surface); }
+.lanes { display: grid; flex: 1 0 12rem; grid-auto-columns: minmax(220px, 252px); grid-auto-flow: column; gap: 6px; overflow: auto; padding: 2px; }
+.lanes.list-mode { flex: none; grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); }
+.lane { min-width: 0; border-top: 3px solid var(--phase); border-radius: 10px 10px 6px 6px; background: var(--surface); }
 .lane header { display: grid; align-content: start; gap: 8px; min-height: 85px; padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
 .lane-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; }
 .lane-count { display: grid; place-items: center; min-width: 19px; height: 19px; margin-left: auto; padding: 0 4px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11px; }
@@ -172,7 +172,6 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 6px; }
 .card-actions button { font-size: 11px; }
 .empty-lane { margin: 12px 3px; color: var(--muted); font-size: 12px; }
-.list-mode .lane { min-height: 0; }
 .list-mode .lane header { min-height: 0; }
 .list-mode .card-stack { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .toast { position: fixed; z-index: 2; bottom: 16px; right: 16px; max-width: calc(100% - 32px); padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); box-shadow: 0 2px 8px #0002; }
@@ -972,7 +971,7 @@ details[open] > .binding-summary::after {
 </head>
 <body>
   <header class="site-header">
-    <a class="brand" href="#board">Pipeline Manager</a>
+    <a class="brand" href="#board">需求管道</a>
     <nav class="top-nav" aria-label="主导航">
       <a href="#dashboard">仪表盘</a>
       <a href="#board" aria-current="page">看板</a>
@@ -1214,7 +1213,7 @@ details[open] > .binding-summary::after {
     for (const link of links) {
       if (link.hash === hash) {
         link.setAttribute('aria-current', 'page');
-        document.title = `${link.textContent} · Pipeline Manager`;
+        document.title = `${link.textContent} · 需求管道`;
       } else {
         link.removeAttribute('aria-current');
       }

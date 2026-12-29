@@ -13,7 +13,7 @@
     for (const link of links) {
       if (link.hash === hash) {
         link.setAttribute('aria-current', 'page');
-        document.title = `${link.textContent} · Pipeline Manager`;
+        document.title = `${link.textContent} · 需求管道`;
       } else {
         link.removeAttribute('aria-current');
       }

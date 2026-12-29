@@ -87,6 +87,38 @@ async function pipelineConnections(page: Page) {
   }
 }
 
+/** Check the actual scrollable stage area with cards, filtered empty lanes and a shorter window. */
+async function checkBoardScroll(page: Page): Promise<void> {
+  const board = page.getByRole('tabpanel', { name: 'Board', exact: true })
+  const lanes = board.getByRole('region', { name: 'Requirement stages' })
+  const checkBottom = async () => {
+    const bounds = await lanes.evaluate((element) => {
+      const bottom = element.closest('main')!.getBoundingClientRect().bottom
+      const gap = bottom - element.getBoundingClientRect().bottom
+      element.scrollLeft = element.scrollWidth
+      const scrolled = element.scrollLeft
+      element.scrollLeft = 0
+      return { gap, scrolled }
+    })
+    expect(bounds.scrolled).toBeGreaterThan(0)
+    expect(Math.abs(bounds.gap)).toBeLessThanOrEqual(4)
+  }
+  await lanes.getByRole('listitem').first().waitFor()
+  await checkBottom()
+  if (process.env.DSH_PIPELINE_BOARD_SCREENSHOT) await page.screenshot({ path: process.env.DSH_PIPELINE_BOARD_SCREENSHOT })
+  await board.getByLabel('Search requirements', { exact: true }).fill('zzzzzzzzzzzzzzzzzzzzzz')
+  await board.getByText('No requirements match these filters', { exact: true }).waitFor()
+  await checkBottom()
+  if (process.env.DSH_PIPELINE_EMPTY_SCREENSHOT) await page.screenshot({ path: process.env.DSH_PIPELINE_EMPTY_SCREENSHOT })
+  await board.getByRole('button', { name: 'Clear filters', exact: true }).click()
+  await page.setViewportSize({ width: 1680, height: 600 })
+  await checkBottom()
+  await board.getByRole('button', { name: 'List', exact: true }).click()
+  expect(await lanes.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+  await board.getByRole('button', { name: 'Board', exact: true }).click()
+  await page.setViewportSize({ width: 1680, height: 1000 })
+}
+
 /** Pick a repository directory and keep its row under the same pointer after a partial batch update. */
 async function checkRepositoryActions(page: Page, fixtureDirectory: string): Promise<void> {
   const directory = await realpath(fixtureDirectory)
@@ -205,7 +237,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       await notice.getByRole('button', { name: 'Continue', exact: true }).click()
       const sidebar = page.getByRole('navigation', { name: 'Global panels', exact: true })
       await sidebar.getByRole('button', { name: 'Requirements pipeline', exact: true }).click()
-      await page.getByRole('heading', { name: 'Pipeline Manager', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Requirements pipeline', exact: true }).waitFor()
 
       await page.getByRole('tab', { name: 'Workflows', exact: true }).click()
       await page.getByRole('heading', { name: /^Workflow nodes/u }).waitFor({ timeout: 45_000 })
@@ -316,6 +348,7 @@ it('uses the packed requirements pipeline on the stock Web profile', async (test
       expect(await settings.getByRole('button', { name: 'Expand canvas' }).count()).toBe(0)
 
       await page.getByRole('tab', { name: 'Board', exact: true }).click()
+      await checkBoardScroll(page)
       const auditMenu = page.getByRole('button', { name: `Actions for ${auditTitle}`, exact: true })
       await auditMenu.click()
       await page.getByRole('menuitem', { name: 'Review audit result', exact: true }).click()

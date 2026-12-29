@@ -10,7 +10,7 @@ export const NS = 'requirementsPipeline'
 /** Chinese pipeline labels. */
 export const zh = {
   ...flowZh, ...boardZh, ...conversationZh, ...repositoryZh, ...roleZh, ...settingsZh,
-  pipelineBrand: 'Pipeline Manager', pipelineOwner: '配置所有者', pipelineExit: '退出需求管道',
+  pipelineOwner: '配置所有者', pipelineExit: '退出需求管道',
   navBoard: '看板', navRepositories: '仓库', navRoles: '角色', navSettings: '设置',
   pipelineStale: '连接已断开，当前显示上次同步的状态', pipelineReconnect: '重新连接',
   dashboardCaption: '查看需求阶段分布和最近的 Agent 调用。', dashboardOpenBoard: '打开看板',
@@ -64,7 +64,7 @@ export type Key = keyof typeof zh
 /** English pipeline labels. */
 export const en: Record<Key, string> = {
   ...flowEn, ...boardEn, ...conversationEn, ...repositoryEn, ...roleEn, ...settingsEn,
-  pipelineBrand: 'Pipeline Manager', pipelineOwner: 'Profile owner', pipelineExit: 'Exit requirements pipeline',
+  pipelineOwner: 'Profile owner', pipelineExit: 'Exit requirements pipeline',
   navBoard: 'Board', navRepositories: 'Repositories', navRoles: 'Roles', navSettings: 'Settings',
   pipelineStale: 'Connection lost. Showing the last synchronized state.', pipelineReconnect: 'Reconnect',
   dashboardCaption: 'See requirements by stage and recent agent runs.', dashboardOpenBoard: 'Open board',

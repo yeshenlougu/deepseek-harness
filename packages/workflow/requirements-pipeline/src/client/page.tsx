@@ -123,7 +123,7 @@ export function PipelinePage({ t, useResource, renderFactorySlot, commands, refr
   }
   return <main className={css.pipeline}>
     <header className={css.header}>
-      <h1 className={css.brand}><button type="button" onClick={() => { focusTab('board') }}>{t('pipelineBrand')}</button></h1>
+      <h1 className={css.brand}><button type="button" onClick={() => { focusTab('board') }}>{t('panel')}</button></h1>
       <div className={css.nav} role="tablist" aria-label={t('panel')}>
         {tabOrder.map(name => <button key={name} type="button" role="tab" id={`${id}-${name}`} aria-selected={tab === name}
           tabIndex={tab === name ? 0 : -1} aria-controls={`${id}-${name}-view`}
@@ -145,7 +145,7 @@ export function PipelinePage({ t, useResource, renderFactorySlot, commands, refr
     </div>}
     {failure && !stale && <p className={css.pageNotice} role="alert">{failure}</p>}
     {!view && !stale && <p className={css.pageNotice} role="status">{t('loading')}</p>}
-    {tabOrder.map(name => <section className={name === 'settingsTab' ? `${css.tabPanel} ${css.settingsPanel}` : css.tabPanel}
+    {tabOrder.map(name => <section className={css.tabPanel} data-panel={name}
       key={name} hidden={tab !== name} id={`${id}-${name}-view`}
       aria-labelledby={`${id}-${name}`} role="tabpanel" tabIndex={0}>
       {view && name === 'board' && <Board state={view.state} t={t} commands={commands} readOnly={stale} onRefresh={refresh} />}

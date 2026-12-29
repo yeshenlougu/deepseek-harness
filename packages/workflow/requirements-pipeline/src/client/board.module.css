@@ -1,10 +1,10 @@
 .workspace {
-  display: grid;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
   gap: 12px;
   min-width: 0;
   min-height: 0;
-  max-height: 100%;
   overflow: auto;
   padding: 2px;
   box-sizing: border-box;
@@ -126,17 +126,17 @@
   gap: 8px;
   min-width: 0;
   align-items: stretch;
-  overflow-x: auto;
-  padding: 2px 2px 10px;
+  flex: 1 0 12rem;
+  overflow: auto;
+  padding: 2px;
 }
-.lanes[data-view='list'] { grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); }
+.lanes[data-view='list'] { flex: none; grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); }
 .lane {
   display: grid;
   grid-template-rows: auto auto;
   align-content: start;
   gap: 6px;
   min-width: 0;
-  min-height: 31rem;
   border-block-start: 3px solid var(--pipeline-phase);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
@@ -163,7 +163,7 @@
   margin: 0;
   padding: 0 6px 6px;
 }
-.lanes[data-view='list'] .lane, .lanes[data-view='list'] .laneHeader { min-height: 0; }
+.lanes[data-view='list'] .laneHeader { min-height: 0; }
 .lanes[data-view='list'] .stack { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.75rem), 1fr)); }
 .emptyLane { padding: 8px 10px; }
 .remaining { gap: 6px; justify-content: space-between; padding-inline: 8px; }
