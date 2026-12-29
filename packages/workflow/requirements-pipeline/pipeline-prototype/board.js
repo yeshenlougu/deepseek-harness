@@ -65,6 +65,10 @@ let onlyFailed = false;
 let multi = false;
 let noticeTimer;
 const $ = id => document.getElementById(id);
+$('limit').items = [['30', '30 条/列'], ['10', '10 条/列'], ['-1', '全部条数']];
+$('limit').value = '30';
+$('sort').items = [['manual', '按执行顺序'], ['updated', '按最近调用']];
+$('sort').value = 'manual';
 const dialog = $('dialog');
 const cardMenu = $('card-menu');
 let menuTrigger = null;
@@ -410,19 +414,19 @@ const scheduleSegments = (group, label, options) => `<div class="schedule-segmen
 
 function schedule(stage) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const options = phases.map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+  const options = phases.map(([id, label]) => [id, label]);
   const trigger = stage ? `.lane-schedule[data-id="${stage}"]` : '#schedule';
   let kind = 'start';
   let repeat = 'daily';
   const times = Object.fromEntries(Object.entries(scheduleKinds).map(([id, info]) => [id, info.at]));
   showDialog(`<header class="schedule-header"><h2 id="dialog-title">定时调度</h2>${action(glyph('close-outline'), 'close', '', 'schedule-close', 'aria-label="关闭定时调度" title="关闭"')}</header>
-    <select id="schedule-filter" aria-label="筛选列" autofocus><option value="">筛选列</option>${options}</select>
+    <preview-choice id="schedule-filter" label="筛选列" autofocus></preview-choice>
     <div id="schedule-rules"></div>
     <section class="schedule-editor" aria-labelledby="schedule-heading">
       <header class="schedule-header"><h3 id="schedule-heading">新增规则</h3><button type="button" id="schedule-toggle" class="link-button" aria-expanded="true" aria-controls="schedule-form">收起</button></header>
       <form id="schedule-form">
         <div class="schedule-row">
-          <div class="schedule-field"><label for="schedule-stage">列</label><select id="schedule-stage" name="stage">${options}</select></div>
+          <div class="schedule-field"><label for="schedule-stage">列</label><preview-choice id="schedule-stage" label="列" name="stage"></preview-choice></div>
           <div class="schedule-field"><span>动作</span>${scheduleSegments('kind', '动作', Object.entries(scheduleKinds).map(([id, { label }]) => [id, label]))}</div>
         </div>
         <div class="schedule-row schedule-time-row">
@@ -455,6 +459,8 @@ function schedule(stage) {
   }, 'schedule-dialog');
 
   const stageInput = $('schedule-stage');
+  stageInput.items = options;
+  $('schedule-filter').items = [['', '全部阶段'], ...options];
   const dateInput = $('schedule-day');
   const timeInput = $('schedule-at');
   const form = $('schedule-form');
@@ -471,6 +477,7 @@ function schedule(stage) {
   };
   stageInput.value = stage || phases[0][0];
   $('schedule-filter').value = stage;
+  $('schedule-filter').focus();
   dateInput.value = dateInput.min = localDay(Date.now());
   timeInput.value = times[kind];
   refreshEditor();
@@ -617,11 +624,11 @@ function newRequirement() {
         <textarea id="req-summary" name="summary" maxlength="16000" placeholder="Markdown 格式的需求描述"></textarea>
         <p class="muted requirement-feedback" id="req-feedback" role="status" hidden></p>
       </div></div>
-      <div class="requirement-row"><label for="req-priority">优先级</label><select id="req-priority" name="priority">${priorities.map(label => `<option${label === '普通' ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
+      <div class="requirement-row"><label for="req-priority">优先级</label><preview-choice id="req-priority" name="priority" label="优先级"></preview-choice></div>
       <div class="requirement-row" role="group" aria-labelledby="req-repo-label"><span id="req-repo-label">关联仓库</span><div class="requirement-repos">
         <div class="controls requirement-options">${registered.map(({ name }) => `<label><input type="checkbox" name="repositories" value="${escapeHtml(name)}">${escapeHtml(name)}</label>`).join('')}</div>
         <p class="muted">可多选。主仓库用于设计及后续阶段。</p>
-        <div class="requirement-primary" id="req-primary-row" hidden><label for="req-primary">主仓库</label><select id="req-primary" name="primary" disabled></select></div>
+        <div class="requirement-primary" id="req-primary-row" hidden><label for="req-primary">主仓库</label><preview-choice id="req-primary" name="primary" label="主仓库"></preview-choice></div>
       </div></div>
       ${designChoice}
       <div class="requirement-row"><span>流程档位</span><p class="muted">技术分析${defaults.analysis ? '开启' : '跳过'} · 自动审计${defaults.audit ? '开启' : '关闭'}</p></div>
@@ -668,6 +675,8 @@ function newRequirement() {
   const editor = $('req-summary');
   const markdown = $('req-markdown');
   const primary = $('req-primary');
+  $('req-priority').items = priorities.map(label => [label, label]);
+  $('req-priority').value = '普通';
   const feedback = $('req-feedback');
   const report = message => {
     feedback.textContent = message;
@@ -698,9 +707,8 @@ function newRequirement() {
     if (event.target.name !== 'repositories') return;
     const selected = [...formElement.querySelectorAll('input[name="repositories"]:checked')].map(input => input.value);
     const previousPrimary = primary.value;
-    primary.replaceChildren(...selected.map(repo => new Option(repo, repo)));
+    primary.items = selected.map(repo => [repo, repo]);
     primary.value = selected.includes(previousPrimary) ? previousPrimary : (selected[0] ?? '');
-    primary.disabled = !selected.length;
     $('req-primary-row').hidden = !selected.length;
     updateWorkspace();
   });
@@ -867,10 +875,9 @@ function refreshDetail(task) {
 
 function editRepositories(task) {
   const registered = repositoryRegistry.entries();
-  const choice = entry => `<option value="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</option>`;
   const checkboxes = registered.map(entry => `<label><input type="checkbox" name="related" value="${escapeHtml(entry.name)}"
     ${task.repositories.includes(entry.name) && task.primary !== entry.name ? 'checked' : ''}> ${escapeHtml(entry.name)}</label>`).join('');
-  showDialog(form('编辑仓库', `<label>主仓库<select name="primary"><option value="">未绑定</option>${registered.map(choice).join('')}</select></label>
+  showDialog(form('编辑仓库', `<label for="edit-primary">主仓库</label><preview-choice id="edit-primary" name="primary" label="主仓库"></preview-choice>
     <fieldset><legend>其他关联仓库</legend>${checkboxes}</fieldset>
     ${task.analysisRun?.state === 'queued' ? '<label>分析工作区目录名<input name="directory" maxlength="80"></label>' : ''}`, '保存'), values => {
     const primary = values.get('primary');
@@ -903,7 +910,8 @@ function editRepositories(task) {
     render();
     detail(task);
   });
-  dialog.querySelector('[name="primary"]').value = task.primary;
+  $('edit-primary').items = [['', '未绑定'], ...registered.map(entry => [entry.name, entry.name])];
+  $('edit-primary').value = task.primary;
   const directory = dialog.querySelector('[name="directory"]');
   if (directory && task.analysisRun.workspace.mode === 'linked') directory.value = linkedName(task.analysisRun.workspace);
 }

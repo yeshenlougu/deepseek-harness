@@ -136,7 +136,7 @@ body:has(.settings-page:not([hidden]) .is-expanded) { overflow: hidden; }
 .flow-inspector .flow-back { background: transparent; color: var(--accent-ink); white-space: nowrap; }
 .flow-inspector hr { height: 1px; margin: 13px 0; border: 0; background: var(--line); }
 .flow-field { display: grid; gap: 4px; margin-bottom: 10px; color: var(--muted); }
-.flow-field :is(input, select) { width: 100%; min-height: 35px; border-radius: 6px; color: var(--ink); }
+.flow-field input { width: 100%; min-height: 35px; border-radius: 6px; color: var(--ink); }
 .flow-field [aria-invalid='true'] { border-color: var(--red); }
 .flow-fields { display: grid; min-width: 0; margin: 0; }
 .flow-id, .flow-edge-from { display: grid; gap: 3px; margin: 0 0 10px; }
@@ -191,7 +191,7 @@ body:has(.settings-page:not([hidden]) .is-expanded) { overflow: hidden; }
   .flow-mobile-hint { display: none; }
 }
 @media (max-width: 720px), (pointer: coarse) {
-  .flow-workspace button, .flow-field :is(input, select), .flow-bindings label { min-height: 44px; }
+  .flow-workspace button, .flow-field input, .flow-bindings label { min-height: 44px; }
   .flow-viewport button { min-width: 44px; }
-  .flow-field :is(input, select) { font-size: 16px; }
+  .flow-field input { font-size: 16px; }
 }

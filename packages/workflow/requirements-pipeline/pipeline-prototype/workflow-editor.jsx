@@ -37,12 +37,16 @@ function Milestone({ data, id }) {
 
 const nodeTypes = { milestone: Milestone };
 
-function NodeOptions({ nodes, except }) {
+function NodeChoice({ nodes, except, label, value, change, empty }) {
   const counts = new Map();
   for (const { data } of nodes) counts.set(data.name, (counts.get(data.name) ?? 0) + 1);
-  return nodes.filter(node => node.id !== except).map(({ id, data }) => <option key={id} value={id}>
-    {!data.name.trim() ? `未命名节点 (${id})` : counts.get(data.name) > 1 ? `${data.name} (${id})` : data.name}
-  </option>);
+  const items = nodes.filter(node => node.id !== except).map(({ id, data }) => [id,
+    !data.name.trim() ? `未命名节点 (${id})` : counts.get(data.name) > 1 ? `${data.name} (${id})` : data.name]);
+  if (empty) items.unshift(['', empty]);
+  return <div className="flow-field">{label}
+    <preview-choice label={label} items={items} value={value} placeholder="选择节点查看属性"
+      onInput={event => change(event.currentTarget.value)} />
+  </div>;
 }
 
 function Workflow({ stageNames, roles, onSave }) {
@@ -350,19 +354,15 @@ function Workflow({ stageNames, roles, onSave }) {
         </div>
         {issue && <p className="flow-error" role="alert">{issue.message}</p>}
         {panel.kind === 'overview' && <>
-          <label className="flow-field">起点<select value={start} onChange={event => {
-            const value = event.target.value;
-            update(previous => ({ ...previous, start: value }));
-          }}><NodeOptions nodes={nodes} except={end} /></select></label>
-          <label className="flow-field">终点<select value={end} onChange={event => {
-            const value = event.target.value;
-            update(previous => ({ ...previous, end: value }));
-          }}><NodeOptions nodes={nodes} except={start} /></select></label>
+          <NodeChoice label="起点" nodes={nodes} except={end} value={start}
+            change={value => update(previous => ({ ...previous, start: value }))} />
+          <NodeChoice label="终点" nodes={nodes} except={start} value={end}
+            change={value => update(previous => ({ ...previous, end: value }))} />
           <hr />
-          <label className="flow-field">定位节点<select value="" onChange={event => {
-            focusNode(event.target.value);
-            showPanel({ kind: 'node', id: event.target.value }, true);
-          }}><option value="" disabled>选择节点查看属性</option><NodeOptions nodes={nodes} /></select></label>
+          <NodeChoice label="定位节点" nodes={nodes} value="" change={id => {
+            focusNode(id);
+            showPanel({ kind: 'node', id }, true);
+          }} />
         </>}
         {panel.kind === 'create' && <form className="flow-fields" onSubmit={createNode} noValidate>
           <label className="flow-field">名称<input name="name" maxLength={100} value={creation.name} aria-invalid={issue?.field === 'name'} onChange={event => {
@@ -415,14 +415,15 @@ function Workflow({ stageNames, roles, onSave }) {
           </label>
           <p className="muted" id="flow-document-name">默认：{defaultDocumentName}。清空并保存可恢复默认名。</p>
           {selectedNode.id !== end && <fieldset className="flow-fields flow-destinations"><legend>流转去向</legend>
-            {Object.entries(outcomes).map(([outcome, text]) => <label key={outcome} className="flow-field">{text}后前往<select value={destination(routes, selectedNode.id, outcome)} onChange={event => updateRoute(selectedNode.id, outcome, event.target.value)}>
-              <option value="">{outcome === 'pass' ? '未连接' : '不提供退回'}</option><NodeOptions nodes={nodes} except={selectedNode.id} />
-            </select></label>)}
+            {Object.entries(outcomes).map(([outcome, text]) => <NodeChoice key={outcome} label={text + '后前往'}
+              value={destination(routes, selectedNode.id, outcome)} nodes={nodes} except={selectedNode.id}
+              empty={outcome === 'pass' ? '未连接' : '不提供退回'} change={id => updateRoute(selectedNode.id, outcome, id)} />)}
           </fieldset>}
         </>}
         {selectedEdge && <>
           <p className="flow-edge-from"><span>来自</span><strong>{nameOf(selectedEdge.source)}</strong></p>
-          <label className="flow-field">前往<select value={selectedEdge.target} onChange={event => updateRoute(selectedEdge.source, selectedEdge.outcome, event.target.value)}><NodeOptions nodes={nodes} except={selectedEdge.source} /></select></label>
+          <NodeChoice label="前往" nodes={nodes} except={selectedEdge.source} value={selectedEdge.target}
+            change={id => updateRoute(selectedEdge.source, selectedEdge.outcome, id)} />
           <div className="flow-property-actions"><button type="button" className="button danger" onClick={() => {
             updateRoute(selectedEdge.source, selectedEdge.outcome, '');
             showPanel({ kind: 'node', id: selectedEdge.source }, true);

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="board-schedule.css">
   <script defer src="navigation.js"></script>
   <script defer src="repositories.js"></script>
+  <script defer src="preview-choice.js"></script>
   <script defer src="workflow-bundle.js"></script>
   <script defer src="roles.js"></script>
   <script defer src="board-icons.js"></script>
@@ -34,9 +35,9 @@
   <main id="view-board" class="page board-page" aria-label="看板" tabindex="-1">
     <section class="surface toolbar board-toolbar" aria-label="看板工具栏">
       <div class="controls">
-        <select id="limit" aria-label="每列显示条数" title="每列显示条数"><option value="30">30 条/列</option><option value="10">10 条/列</option><option value="-1">全部条数</option></select>
+        <preview-choice id="limit" label="每列显示条数"></preview-choice>
         <label class="board-search"><input id="search" type="search" aria-label="搜索任务名或描述" placeholder="搜索任务名/描述"></label>
-        <select id="sort" aria-label="排序方式"><option value="manual">按执行顺序</option><option value="updated">按最近调用</option></select>
+        <preview-choice id="sort" label="排序方式"></preview-choice>
         <button type="button" data-action="refresh">刷新</button>
         <button type="button" class="button success" data-action="new">新建需求</button>
         <button type="button" class="button outline" data-action="import">导入需求</button>
@@ -187,7 +188,7 @@
     <form class="role-prompt" id="role-prompt-form" aria-labelledby="role-prompt-title">
       <h2 id="role-prompt-title" tabindex="-1"></h2>
       <label for="role-version">提示词版本</label>
-      <select id="role-version"></select>
+      <preview-choice id="role-version" label="提示词版本"></preview-choice>
       <textarea id="role-prompt-text" aria-label="角色提示词（Markdown）" maxlength="16000" spellcheck="false" rows="13" required></textarea>
       <div class="role-actions role-prompt-footer">
         <button class="button primary" type="submit">保存新版本</button>

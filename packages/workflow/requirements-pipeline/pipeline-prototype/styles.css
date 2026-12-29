@@ -47,8 +47,8 @@ body { display: flex; flex-direction: column; height: 100dvh; margin: 0; min-wid
 #analysis-detail { margin-block: 12px; }
 a { color: var(--accent-ink); }
 h1, h2, h3, h4, strong { font-weight: 500; }
-button, input, select, textarea { font: inherit; color: inherit; }
-button, .button, input, select, textarea { background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; }
+button, input, textarea { font: inherit; color: inherit; }
+button, .button, input, textarea { background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; }
 button, .button { text-align: center; text-decoration: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .icon { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; flex: none; }
 button:has(> .icon), .button:has(> .icon) { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
@@ -59,9 +59,9 @@ button:has(> .icon), .button:has(> .icon) { display: inline-flex; align-items: c
 button:not(:disabled, [aria-disabled='true']):active, .button:active { background-image: linear-gradient(color-mix(in srgb, var(--ink) 13%, transparent), color-mix(in srgb, var(--ink) 13%, transparent)); }
 button:disabled, button[aria-disabled='true'] { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
-:where(input, select, textarea):focus-visible { border-color: var(--accent-ink); outline-offset: 1px; }
+:where(input, textarea):focus-visible { border-color: var(--accent-ink); outline-offset: 1px; }
 input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
-:where(.pipeline-preview) :where(input, select, textarea) { min-width: 0; }
+:where(.pipeline-preview) :where(input, textarea) { min-width: 0; }
 .button.primary, button[aria-pressed='true']:not(.phase-pill):not(.link-button) { background: var(--accent); border-color: var(--accent); color: #fff; }
 .button.success { background: #11743c; border-color: #11743c; color: #fff; }
 .button.outline { color: var(--accent-ink); border-color: var(--accent-ink); background: var(--surface); }
@@ -80,7 +80,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .page.board-page { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; gap: 12px; padding-block-end: 0; overflow: auto; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 10px 16px; }
 .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; }
-.board-toolbar select:first-child { width: 150px; }
+.board-toolbar preview-choice:first-child { width: 150px; }
 .board-search { position: relative; max-width: 100%; }
 .board-search .icon { position: absolute; inset-inline-start: 8px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .board-toolbar input { width: 180px; max-width: 100%; padding-inline-start: 29px; }
@@ -154,6 +154,28 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .card-menu button { width: 100%; min-height: 34px; justify-content: flex-start; gap: 8px; padding: 5px 8px; border-color: transparent; background: transparent; text-align: start; }
 .card-menu button:focus-visible { outline-offset: -2px; }
 .card-menu .danger { color: var(--red); }
+preview-choice { display: block; min-width: 0; max-width: 100%; color: var(--ink); }
+preview-choice > button {
+  width: 100%; min-height: 34px; padding-right: 28px; position: relative; text-align: start;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 8px;
+}
+preview-choice > button::after {
+  content: ''; position: absolute; inset: calc(50% - 5px) 12px auto auto; width: 6px; height: 6px;
+  border: solid var(--muted); border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+.card-menu.choice-menu {
+  position-area: bottom span-right; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  margin-block: 4px; min-width: min(anchor-size(width), calc(100vw - 24px));
+  width: max-content; max-width: min(360px, calc(100vw - 24px)); max-height: min(284px, 45dvh);
+  overscroll-behavior: contain;
+}
+.choice-menu button { display: flex; align-items: center; overflow-wrap: anywhere; }
+.choice-menu button[aria-checked='true']::after { content: '✓'; margin-inline-start: auto; }
+.role-node .controls > div { flex: 1 1 120px; min-width: 0; }
+#role-version { width: min(100%, 12rem); }
+@media (pointer: coarse) {
+  preview-choice > button, .choice-menu button { min-height: 44px; }
+}
 .button.destructive { background: var(--red); border-color: var(--red); color: var(--surface); }
 @media (pointer: coarse) {
   .card-heading .card-more { width: 44px; height: 44px; margin: -6px -6px 0 0; }
@@ -197,7 +219,7 @@ dialog .dialog-actions { justify-content: flex-end; margin-top: 12px; }
 .requirement-options label:has(input:checked) { color: var(--accent-ink); }
 .requirement-flow-row, .requirement-primary { display: grid; grid-template-columns: 68px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 32px; }
 .requirement-flow-row > :first-child, .requirement-primary > label { color: var(--muted); }
-.requirement-primary select { justify-self: start; max-width: 100%; }
+.requirement-primary preview-choice { justify-self: start; max-width: 100%; }
 .requirement-switch { appearance: none; display: grid; grid-template-columns: 1fr 1fr; align-items: center; width: 40px; height: 22px; margin: 0; padding: 2px; border-radius: 999px; cursor: pointer; }
 .requirement-switch::before { content: ''; grid-column: 1; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); }
 .requirement-switch:checked { background: var(--accent); border-color: var(--accent); }
@@ -235,6 +257,6 @@ dialog .dialog-actions { justify-content: flex-end; margin-top: 12px; }
   .list-mode .card-stack { grid-template-columns: 1fr; }
 }
 @media (pointer: coarse) {
-  input:not([type='checkbox']), select, textarea { font-size: 16px; }
+  input:not([type='checkbox']), textarea { font-size: 16px; }
   button, .button { min-height: 36px; }
 }

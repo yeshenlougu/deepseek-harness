@@ -243,7 +243,7 @@
 
 @media (max-width: 480px), (pointer: coarse) {
   .repo-page button { min-height: 40px; }
-  .repo-page input:not([type='checkbox'], [type='radio']), .repo-page select { font-size: 16px; }
+  .repo-page input:not([type='checkbox'], [type='radio']) { font-size: 16px; }
   .repo-table input[type='checkbox'] { width: 22px; height: 22px; }
   .repo-row-actions button { min-width: 40px; padding-inline: 5px; }
   .repo-page .repo-dialog-close { min-width: 40px; }
