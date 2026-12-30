@@ -1,6 +1,6 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Existing dev callbacks require a separate UI migration. */
 /** Navigation and dashboard for the profile's requirements pipeline. */
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { Button, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -12,7 +12,7 @@ import { Roles } from './roles.tsx'
 import { Activity, FullHistory } from './activity.tsx'
 import { Settings } from './settings.tsx'
 import { stages, usePipelineAction } from './view.ts'
-import type { Commands, View } from './view.ts'
+import type { BoardTarget, Commands, View } from './view.ts'
 import css from './pipeline-page.module.css'
 
 const tabOrder = ['dashboard', 'board', 'repositories', 'roles', 'workflows', 'settingsTab'] as const
@@ -83,12 +83,17 @@ function Dashboard({ state, t, commands, onBoard }: View & { onBoard: () => void
  * @param props - injected resource hook, pipeline commands, and panel navigation.
  * @returns the pipeline page, retaining its tab views while open.
  */
-export function PipelinePage({ t, useResource, renderFactorySlot, commands, refresh, onExit }: PropsRuntime<'main'> & PropsLocale<typeof NS> & PropsRenderFactories & {
+export function PipelinePage({ t, useResource, renderFactorySlot, commands, refresh, onExit, startIntake, getBoardTarget, clearBoardTarget }: PropsRuntime<'main'> & PropsLocale<typeof NS> & PropsRenderFactories & {
   commands: Commands
   refresh: () => void
   onExit: () => void
+  startIntake?: (() => void) | undefined
+  getBoardTarget?: (() => BoardTarget | undefined) | undefined
+  clearBoardTarget?: ((opened: BoardTarget | undefined) => void) | undefined
 }) {
   const id = useId()
+  const [target] = useState(() => getBoardTarget?.())
+  useEffect(() => { clearBoardTarget?.(target) }, [clearBoardTarget, target])
   const [tab, setTab] = useState<Tab>('board')
   const tabButtons = useRef(new Map<Tab, HTMLButtonElement>())
   const { action, busy, failure, clearFailure } = usePipelineAction(t)
@@ -148,7 +153,8 @@ export function PipelinePage({ t, useResource, renderFactorySlot, commands, refr
     {tabOrder.map(name => <section className={css.tabPanel} data-panel={name}
       key={name} hidden={tab !== name} id={`${id}-${name}-view`}
       aria-labelledby={`${id}-${name}`} role="tabpanel" tabIndex={0}>
-      {view && name === 'board' && <Board state={view.state} t={t} commands={commands} readOnly={stale} onRefresh={refresh} />}
+      {view && name === 'board' && <Board state={view.state} t={t} commands={commands} readOnly={stale} onRefresh={refresh}
+        initialTarget={target} startIntake={startIntake} />}
       {view && tab === 'dashboard' && name === 'dashboard' && <Dashboard {...view} onBoard={() => { focusTab('board') }} />}
       {view && name === 'repositories' && <Repositories {...view} renderFactorySlot={renderFactorySlot} />}
       {view && name === 'workflows' && <Workflows {...view} readOnly={stale} />}

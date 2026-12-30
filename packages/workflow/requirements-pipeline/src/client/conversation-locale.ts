@@ -1,5 +1,13 @@
 /** Copy for the DSH Session controls and archive panel. */
 export const conversationZh = {
+  intakeStart: '讨论新需求', intakeAssociate: '关联已有需求',
+  intakeGenerate: '整理需求草稿', intakeOpenDraft: '查看需求草稿',
+  intakeDraftPrompt: '请根据这次讨论整理需求草稿，保存已经明确的内容，列出仍待确认的问题。',
+  intakeUpdate: '补充需求草稿', intakeUpdatePrompt: '把草稿提出后明确的新内容整理进草稿，并列出仍待确认的事项。',
+  intakeDraftRequested: '已请求整理草稿，待 Agent 保存后即可查看。',
+  intakeRequirement: '需求', intakeVisit: '工作流节点', intakeConfirmDraft: '确认需求草稿',
+  intakeKeepDiscussing: '继续讨论', intakeCreated: '已经从本次讨论创建需求。',
+  intakeReadDiscussion: '查看原讨论', intakeShowRequirement: '打开需求',
   pipelineAdopt: '沿用上一场讨论的草稿', pipelineDraftSource: '查看上一场讨论的草稿',
   pipelineChanged: '分支或提交已变更。恢复原检出状态，或结束讨论并重新打开。', pipelineInterrupted: '上一轮讨论被中断，请重新提交。',
   pipelineBind: '保存仓库后将结束当前无仓库的讨论。新讨论中可以选择沿用草稿。', pipelineAttest: '确认已复核以下标准及定档内容。',
@@ -19,6 +27,14 @@ export const conversationZh = {
 
 /** English localization for the same controls. */
 export const conversationEn: Record<keyof typeof conversationZh, string> = {
+  intakeStart: 'Discuss a new requirement', intakeAssociate: 'Associate an existing requirement',
+  intakeGenerate: 'Prepare a requirement draft', intakeOpenDraft: 'Review requirement draft',
+  intakeDraftPrompt: 'Prepare a requirement draft from this discussion. Save what we agreed and list unresolved questions.',
+  intakeUpdate: 'Update requirement draft', intakeUpdatePrompt: 'Save what we clarified after the last draft and list questions still open.',
+  intakeDraftRequested: 'Draft requested. Review it after the Agent saves it.',
+  intakeRequirement: 'Requirement', intakeVisit: 'Workflow node', intakeConfirmDraft: 'Confirm requirement draft',
+  intakeKeepDiscussing: 'Continue discussion', intakeCreated: 'A requirement was created from this discussion.',
+  intakeReadDiscussion: 'View original discussion', intakeShowRequirement: 'Open requirement',
   pipelineAdopt: 'Use previous drafts', pipelineDraftSource: 'Preview previous drafts',
   pipelineChanged: 'The branch or commit changed. Restore the checkout or end this discussion and open a new one.',
   pipelineInterrupted: 'The last turn was interrupted. Submit it again.',

@@ -1,5 +1,7 @@
 /** Validation for profile data loaded from local storage. */
 import { z } from 'zod'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { intakeFieldsSchema } from './intake.ts'
 import { automaticMilestones, defaultAutomaticMilestones, isValidPipelineConcurrency } from './milestones.ts'
 import {
   bindingSchema as binding, deniedToolsSchema, modelSchema, instanceSchema, triggerSchema as trigger,
@@ -12,6 +14,7 @@ import { workflowDocumentLimit } from './workflow-documents.ts'
 import { validateWorkflowDiagram } from './workflow-diagram.ts'
 import { isWorkflowDocumentName, workflowLimits } from './workflow-files.ts'
 
+const intakeSessionId = z.string().min(1).transform(id => id as SessionId)
 const requirementId = z.uuid().transform(id => id as RequirementId)
 const repositoryId = z.uuid().transform(id => id as RepositoryId)
 const runId = z.uuid().transform(id => id as RunId)
@@ -134,8 +137,12 @@ export const stateSchema: z.ZodType<StoredProfile> = z.object({
   drainedStages: enabledMilestones.max(automaticMilestones.length).refine(stages => new Set(stages).size === stages.length).optional(),
   schedules: schedulesSchema.optional(),
   defaults: defaultsSchema.optional(), concurrency: concurrencySchema.optional(), workflowDiagram: workflowDiagramSchema.optional(),
+  intakeDrafts: z.array(intakeFieldsSchema.extend({
+    sessionId: intakeSessionId, revision: z.int().positive(), edited: z.literal(true).optional(),
+  })).optional(),
   requirements: z.array(z.object({
     id: requirementId, title: z.string(), description: z.string(), repo: repositoryId.nullable(),
+    intakeSessionId: intakeSessionId.optional(),
     relatedRepos: z.array(repositoryId).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
     autoExcluded: z.boolean().optional(), flow: flowSchema.optional(), analysis: analysis.optional(),
     tasks: z.array(criterion), stage,

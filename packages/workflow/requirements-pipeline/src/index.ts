@@ -9,6 +9,8 @@ import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek
 import type { KvUnit } from '@deepseek-ai/dsh-storage'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { z } from 'zod'
+import { intakeFieldsSchema, registerIntake } from './intake.ts'
+import { requirementsPreset } from './types.ts'
 import {
   isSafePathSegment, planAnalysisWorkspace, prepareAnalysisWorkspace, prepareRoleWorkspace, previewAnalysisWorkspace,
 } from './analysis-workspace.ts'
@@ -34,7 +36,7 @@ import { agentSelection, discoverModels, pinExecution, requireLatestPrompt, stor
 import { upgradeStarterRolePrompts } from './starter-role-prompts.ts'
 import { concurrencySchema, defaultsSchema, reviewSchema, stateSchema } from './storage.ts'
 import { advance, automaticTrigger, boardState, canAutoApprove, canAutoReturn, checkoutKey, decide, decisionFor, editable, enterStage, hasCapacity, initialState, invocable, nextAutomatic, openReview, PipelineError, queueInitialAnalysisRetry, repositoryBusy, requireCondition, requirementAt, reserve, reviewHuman } from './workflow.ts'
-import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, CreationPreview, CreationRow, Criterion, InitialAnalysis, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger } from './types.ts'
+import type { ActiveStage, AnalysisWorkspacePreview, AutomaticMilestone, Binding, CreateWithAnalysisRequest, CreationPreview, CreationRow, Criterion, InitialAnalysis, IntakeFields, PipelineConcurrency, PipelineDefaults, PipelineScheduleRequest, PipelineState, Priority, Repository, RepositoryId, RepositoryStatus, Requirement, RequirementId, ReviewId, ReviewRequest, RollbackPlan, Run, RunId, Trigger } from './types.ts'
 
 import type { DeliveryEvidence, DocumentVersion, PipelineModelCatalog, RevisionId, RoleProfile } from './types.ts'
 import type { SimulationInput, SimulationResult, WorkflowDefinition, WorkflowEdit, WorkflowId, WorkflowMigration, WorkflowReference } from './types.ts'
@@ -129,6 +131,8 @@ async function reserveInvocation(
 const absoluteDirectory = z.string().max(4_096).refine(isAbsolute, 'Enter an absolute Host directory.')
 /** Absolute Host directories used for pipeline Session workspaces. */
 interface Config {
+  /** Scoped tool plugins available to the workflow's node Agents. */
+  presetPlugins?: { name: string; id?: string | undefined; config?: unknown; disabled?: boolean | undefined }[] | undefined
   /** Workspace for analysis without repository associations. */
   defaultWorkspace?: string | undefined
   /** Upper bound for an optional Forge status read. */
@@ -142,6 +146,9 @@ interface Config {
 }
 
 const configSchema = z.object({
+  presetPlugins: z.array(z.object({
+    name: z.string().min(1), id: z.string().optional(), config: z.unknown().optional(), disabled: z.boolean().optional(),
+  })).optional(),
   defaultWorkspace: absoluteDirectory.optional(), analysisRoot: absoluteDirectory.optional(),
   forgeTimeoutMs: z.int().min(100).max(300_000).optional(),
   excerptCharacters: z.int().min(1).max(workflowDocumentLimit).optional(), excerptFiles: z.int().min(0).max(50).optional(),
@@ -171,7 +178,7 @@ function selectedRepositories(state: PipelineState, association: Pick<Requiremen
 
 /** Persists workflow mutations before publishing state or dispatching agent work. */
 export default class RequirementsPipeline extends TypertRemoteService {
-  static inject = ['typert', 'llm', 'storage', 'storageDomain', 'agents', 'agentDefaultModel', 'agentPresets']
+  static inject = ['typert', 'llm', 'storage', 'storageDomain', 'agents', 'agentDefaultModel', 'agentPresets', 'systemPrompt']
   static Config = configSchema
 
   private readonly profileDirectory: string | undefined
@@ -183,6 +190,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   private readonly discussionHandles = new Map<SessionId, DiscussionHandle>()
   private readonly discussionResumes = new Map<SessionId, Promise<DiscussionHandle>>()
   private readonly generatingDrafts = new Set<SessionId>()
+  private readonly intakeAgents = new Map<SessionId, () => void>()
   private readonly changes = new Set<() => void>()
   private repump = false
   private readonly opened: Promise<KvUnit>
@@ -202,12 +210,26 @@ export default class RequirementsPipeline extends TypertRemoteService {
     const backend = ctx.storage.backend.get('json')
     if (!backend.kv) throw new PipelineError('storage', 'The requirements pipeline requires JSON profile storage.')
     this.opened = backend.kv.open({ name: 'requirements_pipeline', version: 3, compatibleVersions: [1, 2], tables: [], hasGlobal: true })
-    this.ready = this.load()
+    const preset = ctx.agentPresets.register({
+      id: requirementsPreset,
+      name: '需求管理',
+      description: '讨论需求、整理草稿或打开已有需求。',
+      plugins: (config.presetPlugins ?? []).map(({ id, disabled, ...entry }) => ({ ...entry,
+        ...(id === undefined ? {} : { id }), ...(disabled === undefined ? {} : { disabled }),
+      })),
+    })
+    ctx.effect(() => async () => { await (await preset)() }, 'requirements pipeline preset')
+    this.ready = preset.then(() => this.load())
     // A synchronous Session creation veto runs before the Agent becomes addressable.
     ctx.on('session/created', (session) => { this.requireResumableSession(session.id) })
     ctx.on('agent/created', async ({ agent }) => {
       await this.ready.catch(() => undefined)
       this.requireResumableSession(agent.id)
+      this.updateIntakeAgent(agent)
+    })
+    ctx.on('agent-preset/selected', (id) => {
+      const agent = this.ctx.agents.get(id)
+      if (agent) this.updateIntakeAgent(agent)
     })
     ctx.on('agent/pre-step', async ({ agent }, next) => {
       await this.ready.catch(() => undefined)
@@ -222,6 +244,9 @@ export default class RequirementsPipeline extends TypertRemoteService {
       if (!exec.agent) return next()
       const root = ctx.get('subagents')?.rootOf(exec.agent) ?? exec.agent
       const run = this.state.runs.findLast(entry => entry.sessionId === root.id)
+      if (this.intakeAgents.has(root.id) && exec.name !== 'save_requirement_draft') {
+        return { kind: 'deny', reason: 'Requirements intake permits only saving a draft.' }
+      }
       if (run?.execution?.deniedTools.includes(exec.name)) return { kind: 'deny', reason: 'This pipeline role does not permit this tool.' }
       return next()
     })
@@ -231,6 +256,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       }
     })
     ctx.on('agent/disposed', ({ agent }) => {
+      this.removeIntakeAgent(agent.id)
       if (this.discussionHandles.get(agent.id)?.agent === agent) this.discussionHandles.delete(agent.id)
       if (this.state.runs.some(run => run.sessionId === agent.id && run.turnActive)) this.trackRelease(agent)
     })
@@ -239,6 +265,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       this.lifetime.abort()
       this.clearScheduleTimer()
       await this.ready.catch(() => undefined)
+      for (const id of this.intakeAgents.keys()) this.removeIntakeAgent(id)
       await Promise.allSettled([...this.tasks, ...this.discussionResumes.values()])
       await Promise.allSettled([...this.discussionHandles.values()].map(handle => handle.dispose()))
       await this.pending
@@ -579,6 +606,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
       requireCondition(analysis !== 'preparing' && analysis !== 'running'
         && !state.runs.some(run => run.item === id && (run.status === 'running' || openDiscussion(run))), 'running', 'End the active conversation before deleting the requirement.')
       const removed = state.runs.filter(run => run.item === id).map(run => run.sessionId)
+      if (item.intakeSessionId) removed.push(item.intakeSessionId)
       if (removed.length) state.closedSessions = [...new Set([...state.closedSessions ?? [], ...removed])]
       state.requirements = state.requirements.filter(entry => entry.id !== id)
       state.runs = state.runs.filter(run => run.item !== id)
@@ -640,6 +668,91 @@ export default class RequirementsPipeline extends TypertRemoteService {
       const roots = await this.analysisDirectories(repositories.length)
       const active = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
       return previewAnalysisWorkspace(roots, repositories, directoryName, analysisReservations(state, editing), active)
+    })
+  }
+
+  private removeIntakeAgent(id: SessionId): void {
+    this.intakeAgents.get(id)?.()
+    this.intakeAgents.delete(id)
+  }
+
+  private updateIntakeAgent(agent: Agent): void {
+    const eligible = this.ctx.agentPresets.composedPreset(agent.ctx) === requirementsPreset
+      && !this.state.runs.some(run => run.sessionId === agent.id)
+      && !this.isClosedSession(agent.id)
+    if (!eligible) {
+      this.removeIntakeAgent(agent.id)
+      return
+    }
+    if (this.intakeAgents.has(agent.id)) return
+    this.intakeAgents.set(agent.id, registerIntake(agent, async (draft) => {
+      await this.transact('draftIntake', (state) => {
+        requireCondition(this.intakeAgents.has(agent.id) && !this.isClosedSession(agent.id),
+          'discussionUnavailable', 'The original requirement discussion is closed.')
+        const current = state.intakeDrafts?.find(draft => draft.sessionId === agent.id)
+        if (current?.edited) {
+          const known = new Map(current.tasks.map(task => [JSON.stringify([task.title, task.criteria]), task]))
+          for (const task of draft.tasks) known.set(JSON.stringify([task.title, task.criteria]), task)
+          const merged = intakeFieldsSchema.safeParse({
+            title: current.title,
+            description: [...new Set([current.description, draft.description].filter(Boolean))].join('\n\n'),
+            tasks: [...known.values()],
+          })
+          requireCondition(merged.success, 'invalid', 'Shorten the proposed additions to fit the draft limits.')
+          Object.assign(current, merged.data, { revision: current.revision + 1 })
+        } else {
+          state.intakeDrafts = [...(state.intakeDrafts ?? []).filter(draft => draft.sessionId !== agent.id),
+            { ...draft, sessionId: agent.id, revision: (current?.revision ?? 0) + 1 }]
+        }
+      })
+    }))
+  }
+
+  /** Save the owner's edits without creating a requirement.
+   * @param id - Discussion Session that produced the draft.
+   * @param expected - Revision opened by the editor.
+   * @param fields - Full edited draft, including any incomplete fields.
+   */
+  @Remote async saveIntakeDraft(id: SessionId, expected: number, fields: IntakeFields): Promise<void> {
+    return this.edit('saveIntakeDraft', (state) => {
+      const current = state.intakeDrafts?.find(draft => draft.sessionId === id)
+      requireCondition(current && current.revision === expected, 'documentChanged', 'The draft changed. Reopen it to review the latest version.')
+      const parsed = intakeFieldsSchema.safeParse(fields)
+      requireCondition(parsed.success, 'invalid', 'Keep the draft within the field limits.')
+      Object.assign(current, parsed.data, { edited: true, revision: current.revision + 1 })
+    })
+  }
+
+  /** Register the reviewed draft and retain a link to its source discussion.
+   * @param id - Discussion Session whose proposal the owner read.
+   * @param expected - Revision opened by the owner.
+   * @param request - Reviewed fields, workflow and explicit start choice.
+   * @param signal - Cancellation before committing the requirement.
+   * @returns The requirement ID, including on a repeat confirmation.
+   */
+  @Remote async confirmIntake(
+    id: SessionId, expected: number, request: CreateWithAnalysisRequest, signal: AbortSignal,
+  ): Promise<RequirementId> {
+    return this.owner(async () => {
+      const outcome = await this.transact('confirmIntake', async (state) => {
+        const existing = state.requirements.find(item => item.intakeSessionId === id)
+        if (existing) return { id: existing.id, created: false }
+        const draft = state.intakeDrafts?.find(draft => draft.sessionId === id)
+        requireCondition(draft && draft.revision === expected, 'documentChanged', 'The draft changed. Reopen it to review the latest version.')
+        const agent = this.ctx.agents.get(id)
+        requireCondition(!agent || (agent.status === 'idle' && agent.inbox.nextTurn.length === 0 && agent.inbox.nextStep.length === 0),
+          'running', 'Wait for queued discussion messages before creating a requirement.')
+        const active = AbortSignal.any([signal, this.lifetime.signal])
+        active.throwIfAborted()
+        const item = this.prepareCreation(state, { ...request, registerOnly: request.registerOnly ?? true })
+        item.intakeSessionId = id
+        await this.prepareFirstNode(state, item, request, active)
+        state.intakeDrafts = state.intakeDrafts?.filter(draft => draft.sessionId !== id)
+        return { id: item.id, created: true }
+      }, result => result.created)
+      if (outcome.created) this.removeIntakeAgent(id)
+      this.pump()
+      return outcome.id
     })
   }
 
@@ -1316,6 +1429,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
     return this.owner(async () => {
       await this.available()
       const run = this.state.runs.find(entry => entry.sessionId === id)
+      if (!run && this.state.requirements.some(item => item.intakeSessionId === id)) return
       requireCondition(run, 'missing', 'The pipeline Session could not be found.')
       if (!this.ctx.get('workspaceRegistry')) return
       const stored = await this.ctx.get('sessionPersistence')?.stat(id, { signal })
@@ -1331,6 +1445,7 @@ export default class RequirementsPipeline extends TypertRemoteService {
   private isClosedSession(id: SessionId): boolean {
     const run = this.state.runs.findLast(entry => entry.sessionId === id)
     return run ? closedSession(run) : this.state.closedSessions?.includes(id) === true
+      || this.state.requirements.some(item => item.intakeSessionId === id)
   }
 
   private requireResumableSession(id: SessionId): void {

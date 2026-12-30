@@ -30,7 +30,7 @@ Install the local archive into the Web profile of DSH `0.4.0-rc.1`.
 dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipeline-0.4.0-rc.1.tgz
 ```
 
-Start or restart the Web profile and open **Requirements pipeline** from the sidebar. Role invocation uses the model and agent preset configured in that profile.
+Start or restart the Web profile and open **Requirements pipeline** from the sidebar. New workflow invocations use the plugin's **需求管理** Agent preset and the selected node, role, or profile model. Existing invocations and retries retain their recorded preset and model. The `presetPlugins` field on the plugin row controls the preset's scoped tool plugins.
 
 To migrate an existing installation, run the same command for the original profile with its original Harness home. The plugin reads the existing `storages/requirements_pipeline.json` and accepts patches for the `requirements-pipeline` row. To uninstall, run `dsh plugin --profile web remove @deepseek-ai/dsh-requirements-pipeline`. Reinstalling into the same Harness home restores access to saved requirements and workflow settings.
 
@@ -40,6 +40,10 @@ To build the archive from the plugin source checkout, run `pnpm run build:artifa
 ## Use the pipeline
 
 The top navigation stays visible as you scroll through each tab.
+
+Select **需求管理** in the Agent preset menu, or choose **Discuss a new requirement** on the board. Describe the problem in chat. The Agent can ask about the goal, scope, constraints and acceptance criteria. Choose **Prepare a requirement draft** when you are ready to review the discussion. Edit the draft or continue talking. The draft becomes a board item when you confirm creation. Choose the workflow and the design mode in that confirmation. The initial choice is to register the requirement for a later start. The requirement links back to the original discussion.
+
+From a session using the preset, use **Associate an existing requirement** to choose a requirement and its current node. A single node is selected automatically. The plugin opens the existing session, review, or requirement details for the selected node. Requirements intake has only the draft tool. Workflow runs use the scoped preset tools plus the node's existing restrictions.
 
 In **Workflows**, open a published version or clone a template. Pipeline menus with more than eight choices include a search field. Use the arrow keys to navigate, Enter to select and Escape to close. Drag an output to another node or select a destination under **Routes**. The canvas, node properties and simulation share the same draft. Choose **Save draft** to keep work in progress or **Publish version** to make the workflow available. When creating, importing or migrating a requirement, use **Select workflow** to choose by name. **Published version** appears only for workflows with multiple versions. The default workflow uses the version chosen with **Make default**. Other workflows start with their latest published version. Publishing leaves existing requirements on their pinned versions.
 

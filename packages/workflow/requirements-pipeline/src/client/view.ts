@@ -14,6 +14,9 @@ export const stages: readonly Stage[] = ['analysis', 'design', 'development', 'r
 /** Trigger display order within one stage. */
 export const triggers: readonly Trigger[] = ['run', 'chat', 'finalize']
 
+/** Requirement and optional visit selected from another plugin surface. */
+export interface BoardTarget { id: RequirementId; visit?: number | undefined; review?: boolean | undefined }
+
 /** Explicit Remote commands contributed by the pipeline Client. */
 export type Commands = Pick<Context['remote']['requirementsPipeline'],
   'activity' | 'history' | 'runDetail' | 'documentHistory' | 'documentRevision' | 'linkChangeRequest' | 'refreshEvidence'

@@ -1,7 +1,11 @@
 /** Workflow records shared by the Host and Web Client. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 import type { automaticMilestones } from './milestones.ts'
+
+/** Stable identity shared by the Host and Client. */
+export const requirementsPreset = 'requirements-management'
 
 /** Stable reasons a pipeline operation can be refused, for choosing a recovery action. */
 export type PipelineRefusalReason =
@@ -159,6 +163,19 @@ export interface CreateWithAnalysisRequest {
   /** Pin an enabled published workflow. Omission selects the profile default. */
   workflow?: WorkflowReference | undefined
 }
+/** Editable proposal produced during a requirements discussion. */
+export interface IntakeFields {
+  title: string
+  description: string
+  tasks: Criterion[]
+}
+/** Latest proposal and its revision for a discussion Session. */
+export interface IntakeDraft extends IntakeFields {
+  sessionId: SessionId
+  revision: number
+  /** Owner edits are retained when the Agent suggests additions. */
+  edited?: true | undefined
+}
 /** Result of validating or registering a single import row. */
 export interface CreationRow {
   index: number
@@ -179,6 +196,8 @@ export interface Requirement {
   id: RequirementId
   title: string
   description: string
+  /** Original discussion Session, when the owner created this requirement from a draft. */
+  intakeSessionId?: SessionId | undefined
   /** Primary checkout for every invocation, or null until one is selected. */
   repo: RepositoryId | null
   /** Additional checkouts held during analysis. Absent when none are associated. */
@@ -331,6 +350,8 @@ export interface PipelineState {
   /** Dispatch limits. Absent uses the starter limits. */
   concurrency?: PipelineConcurrency
   roleProfiles?: RoleProfile[] | undefined
+  /** Unconverted discussions with saved drafts. */
+  intakeDrafts?: IntakeDraft[] | undefined
   requirements: Requirement[]
   repositories: Repository[]
   runs: Run[]

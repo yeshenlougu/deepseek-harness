@@ -1,4 +1,5 @@
 /** Model catalog, least-privilege role configuration and claim-time pinning. */
+import { requirementsPreset } from './types.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -120,7 +121,9 @@ export async function pinExecution(ctx: Context, state: PipelineState, item: Req
   if (node?.model) source = 'node'
   else if (profile?.model) source = 'role'
   const deniedTools = [...new Set([...(profile?.deniedTools ?? []), ...(node?.deniedTools ?? [])])]
-  run.execution = { role, deniedTools, model: { ...model }, preset: (await ctx.agentPresets.resolve()).id, source }
+  const preset = await ctx.agentPresets.resolve(requirementsPreset)
+  requireCondition(!preset.broken, 'modelUnavailable', 'The requirements Agent preset is unavailable.')
+  run.execution = { role, deniedTools, model: { ...model }, preset: preset.id, source }
 }
 
 /** Project a verified route onto DSH's Agent options.

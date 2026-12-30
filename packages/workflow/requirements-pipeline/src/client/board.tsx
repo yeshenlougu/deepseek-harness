@@ -13,7 +13,7 @@ import { closedSession, discussionStage, holdsCheckout, isDiscussion, openDiscus
 import { canEditRepositories, defaultPipelineDefaults, rollbackDestination } from '../milestones.ts'
 import type {
   AnalysisWorkspacePreview, AutomaticMilestone, CreateWithAnalysisRequest, CreationPreview, CreationRow,
-  Criterion, DesignMode, InitialAnalysis, PipelineState,
+  DesignMode, InitialAnalysis, IntakeDraft, IntakeFields, PipelineState,
   Priority, Repository, RepositoryId, Requirement, RequirementId, Run, Stage, StageTransition, Trigger,
 } from '../types.ts'
 import { archivedDocuments } from '../workflow-documents.ts'
@@ -31,7 +31,8 @@ import { ReviewDialog } from './review-dialog.tsx'
 import { RollbackDialog } from './rollback-dialog.tsx'
 import type { Key } from './locale.ts'
 import { field, openDesignSession, stages, submit, triggers, usePipelineAction } from './view.ts'
-import type { Commands, T } from './view.ts'
+import type { BoardTarget, Commands, T } from './view.ts'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import css from './page.module.css'
 import boardCss from './board.module.css'
 
@@ -210,7 +211,7 @@ function useWorkspacePreview(preview: Commands['previewAnalysis'], selection: Re
 }
 
 function useAnalysisWorkspace(
-  commands: Commands, selection: RepositorySelection, enabled: boolean, directoryName: string, editing?: RequirementId,
+  commands: Pick<Commands, 'previewAnalysis'>, selection: RepositorySelection, enabled: boolean, directoryName: string, editing?: RequirementId,
 ) {
   const base = useWorkspacePreview(commands.previewAnalysis, selection, enabled, undefined, editing)
   const needsName = base.value?.kind === 'symlink'
@@ -281,21 +282,28 @@ function DesignChoice({ mode, change, state, t, disabled }: {
   </div>
 }
 
-function NewRequirement({ state, repositories, defaults, commands, t, readOnly, onClose, onCreated }: {
+/** Edit and confirm a new requirement, optionally from a discussion draft.
+ * @param props - Creation commands, owner settings and optional draft.
+ * @returns A modal with the selected workflow, checkouts and acceptance criteria.
+ */
+export function NewRequirement({ state, repositories, defaults, commands, t, readOnly, onClose, onCreated, draft, onSave }: {
   repositories: readonly Repository[]
   state: PipelineState
   defaults: PipelineState['defaults']
-  commands: Commands
+  commands: Pick<Commands, 'previewAnalysis' | 'createWithAnalysis'>
   t: T
   readOnly: boolean
   onClose: () => void
   onCreated: (id: RequirementId) => void
+  draft?: IntakeDraft | undefined
+  onSave?: ((fields: IntakeFields) => Promise<RemoteResult<void>>) | undefined
 }) {
   const formId = useId()
-  const sequence = useRef(0)
+  const form = useRef<HTMLFormElement>(null)
+  const sequence = useRef(draft?.tasks.length ?? 0)
   const [selection, setSelection] = useState<RepositorySelection>({ primary: null, related: [] })
-  const [tasks, setTasks] = useState<number[]>([])
-  const [registered, setRegistered] = useState(false)
+  const [tasks, setTasks] = useState<number[]>(() => draft?.tasks.map((_task, index) => index + 1) ?? [])
+  const [registered, setRegistered] = useState(draft !== undefined)
   const [priority, setPriority] = useState<Priority>('normal')
   const [workflow, setWorkflow] = useWorkflowSelection(state)
   const [designMode, setDesignMode] = useState<DesignMode>('interactive')
@@ -310,7 +318,18 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
   const [markdownBusy, setMarkdownBusy] = useState(false)
   const [markdownError, setMarkdownError] = useState<Key>()
   const { action, busy, failure } = usePipelineAction(t)
-  const close = () => { if (!busy) onClose() }
+  const fieldsOf = (data: FormData): IntakeFields => ({
+    title: field(data, 'title'), description: field(data, 'description'),
+    tasks: tasks.map(id => ({ title: field(data, 'title-' + id), criteria: field(data, 'criteria-' + id) })),
+  })
+  const close = () => {
+    if (busy) return
+    if (readOnly || !onSave || !form.current) { onClose(); return }
+    const fields = fieldsOf(new FormData(form.current))
+    if (draft && fields.title === draft.title && fields.description === draft.description &&
+      JSON.stringify(fields.tasks) === JSON.stringify(draft.tasks)) { onClose(); return }
+    action(() => onSave(fields), onClose)
+  }
   const appendMarkdown = async (file: File) => {
     setMarkdownError(undefined)
     if (file.size > 64_000) { setMarkdownError('boardMarkdownTooLong'); return }
@@ -328,18 +347,16 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
       setMarkdownBusy(false)
     }
   }
-  return <Modal open onClose={close} title={t('create')} closeLabel={t('close')} className={boardCss.detailDialog ?? ''}
+  return <Modal open onClose={close} title={t(draft ? 'intakeConfirmDraft' : 'create')} closeLabel={t('close')} className={boardCss.detailDialog ?? ''}
     contentClassName={css.createContent ?? ''} footer={<>
-      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button variant="outline" disabled={busy} onClick={close}>{t(draft ? 'intakeKeepDiscussing' : 'cancel')}</Button>
       <Button variant="primary" type="submit" form={formId} disabled={busy || markdownBusy || readOnly || !workflow || requiresRelated || !workspace.ready}>{t(busy ? 'creating' : 'createSubmit')}</Button>
     </>}>
-    <form className={css.createForm} id={formId} onSubmit={(event) => { submit(event, (data) => {
+    <form ref={form} className={css.createForm} id={formId} onSubmit={(event) => { submit(event, (data) => {
       if (readOnly || markdownBusy || !workflow || requiresRelated || !workspace.ready) return
-      const criteria: Criterion[] = tasks.map(id => ({ title: field(data, `title-${id}`), criteria: field(data, `criteria-${id}`) }))
       action(() => commands.createWithAnalysis({
-        title: field(data, 'title'), description: field(data, 'description'), repo: selection.primary,
-        relatedRepos: selection.related, tasks: criteria, priority,
-        workflow, ...(design ? { designMode } : {}), ...(registered ? { registerOnly: true } : {}),
+        ...fieldsOf(data), repo: selection.primary, relatedRepos: selection.related, priority,
+        workflow, ...(design ? { designMode } : {}), ...(draft || registered ? { registerOnly: registered } : {}),
         ...(flow.analysis && workspace.needsName && directoryName !== '' ? { directoryName } : {}),
       }), onCreated)
     }) }}>
@@ -347,11 +364,11 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
         <WorkflowPicker state={state} t={t} selected={workflow} change={setWorkflow} disabled={busy || readOnly} />
         {design && <DesignChoice mode={designMode} change={setDesignMode} state={state} t={t} disabled={busy || readOnly} />}
         <Checkbox className={css.formChoice} label={t('boardRegisterOnly')} checked={registered} onChange={setRegistered} />
-        <label className={boardCss.formRow}>{t('title')}<Input name="title" maxLength={200} required /></label>
+        <label className={boardCss.formRow}>{t('title')}<Input name="title" defaultValue={draft?.title} maxLength={200} required /></label>
         <div className={boardCss.formRow}>
           <label htmlFor={`${formId}-description`}>{t('description')}</label>
           <div className={boardCss.editor}>
-            <textarea id={`${formId}-description`} ref={description} name="description" rows={8} maxLength={16_000} />
+            <textarea id={`${formId}-description`} ref={description} name="description" defaultValue={draft?.description} rows={8} maxLength={16_000} />
             <div className={boardCss.controls}>
               <input ref={markdown} type="file" accept=".md,.markdown,text/markdown" hidden onChange={(event) => {
                 const file = event.currentTarget.files?.[0]
@@ -380,8 +397,8 @@ function NewRequirement({ state, repositories, defaults, commands, t, readOnly, 
           </div>
           {tasks.map((id, index) => <fieldset className={css.criterionDraft} key={id}>
             <legend>{t('criterionNumber', { number: index + 1 })}</legend>
-            <label>{t('subtask')}<Input name={`title-${id}`} maxLength={200} required /></label>
-            <label>{t('criterion')}<textarea name={`criteria-${id}`} rows={2} maxLength={2_000} required /></label>
+            <label>{t('subtask')}<Input name={`title-${id}`} defaultValue={draft?.tasks[id - 1]?.title} maxLength={200} required /></label>
+            <label>{t('criterion')}<textarea name={`criteria-${id}`} defaultValue={draft?.tasks[id - 1]?.criteria} rows={2} maxLength={2_000} required /></label>
             <Button size="sm" onClick={() =>{  setTasks(current => current.filter(entry => entry !== id)) }}>{t('removeSubtask')}</Button>
           </fieldset>)}
         </section>
@@ -545,7 +562,7 @@ function TransitionHistory({ item, runs, t }: { item: Requirement; runs: readonl
 
 function RequirementDetail({
   state, item, progress, runs, repositories, repositoryPaths, commands, t, readOnly, onClose,
-  remove, onDeleted, initialDocument,
+  remove, onDeleted, initialDocument, initialVisit, initialReviewVisit,
 }: {
   state: PipelineState
   item: Requirement
@@ -558,6 +575,8 @@ function RequirementDetail({
   readOnly: boolean
   onClose: () => void
   initialDocument?: string | undefined
+  initialVisit?: number | undefined
+  initialReviewVisit?: number | undefined
   remove: () => ReturnType<Commands['removeRequirement']>
   onDeleted: () => void
 }) {
@@ -578,6 +597,7 @@ function RequirementDetail({
   const close = () => { if (!confirmingDelete) onClose() }
   const documentId = useId()
   const [selectedDocument, setSelectedDocument] = useState(initialDocument ?? '')
+  const intakeSessionId = item.intakeSessionId
   const documents = useMemo(() => archivedDocuments(item, runs), [item, runs])
   const original = { value: '', id: `${documentId}-original`, panelId: `${documentId}-original-panel`, label: t('boardOriginalRequirement') }
   const documentTabs = documents.map(document => ({
@@ -666,7 +686,14 @@ function RequirementDetail({
         <DocumentEditor document={document} active={activeTab?.value === document.nodeId} item={item.id} commands={commands}
           readOnly={readOnly} labels={markdownLabels} t={t} />
       </section>)}
-      {item.workflow && <WorkflowProgress item={item} state={state} commands={commands} t={t} readOnly={readOnly} />}
+      {intakeSessionId && <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+        action(async () => {
+          await commands.openSession(intakeSessionId)
+          return { ok: true, value: undefined }
+        })
+      }}>{t('intakeReadDiscussion')}</Button>}
+      {item.workflow && <WorkflowProgress item={item} state={state} commands={commands} t={t} readOnly={readOnly}
+        initialVisit={initialVisit} initialReviewVisit={initialReviewVisit} />}
       {item.workflow && <Activity id={item.id} t={t} commands={commands} />}
       <TransitionHistory item={item} runs={runs} t={t} />
     </div>
@@ -1056,19 +1083,25 @@ function ImportRequirements({ state, commands, t, readOnly, onClose, onImported 
  * @param props - committed workflow data, commands, and optional snapshot refresh.
  * @returns interactive requirement board and dialogs.
  */
-export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
+export function Board({ state, t, commands, readOnly, onRefresh, refreshing, initialTarget, startIntake }: {
   state: PipelineState
   t: T
   commands: Commands
   readOnly: boolean
   onRefresh?: () => void
   refreshing?: boolean
+  initialTarget?: BoardTarget | undefined
+  startIntake?: (() => void) | undefined
 }) {
   const [detail, setDetail] = useState<{
     id: RequirementId
     document?: string | undefined
+    visit?: number | undefined
+    reviewVisit?: number | undefined
     deletionSnapshot?: { item: Requirement; runs: readonly Run[] }
-  }>()
+  } | undefined>(() => initialTarget && {
+    id: initialTarget.id, visit: initialTarget.visit, reviewVisit: initialTarget.review ? initialTarget.visit : undefined,
+  })
   const [dialog, setDialog] = useState<'create' | 'import'>()
   const [schedule, setSchedule] = useState<Stage | 'all'>()
   const [query, setQuery] = useState('')
@@ -1171,6 +1204,7 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
           items={[selectItem('execution', t('boardExecutionOrder')), selectItem('latest', t('boardLastInvocation'))]} change={setSort} />
         <Button variant="outline" size="sm" disabled={!onRefresh || refreshing} onClick={onRefresh}
           icon={<IconRefreshOutlineRegular size={14} />}>{t('boardRefresh')}</Button>
+        {startIntake && <Button variant="outline" size="sm" disabled={readOnly} onClick={startIntake}>{t('intakeStart')}</Button>}
         <Button variant="primary" size="sm" disabled={readOnly} onClick={() => { setDialog('create') }}
           icon={<IconPlusOutlineRegular size={14} />}>{t('create')}</Button>
         <Button variant="outline" size="sm" disabled={readOnly} onClick={() => { setDialog('import') }}
@@ -1253,7 +1287,8 @@ export function Board({ state, t, commands, readOnly, onRefresh, refreshing }: {
       })}
     </section>
     {selection ? <RequirementDetail state={state} key={selection.id} item={selection} runs={selectedRuns}
-      initialDocument={detail?.document} repositories={state.repositories} repositoryPaths={repositories}
+      initialDocument={detail?.document} initialVisit={detail?.visit} initialReviewVisit={detail?.reviewVisit}
+      repositories={state.repositories} repositoryPaths={repositories}
       progress={describeProgress(selection, state, selectedRuns, busyRepositories)}
       commands={commands} t={t} readOnly={readOnly || !liveSelection}
       onClose={dismissDetail}

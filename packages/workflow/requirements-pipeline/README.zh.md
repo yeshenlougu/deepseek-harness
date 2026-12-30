@@ -30,7 +30,7 @@ kind: package-bundle
 dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipeline-0.4.0-rc.1.tgz
 ```
 
-启动或重启 Web profile，再从侧栏打开**需求管道**。角色调用使用该 profile 已配置的模型与 Agent 预设。
+启动或重启 Web profile，再从侧栏打开**需求管道**。工作流节点使用节点、角色或 profile 配置的模型。
 
 迁移已有安装时，使用原 Harness 主目录对原 profile 执行同一命令。插件会读取已有的 `storages/requirements_pipeline.json`，并接受针对 `requirements-pipeline` 配置行的 patch。使用 `dsh plugin --profile web remove @deepseek-ai/dsh-requirements-pipeline` 卸载。使用同一 Harness 主目录重装后，可继续访问已保存的需求和工作流配置。
 
@@ -38,6 +38,10 @@ dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipe
 
 <a id="use-the-pipeline"></a>
 ## 使用需求管道
+
+选择 Agent 预设「需求管理」，或在看板点击「讨论新需求」。先在聊天里说明问题，Agent 可以继续澄清目标、范围、约束和验收标准。点击「整理需求草稿」后可查看和编辑内容，也可以保存后继续讨论。确认创建时选择工作流和后续设计方式，默认仅登记，需求详情可回看原讨论。
+
+在该预设的会话中，通过「关联已有需求」选择需求及当前节点。只有一个节点时自动选中，插件打开已有会话、待复核结果或需求详情。新节点运行使用「需求管理」预设及现有节点工具限制，历史运行和重试使用各自记录的预设。插件行的 `presetPlugins` 配置工作流节点可用的预设工具。需求讨论仅提供草稿工具。
 
 滚动各标签页的内容时，顶部导航栏始终可见。
 

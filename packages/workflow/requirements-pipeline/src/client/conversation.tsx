@@ -14,8 +14,10 @@ import { nodeTitle } from './workflow-editor.ts'
 import type { PipelineState, Requirement, Run, Stage } from '../types.ts'
 import { workflowDocumentLimit } from '../workflow-documents.ts'
 import { NS } from './locale.ts'
+import { IntakeActions } from './intake.tsx'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { usePipelineAction } from './view.ts'
-import type { T } from './view.ts'
+import type { BoardTarget, T } from './view.ts'
 import css from './conversation.module.css'
 
 const profile = 'dsh-resource://requirements-pipeline/profile'
@@ -228,8 +230,16 @@ function Preview({ state, id, run, item, api, readOnly, t, previous }: {
   </section>
 }
 
-/** Add the workflow controls to the native DSH conversation without replacing its message view. */
-export function registerPipelineConversation(ctx: Context, onBoard: () => void): void {
+/** Add workflow and intake controls to the native DSH conversation.
+ * @param ctx - Client context carrying the conversation services.
+ * @param onBoard - Open the board and, when supplied, focus a requirement.
+ * @param openSession - Navigate to a Session already linked to the plugin.
+ * @param requestDraft - Submit a draft request on the current discussion.
+ */
+export function registerPipelineConversation(
+  ctx: Context, onBoard: (target?: BoardTarget) => void, openSession: (id: string) => Promise<void>,
+  requestDraft: (id: SessionId, instruction: string) => Promise<RemoteResult<{ accepted: true }>>,
+): void {
   const api = ctx.remote.requirementsPipeline
   const t = ctx.locale.bind(NS)
   const source = ctx.resources.source(profile)
@@ -248,6 +258,9 @@ export function registerPipelineConversation(ctx: Context, onBoard: () => void):
       if (!openDiscussion(run)) next.set(run.sessionId as SessionId, t(closedSession(run) ? 'pipelineClosed' : 'pipelineAutoInput'))
     }
     for (const id of state?.closedSessions ?? []) next.set(id as SessionId, t('pipelineClosed'))
+    for (const item of state?.requirements ?? []) {
+      if (item.intakeSessionId) next.set(item.intakeSessionId, t('intakeCreated'))
+    }
     for (const [id, reason] of next) {
       if (blocked.get(id) !== reason) { ctx.conversation.blocks.set(id, { reason }); blocked.set(id, reason) }
     }
@@ -276,10 +289,18 @@ export function registerPipelineConversation(ctx: Context, onBoard: () => void):
   }, Progress))
   ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
     name: 'conversation.session.header.utilities', id: 'requirements-pipeline.actions', locale: NS, order: -4,
-    inject: () => ({ api, onBoard, ending, onPreview: (id: SessionId) => {
+    inject: () => ({ api, onBoard: () => { onBoard() }, ending, onPreview: (id: SessionId) => {
       ctx.sidebarRight.openResourceIn(id, `${previewPrefix}${id}`, { destination: 'sidebar' })
     } }),
   }, SessionActions))
+  ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+    name: 'conversation.session.header.utilities', id: 'requirements-pipeline.intake', locale: NS, order: -3,
+    inject: () => ({ api, onBoard, openSession, requestDraft, surface: 'header' as const }),
+  }, IntakeActions))
+  ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+    name: 'conversation.hero.options', id: 'requirements-pipeline.associate', locale: NS,
+    inject: () => ({ api, onBoard, openSession, requestDraft, surface: 'hero' as const }),
+  }, IntakeActions))
   ctx.effect(() => ctx.contextMenus.register({
     id: 'requirements-pipeline.end-discussion', target: 'sessionHeader', order: 160, observe: () => [source, ctx.locale],
     resolve: ({ sessionId }) => {

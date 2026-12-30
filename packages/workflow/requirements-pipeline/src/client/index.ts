@@ -11,7 +11,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import remote from '@deepseek-ai/dsh-requirements-pipeline/remote'
+import { requirementsPreset } from '../types.ts'
 import type { PipelineState } from '../types.ts'
+import type { BoardTarget } from './view.ts'
 import { registerPipelineConversation } from './conversation.tsx'
 import { en, NS, zh } from './locale.ts'
 import { PipelineIcon, PipelinePage } from './page.tsx'
@@ -92,13 +94,34 @@ function register(ctx: Context): void {
     },
   }), 'requirements pipeline snapshot provider')
   const id = 'requirements-pipeline' as MainPanelId
+  let boardTarget: BoardTarget | undefined
+  const getBoardTarget = () => boardTarget
+  const clearBoardTarget = (opened: BoardTarget | undefined) => { if (boardTarget === opened) boardTarget = undefined }
+  const startIntake = () => { ctx.uiWorkspace.startSession(undefined, { clearPreviousDraft: false, agentPreset: requirementsPreset }) }
+  const openSession = async (id: string) => {
+    const sessionId = id as SessionId
+    const grouped = await api.groupSession(sessionId)
+    if (!grouped.ok) throw grouped.error
+    if (sessions.list.getSnapshot().byId[sessionId] === undefined) await sessions.refresh()
+    lifetime.signal.throwIfAborted()
+    ctx.uiWorkspace.openSession(sessionId)
+  }
+  const openBoard = (target?: BoardTarget) => {
+    boardTarget = target
+    ctx.layout.selectPanel(id)
+  }
+  const requestDraft = async (id: SessionId, instruction: string): Promise<RemoteResult<{ accepted: true }>> => {
+    const session = sessions.binding(id)?.session
+    if (!session) return { ok: false, error: new RemoteError('requirementsPipeline/refused', 'Open the discussion before requesting a draft.', { reason: 'discussionUnavailable' }) }
+    return session.prompt([{ type: 'text', text: instruction }], 'queue', lifetime.signal)
+  }
   // Wait for the stock chat adapters without making the board depend on them.
   ctx.inject(['contextMenus', 'conversation', 'sidebarRight', 'sidebarRightTabs'], (scope) => {
-    registerPipelineConversation(scope, () => { ctx.layout.selectPanel(id) })
+    registerPipelineConversation(scope, openBoard, openSession, requestDraft)
   })
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: id, locale: NS,
-    inject: () => ({ refresh, onExit: () => { ctx.layout.selectPanel(null) }, commands: {
+    inject: () => ({ refresh, startIntake, getBoardTarget, clearBoardTarget, onExit: () => { ctx.layout.selectPanel(null) }, commands: {
       activity: api.activity, history: api.history, runDetail: api.runDetail,
       documentHistory: api.documentHistory, documentRevision: api.documentRevision, linkChangeRequest: api.linkChangeRequest,
       refreshEvidence: api.refreshEvidence,
@@ -118,14 +141,7 @@ function register(ctx: Context): void {
       previewRollback: api.previewRollback, prepareRollbackGit: api.prepareRollbackGit, rollbackStage: api.rollbackStage,
       saveTemplate: api.saveTemplate, invoke: api.invoke,
       discover: api.discover, register: api.register, inspect: api.inspect, fetch: api.fetch, change: api.change,
-      openSession: async (id: string) => {
-        const sessionId = id as SessionId
-        const grouped = await api.groupSession(sessionId)
-        if (!grouped.ok) throw grouped.error
-        if (sessions.list.getSnapshot().byId[sessionId] === undefined) await sessions.refresh()
-        lifetime.signal.throwIfAborted()
-        ctx.uiWorkspace.openSession(sessionId)
-      },
+      openSession,
     } }),
   }, PipelinePage))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

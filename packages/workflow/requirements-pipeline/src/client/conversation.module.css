@@ -37,3 +37,5 @@
 .draft { color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); }
 .archived { color: var(--dsw-alias-state-done-primary); }
 .error { margin: 0; color: var(--dsw-alias-state-error-primary); }
+
+.intakeFields { display: grid; gap: 12px; min-width: 0; }

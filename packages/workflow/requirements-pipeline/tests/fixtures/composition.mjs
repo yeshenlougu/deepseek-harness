@@ -74,6 +74,17 @@ class FixtureAdapter extends LlmAdapter {
       if (!signal.aborted) await new Promise(resolve => { signal.addEventListener('abort', resolve, { once: true }) })
       signal.throwIfAborted()
     }
+    if (!archives && prompt.startsWith('Prepare a requirement draft')) {
+      const id = 'intake-draft'
+      const name = 'save_requirement_draft'
+      const args = JSON.stringify({ title: 'Export weekly reports', description: 'Keep the selected filters.',
+        tasks: [{ title: 'Download the report', criteria: 'The CSV rows match the report filters.' }] })
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
     if (!archives && prompt.includes('save_pipeline_draft')) {
       const name = 'save_pipeline_draft'
       const id = 'draft-call'
@@ -278,7 +289,7 @@ try {
     await bindAuto('analysis', 'technical-analysis')
     const analysis = await waitForRun('analysis', 1)
     assert.deepEqual(analysis.record.execution, {
-      model: { provider: 'fixture', model: 'fixture' }, role: 'analysis', preset: 'fixture', source: 'host', deniedTools: [],
+      model: { provider: 'fixture', model: 'fixture' }, role: 'analysis', preset: 'requirements-management', source: 'host', deniedTools: [],
     })
     assert.equal(stageOf(analysis.state), 'design')
     assert.equal(analysis.record.repo, repo)
@@ -695,9 +706,60 @@ try {
     assert.deepEqual(committed.requirements.find(item => item.id === failedMilestone).automaticMilestones, [])
     assert.equal(committed.runs.some(run => run.item === manualMilestone), false)
 
-    // Drain any last committed revision before testing cancellation of a pending read.
-    const last = await iterator.next()
-    assert.equal(last.value.revision, committed.revision)
+    const presetId = 'requirements-management'
+    assert.ok((await ctx.agentPresets.list()).some(preset => preset.id === presetId && !preset.broken))
+    const intake = await ctx.agents.create({
+      agentOptions: { provider: 'fixture', model: 'fixture' }, meta: { cwd: checkout },
+      setup: async agentCtx => { await ctx.agentPresets.mount(agentCtx, 'fixture') },
+    })
+    try {
+      assert.equal(await ctx.agentPresets.select(intake.agent, presetId), presetId)
+      const intakeId = intake.agent.id
+      const send = async text => {
+        intake.agent.followup({ id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
+        await intake.agent.whenIdle()
+      }
+      await send('Our reports are hard to use.')
+      assert.deepEqual(await rpc('snapshot'), committed)
+      await send('Prepare a requirement draft for weekly CSV reports.')
+      const state = await rpc('snapshot')
+      assert.deepEqual(state.requirements, committed.requirements)
+      assert.deepEqual(state.runs, committed.runs)
+      const proposal = state.intakeDrafts.find(value => value.sessionId === intakeId)
+      assert.deepEqual(proposal, { sessionId: intakeId, revision: 1, title: 'Export weekly reports',
+        description: 'Keep the selected filters.', tasks: [{ title: 'Download the report', criteria: 'The CSV rows match the report filters.' }] })
+      const events = await intake.agent.session.readEvents()
+      assert.deepEqual(events.filter(event => event.type === 'user/message').map(event => event.data.content[0].text),
+        ['Our reports are hard to use.', 'Prepare a requirement draft for weekly CSV reports.'])
+      assert.ok(events.some(event => event.type === 'tool/call' && JSON.stringify(event.data).includes('save_requirement_draft')))
+      const fields = { title: 'Export operations reports', description: proposal.description, tasks: proposal.tasks }
+      await rpc('saveIntakeDraft', { id: intakeId, expected: 1, fields })
+      await send('Prepare a requirement draft with the clarifications.')
+      const updated = (await rpc('snapshot')).intakeDrafts.find(value => value.sessionId === intakeId)
+      assert.equal(updated.title, fields.title)
+      assert.equal(updated.revision, 3)
+      const request = { ...fields, repo, relatedRepos: [], priority: 'normal', designMode: 'automatic' }
+      await assert.rejects(rpc('confirmIntake', { id: intakeId, expected: 1, request }), {
+        code: 'requirementsPipeline/refused', details: { reason: 'documentChanged' },
+      })
+      const confirmed = { id: intakeId, expected: updated.revision, request }
+      const first = await rpc('confirmIntake', confirmed)
+      assert.equal(await rpc('confirmIntake', confirmed), first)
+      committed = await rpc('snapshot')
+      const created = committed.requirements.find(item => item.id === first)
+      assert.equal(created.intakeSessionId, intakeId)
+      assert.equal(created.registered, true)
+      assert.equal(created.flow.designMode, 'automatic')
+      assert.equal(committed.requirements.filter(item => item.intakeSessionId === intakeId).length, 1)
+      assert.ok(!committed.runs.some(run => run.item === first))
+      await rpc('groupSession', { id: intakeId })
+    } finally { await intake.dispose() }
+
+    // Drain committed revisions before testing cancellation of a pending read.
+    for (;;) {
+      const next = await iterator.next()
+      if (next.value.revision === committed.revision) break
+    }
     const cancelled = assert.rejects(iterator.next(), { code: 'gateway/cancelled' })
     control.abort()
     await cancelled

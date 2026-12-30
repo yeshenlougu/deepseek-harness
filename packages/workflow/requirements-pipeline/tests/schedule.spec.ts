@@ -52,12 +52,13 @@ afterEach(async () => {
 async function mount(pool = new MemoryMediaPool()) {
   const ctx = new Context()
   ctx.provide('dshHomePath', () => process.env.DSH_HOME ?? tmpdir())
+  ctx.provide('agentPresets', { register: async () => () => {} })
   cleanup.push(() => ctx.fiber.dispose())
   await ctx.plugin(Storage)
   const backend = new MemoryStorageBackend(pool)
   const unregister = ctx.storage.backend.register('json', backend)
   cleanup.push(async () => { unregister(); await backend.close() })
-  const fiber = await ctx.plugin({ inject: ['storage'], apply: (owner) => { new RequirementsPipeline(owner) } })
+  const fiber = await ctx.plugin({ inject: ['storage', 'agentPresets'], apply: (owner) => { new RequirementsPipeline(owner) } })
   cleanup.push(() => fiber.dispose())
   return { ctx, service: ctx.requirementsPipeline, close: () => fiber.dispose(), pool }
 }

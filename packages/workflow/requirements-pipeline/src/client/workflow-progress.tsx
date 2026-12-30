@@ -1,6 +1,6 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Visit actions capture the displayed workflow version and review token. */
 /** Per-visit actions and explicit mapping of an idle requirement to a published workflow. */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { publishedWorkflow, workNode } from '../graph.ts'
 import { holdsCheckout, openDiscussion } from '../discussions.ts'
@@ -18,17 +18,22 @@ import css from './workflows.module.css'
  * @param props - Requirement, profile, owner actions and locale.
  * @returns Current version, active nodes, owner approval and migration controls.
  */
-export function WorkflowProgress({ item, state, commands, t, readOnly }: {
+export function WorkflowProgress({ item, state, commands, t, readOnly, initialVisit, initialReviewVisit }: {
   item: Requirement
   state: PipelineState
   commands: Commands
   t: T
   readOnly: boolean
+  initialVisit?: number | undefined
+  initialReviewVisit?: number | undefined
 }) {
+  const selectedVisit = useRef<HTMLDivElement>(null)
+  useEffect(() => { selectedVisit.current?.scrollIntoView?.({ block: 'nearest' }) }, [])
   const [target, setTarget] = useWorkflowSelection(state)
   const [nodeId, setNodeId] = useState('')
   const [reason, setReason] = useState('')
-  const [review, setReview] = useState<Run>()
+  const [review, setReview] = useState<Run | undefined>(() => state.runs.findLast(run =>
+    run.item === item.id && run.visit === initialReviewVisit && run.reviewId !== undefined))
   const [approval, setApproval] = useState<{ visit: number; revision: number; reason: string }>()
   const { action, busy, failure } = usePipelineAction(t)
   const cursor = item.workflow
@@ -55,7 +60,7 @@ export function WorkflowProgress({ item, state, commands, t, readOnly }: {
         action(() => commands.decideHuman(item.id, value.visit, approval.revision, accepted, reason), () => { setApproval(undefined) })
       }
       const failed = latest && (latest.status === 'failed' || latest.status === 'interrupted' || latest.status === 'blocked')
-      return <div key={value.visit} className={css.summary}>
+      return <div key={value.visit} ref={value.visit === initialVisit ? selectedVisit : undefined} className={css.summary}>
         <strong>{node.name === node.id && node.stage ? t(node.stage) : node.name} · {t('flowVisit', { visit: value.visit })}</strong>
         {node.kind === 'human' && <>
           <label className={css.field}>{t('flowRequiredReason')}
