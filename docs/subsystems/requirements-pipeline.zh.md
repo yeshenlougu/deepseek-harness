@@ -8,6 +8,8 @@
 
 `PipelineState` 包含配置在同一修订中的需求、已注册的检出目录、调用历史、角色绑定与模板。`RequirementId`、`RepositoryId` 和 `RunId` 分别标识需求、已注册的检出目录及调用。`RepositoryStatus` 描述当前检出状态、工作树变更及相对本地已知上游的领先和落后情况。
 
+用户可以先在讨论中保存 `IntakeDraft` 草稿。`IntakeFields` 包含标题、说明及各子任务的验收标准。编辑或确认草稿时，使用会话 ID 和修订号定位草稿。确认后，新建的需求会关联原讨论。
+
 ## 工作流与里程碑
 
 每个 `WorkflowTemplate` 包含可选的草稿与已发布的版本。`WorkflowDefinition` 定义节点与连线。画布、`simulateWorkflow` 预览和 `saveWorkflow` 发布校验共用同一份定义。节点的可选字段 `position` 只影响布局。多个阶段共用的输出可携带明确的归档标识和名称。终点的可选字段 `completionRole` 指定完成后调用的角色，执行时不进入新阶段。
@@ -169,6 +171,22 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @returns The resolved selection and managed links, if any.
  */
 @Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>
+
+/** Save the owner's edits without creating a requirement.
+ * @param id - Discussion Session that produced the draft.
+ * @param expected - Revision opened by the editor.
+ * @param fields - Full edited draft, including any incomplete fields.
+ */
+@Remote async saveIntakeDraft(id: SessionId, expected: number, fields: IntakeFields): Promise<void>
+
+/** Register the reviewed draft and retain a link to its source discussion.
+ * @param id - Discussion Session whose proposal the owner read.
+ * @param expected - Revision opened by the owner.
+ * @param request - Reviewed fields, workflow and explicit start choice.
+ * @param signal - Cancellation before committing the requirement.
+ * @returns The requirement ID, including on a repeat confirmation.
+ */
+@Remote async confirmIntake( id: SessionId, expected: number, request: CreateWithAnalysisRequest, signal: AbortSignal, ): Promise<RequirementId>
 
 /** Save a requirement and its queued technical analysis in one revision.
  * @param request - Requirement, repository and design choices. The profile defaults determine whether to reserve an analysis workspace.

@@ -24,10 +24,10 @@ kind: package-bundle
 <a id="enable-the-plugin"></a>
 ## 启用插件
 
-将本地归档安装到 DSH `0.4.0-rc.1` 的 Web profile。
+将本地归档安装到 DSH `0.4.1-alpha.1` 的 Web profile。
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipeline-0.4.0-rc.1.tgz
+dsh plugin --profile web add /absolute/path/to/deepseek-ai-dsh-requirements-pipeline-0.4.1-alpha.1.tgz
 ```
 
 启动或重启 Web profile，再从侧栏打开**需求管道**。工作流节点使用节点、角色或 profile 配置的模型。

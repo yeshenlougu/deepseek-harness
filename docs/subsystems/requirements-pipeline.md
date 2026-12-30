@@ -8,6 +8,8 @@ The [requirements pipeline plugin](../../packages/workflow/requirements-pipeline
 
 `PipelineState` contains the profile's requirements, registered checkouts, invocation history, role bindings, and templates at one revision. `RequirementId`, `RepositoryId`, and `RunId` identify a requirement, a registered checkout, and an invocation respectively. `RepositoryStatus` describes the current checkout, its working tree changes, and divergence from its locally known upstream.
 
+A discussion can save an `IntakeDraft` before a requirement exists. Its `IntakeFields` hold the title, description and acceptance criteria for each task. The session ID and revision identify the draft to edit or confirm. Confirmation links the new requirement to the discussion.
+
 ## Workflows and milestones
 
 A `WorkflowTemplate` owns one optional draft and its published versions. Each `WorkflowDefinition` contains nodes and routes. The canvas reads the same definition that `simulateWorkflow` previews and `saveWorkflow` validates for publication. A node's optional `position` affects only its layout. Node documents can carry explicit archive identifiers and labels for outputs shared by several stages. The optional `completionRole` belongs to the end node and runs without opening a new stage.
@@ -169,6 +171,22 @@ Persists workflow mutations before publishing state or dispatching agent work.
  * @returns The resolved selection and managed links, if any.
  */
 @Remote async previewAnalysis( repo: RepositoryId | null, relatedRepos: RepositoryId[], directoryName?: string, editing?: RequirementId, signal?: AbortSignal, ): Promise<AnalysisWorkspacePreview>
+
+/** Save the owner's edits without creating a requirement.
+ * @param id - Discussion Session that produced the draft.
+ * @param expected - Revision opened by the editor.
+ * @param fields - Full edited draft, including any incomplete fields.
+ */
+@Remote async saveIntakeDraft(id: SessionId, expected: number, fields: IntakeFields): Promise<void>
+
+/** Register the reviewed draft and retain a link to its source discussion.
+ * @param id - Discussion Session whose proposal the owner read.
+ * @param expected - Revision opened by the owner.
+ * @param request - Reviewed fields, workflow and explicit start choice.
+ * @param signal - Cancellation before committing the requirement.
+ * @returns The requirement ID, including on a repeat confirmation.
+ */
+@Remote async confirmIntake( id: SessionId, expected: number, request: CreateWithAnalysisRequest, signal: AbortSignal, ): Promise<RequirementId>
 
 /** Save a requirement and its queued technical analysis in one revision.
  * @param request - Requirement, repository and design choices. The profile defaults determine whether to reserve an analysis workspace.
